@@ -1,7 +1,8 @@
-"""Check the scene sound bank in both player package layouts without game data."""
+"""Check both player package layouts without game data."""
 
 from io import BytesIO
 from pathlib import Path
+import stat
 import sys
 import unittest
 import warnings
@@ -22,9 +23,23 @@ def sound(frames=1, rate=22050):
     return buffer.getvalue()
 
 
-def check(program, root, sounds):
+MAC_PROGRAM = "mm6r.app/Contents/MacOS/mm6r"
+MAC_ROOT = "mm6r.app/Contents/Resources/"
+MAC_JSON = ("rules/mm6.json", "ui/visits.json", "ui/stories/last_post.json",
+            "ui/stories/neighbours.json", "ui/stories/thaw.json")
+
+
+def check(program, root, sounds, *, omit=None, link=None, empty=None):
     with zipfile.ZipFile(BytesIO(), "w") as archive:
         archive.writestr(program, b"test")
+        if program == MAC_PROGRAM:
+            for name in MAC_JSON:
+                if name == omit:
+                    continue
+                item = zipfile.ZipInfo(root + name)
+                item.create_system = 3
+                item.external_attr = (stat.S_IFLNK if name == link else stat.S_IFREG) << 16
+                archive.writestr(item, b"" if name == empty else b"{}")
         with warnings.catch_warnings():
             warnings.filterwarnings("ignore", "Duplicate name:", UserWarning)
             for name, data in sounds:
@@ -48,8 +63,7 @@ class SceneSounds(unittest.TestCase):
     def test_archives(self):
         entries = [(key, sound()) for key in sorted(SCENE_SOUNDS)]
         key, data = entries[-1]
-        for program, root in [("mm6r.exe", "mm6r/"),
-                              ("mm6r.app/Contents/MacOS/mm6r", "mm6r.app/Contents/Resources/")]:
+        for program, root in [("mm6r.exe", "mm6r/"), (MAC_PROGRAM, MAC_ROOT)]:
             with self.subTest(program=program):
                 self.assertEqual(check(program, root, entries), [])
                 self.assertTrue(check(program, root, []))
@@ -59,6 +73,19 @@ class SceneSounds(unittest.TestCase):
                 self.assertTrue(check(program, root, entries + [("ui/sounds/extra.wav", data)]))
                 for bad in (data[:43], data + bytes(2), sound(rate=44100), b"RIFX" + data[4:]):
                     self.assertTrue(check(program, root, entries[:-1] + [(key, bad)]))
+
+    def test_macos_resources(self):
+        sounds = [(key, sound()) for key in sorted(SCENE_SOUNDS)]
+        self.assertEqual(len(sounds), 21)
+        self.assertEqual(check(MAC_PROGRAM, MAC_ROOT, sounds), [])
+        for name in MAC_JSON:
+            for defect in ("omit", "link", "empty"):
+                with self.subTest(name=name, defect=defect):
+                    problems = check(MAC_PROGRAM, MAC_ROOT, sounds, **{defect: name})
+                    self.assertTrue(any(MAC_ROOT + name in problem for problem in problems))
+            with self.subTest(duplicate=name):
+                self.assertTrue(check(MAC_PROGRAM, MAC_ROOT, sounds + [(name, b"{}")]))
+        self.assertEqual(check("readme.txt", "", []), [])
 
 
 if __name__ == "__main__":

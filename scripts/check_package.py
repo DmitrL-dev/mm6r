@@ -8,14 +8,17 @@ Fails when a file in the zip
     are GitHub's runners, whose user is "runneradmin" or "runner").
 
 For a Windows or macOS player package, also check the complete scene sound bank.
+A macOS bundle must carry its own rules, visit labels and stories.
 
 Usage: python scripts/check_package.py <package.zip>
 """
 
 from __future__ import annotations
 
+import stat
 import sys
 import zipfile
+from collections import Counter
 from pathlib import PurePosixPath
 
 from check_repository import FORBIDDEN_EXTENSIONS, FORBIDDEN_SIGNATURES, MACHINE_PATH
@@ -42,14 +45,28 @@ def check_entry(name: str, data: bytes) -> list[str]:
 
 def check_archive(package: zipfile.ZipFile) -> list[str]:
     # Only apply the bank requirement to a recognised player package.
-    names = set(package.namelist())
+    names = Counter(package.namelist())
+    mac = "mm6r.app/Contents/Resources/"
     roots = [root for program, root in (
         ("mm6r.exe", "mm6r/"),
-        ("mm6r.app/Contents/MacOS/mm6r", "mm6r.app/Contents/Resources/"),
+        ("mm6r.app/Contents/MacOS/mm6r", mac),
     ) if program in names or root + "rules/mm6.json" in names]
     folders = tuple(root.casefold() + "ui/sounds/" for root in roots)
     missing = {root + sound for root in roots for sound in SCENE_SOUNDS}
     problems: list[str] = []
+    if mac in roots:
+        from package_macos import WORLD_RESOURCES
+
+        required = {"rules/mm6.json", "ui/visits.json"}
+        required.update(path for path in WORLD_RESOURCES if path.startswith("ui/stories/"))
+        for path in sorted(required):
+            name = mac + path
+            if names[name] != 1:
+                problems.append(f"{name}: missing or duplicate macOS resource")
+                continue
+            info = package.getinfo(name)
+            if not info.file_size or not stat.S_ISREG(info.external_attr >> 16):
+                problems.append(f"{name}: expected a nonempty regular file")
     for entry in package.infolist():
         name = entry.filename
         data = package.read(entry)
