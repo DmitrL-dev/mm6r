@@ -11,10 +11,40 @@
 
 namespace mm6r::render {
 
+namespace {
+
+// Signed distance to the nearest side, in map units. Positive inside.
+float inset(const ShadowCascade& square, const glm::vec4& light) {
+    const auto p = square.projection * light;
+    return (1.0f - std::max(std::abs(p.x), std::abs(p.y))) / square.projection[0][0];
+}
+
+} // namespace
+
 bool ShadowCascade::intersects(Vec3 at, float radius) const {
-    const auto p = projection * (view * glm::vec4(at, 1.0f));
-    const float limit = 1.0f + (radius + texel) * projection[0][0];
-    return std::abs(p.x) <= limit && std::abs(p.y) <= limit;
+    return inset(*this, view * glm::vec4(at, 1.0f)) >= -(radius + texel);
+}
+
+std::array<bool, kShadowCascades> shadowCoverage(const std::array<ShadowCascade, kShadowCascades>& cascades,
+                                                 Vec3 at, float radius) {
+    // Every square has the same light axes and depth range. Even a caster
+    // far from the eye can cast along the light ray into the finest one.
+    const auto light = cascades.front().view * glm::vec4(at, 1.0f);
+    std::array<bool, kShadowCascades> out{};
+    bool covered = false;
+    for (std::size_t i = 0; i < kShadowCascades; ++i) {
+        const auto& square = cascades[i];
+        const float margin = inset(square, light);
+        out[i] = !covered && margin >= -(radius + square.texel);
+        if (i + 1 < kShadowCascades) {
+            // sunlit() takes the first match. Keep the 1% border on each
+            // side (0.98 in clip space), and four of the next map's texels
+            // for the change in normal bias (1.5), taps (1) and filtering.
+            const float guard = 0.02f * kShadowReach[i] + 4.0f * cascades[i + 1].texel;
+            covered = margin > radius + guard;
+        }
+    }
+    return out;
 }
 
 std::array<ShadowCascade, kShadowCascades> shadowCascades(Vec3 eye, Vec3 forward, Vec3 towardsLight, Vec3 low,

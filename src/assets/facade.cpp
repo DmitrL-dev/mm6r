@@ -110,7 +110,12 @@ u32 partitionRoof(const WorldMesh& mesh, const MeshBatch& batch, std::vector<u32
     return count[Pitch];
 }
 
-void markPavingEdges(std::span<WorldVertex> upload, std::span<const u32> paved) {
+bool PavedGround::contains(Vec2 at) const {
+    constexpr float d = data::kOdmCellSize;
+    return cells.contains({std::floor(at.x / d) * d, std::ceil(at.y / d) * d});
+}
+
+void markPavingEdges(std::span<WorldVertex> upload, std::span<const u32> paved, PavedGround* ground) {
     if (paved.size() % 6 || std::ranges::any_of(paved, [&](u32 i) { return i >= upload.size(); }))
         return;
     // Each terrain quad owns four corners, with its first at the northwest.
@@ -134,6 +139,8 @@ void markPavingEdges(std::span<WorldVertex> upload, std::span<const u32> paved) 
         for (std::size_t j = i; j < i + 6; ++j)
             upload[paved[j]].darkness = -static_cast<float>(mask);
     }
+    if (ground)
+        ground->cells.merge(cells);
 }
 
 core::Image vergeSurfaceMap(const core::Image& base, const core::Image& dirt) {

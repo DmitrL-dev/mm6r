@@ -12,16 +12,20 @@ using namespace mm6r;
 using namespace mm6r::assets;
 using Pose = data::MonsterPose;
 
-Actor resident(Body body, u32 face, Outfit style = Outfit::Resident) {
+Actor resident(Body body, u32 face, Outfit style = Outfit::Resident, const ResidentArt* art = nullptr) {
     SpriteViews views;
     views[0] = core::Image(40, 120);
     std::ranges::fill(views[0].pixels(), core::Rgba8{172, 115, 69, 255});
-    return bindActor(views, body, face, nullptr, {style, 0});
+    return bindActor(views, body, face, art, {style, 0});
 }
+
+struct HeadSample {
+    float depth, roughness;
+};
 
 // Cast a ray towards the head, in its local coordinates. Test the nearest
 // triangle, since the cornea and the two lids overlap in projection.
-float roughnessAt(const Actor& actor, const BonePalette& bones, float y, float z) {
+HeadSample headAt(const Actor& actor, const BonePalette& bones, float y, float z, bool skipHair = false) {
     const auto& m = actor.surface;
     const auto toHead = glm::inverse(bones[Head]);
     const auto vertex = [&](u32 i) {
@@ -35,6 +39,8 @@ float roughnessAt(const Actor& actor, const BonePalette& bones, float y, float z
     float nearest = 0, material = 1;
     for (std::size_t i = 0; i < m.indices.size(); i += 3) {
         const auto ia = m.indices[i], ib = m.indices[i + 1], ic = m.indices[i + 2];
+        if (skipHair && m.uvs[ia].y * 512 < 160)
+            continue;
         const Vec3 a = vertex(ia), b = vertex(ib) - a, c = vertex(ic) - a;
         const float det = b.y * c.z - c.y * b.z;
         if (std::abs(det) < 0.00001f)
@@ -51,7 +57,11 @@ float roughnessAt(const Actor& actor, const BonePalette& bones, float y, float z
         }
     }
     REQUIRE(nearest > 35);
-    return material;
+    return {nearest, material};
+}
+
+float roughnessAt(const Actor& actor, const BonePalette& bones, float y, float z) {
+    return headAt(actor, bones, y, z).roughness;
 }
 
 TEST_CASE("Resident: the moving lids cover both corneas on impact and after a fall") {
@@ -67,13 +77,49 @@ TEST_CASE("Resident: the moving lids cover both corneas on impact and after a fa
             CHECK(dead == animate(rig, Pose::Dead, 100, 1));
             for (float y : {-18.0f, 18.0f}) {
                 CAPTURE(y);
-                CHECK(roughnessAt(actor, rest, y, 910) < 0.4f);
+                // Even the narrowest resting lids expose the pupil and
+                // some iris on either side of its horizontal midline.
+                for (float z : {908.25f, 910.f, 911.75f})
+                    CHECK(roughnessAt(actor, rest, y, z) < .4f);
                 CHECK(roughnessAt(actor, hit, y, 910) > 0.45f);
                 for (const float offset : {-3.0f, 0.0f, 3.0f}) {
                     for (const float z : {908.5f, 910.0f, 911.5f})
                         CHECK(roughnessAt(actor, dead, y + offset, z) > 0.45f);
                 }
             }
+        }
+    }
+}
+
+TEST_CASE("Resident: each painted lip seam follows the split between the two jaws") {
+    // Mark only the centre of each source lip seam. The eight heights
+    // are measured in the original 887-pixel, two-row face atlas.
+    constexpr std::array<u32, 8> seam{360, 360, 363, 356, 789, 786, 782, 777};
+    ResidentArt art;
+    art.faces = core::Image(16, 887);
+    std::ranges::fill(art.faces.pixels(), core::Rgba8{255, 255, 255, 255});
+    for (u32 tile = 0; tile < seam.size(); ++tile) {
+        for (u32 y = seam[tile] - 2; y <= seam[tile] + 2; ++y)
+            for (u32 x = 0; x < 4; ++x)
+                art.faces.at(4 * (tile % 4) + x, y) = {0, 0, 0, 255};
+    }
+    for (auto body : {Body::Skirt, Body::Human}) {
+        for (u32 id : {0u, 1u, 3u, 4u}) {
+            CAPTURE(id);
+            const auto actor = resident(body, id, Outfit::Resident, &art);
+            const auto& mesh = actor.surface;
+            bool found = false;
+            for (std::size_t i = 0; i < actor.skin.size(); ++i) {
+                const auto p = mesh.positions[i] * (1000 / actor.rig.height);
+                if (actor.skin[i].first != Neck || std::abs(p.y) > .05f || std::abs(p.z - 874) > .2f)
+                    continue;
+                const auto uv = mesh.uvs[i] * 512.f;
+                if (uv.y >= 452)
+                    continue; // Inside of the mouth.
+                CHECK(mesh.picture.at(static_cast<u32>(uv.x), static_cast<u32>(uv.y)).r < 32);
+                found = true;
+            }
+            CHECK(found);
         }
     }
 }
@@ -93,13 +139,23 @@ TEST_CASE("Resident: small changes in gaze move both irises together and leave t
         if (b.roughness >= 0.4f)
             continue;
         const int side = p.y > 0;
-        const auto distance = std::hypot(std::abs(p.y) - 18, p.z - 910);
+        // Find the centres of the two corneal patches, independent of the
+        // spacing of the sockets on this skull.
+        const auto uv = m.uvs[i] * 512.f;
+        const auto distance = std::hypot(std::abs(uv.x - 338) - 87, uv.y - 482);
         if (distance < nearest[side]) {
             nearest[side] = distance;
             iris[side] = i;
         }
     }
-    REQUIRE(*std::ranges::max_element(nearest) < 2);
+    REQUIRE(*std::ranges::max_element(nearest) < 3);
+    // At rest the central normals point forward, with only a little
+    // convergence. A pair splayed towards the temples catches a window
+    // across one pupil and leaves the other eye dark.
+    for (const auto i : iris) {
+        CHECK(m.normals[i].x > .97f);
+        CHECK(std::abs(m.normals[i].y) < .06f);
+    }
     float movement = 0;
     for (int frame = 0; frame < 240; ++frame) {
         const auto bones = animate(rig, Pose::Standing, frame / 30.0, 1);
@@ -133,6 +189,33 @@ TEST_CASE("Resident: a helmet clears the hair, including a long style and a bun"
                 FAIL("Hair extends beyond the inner helmet at vertex " << i);
         }
         CHECK(hair > 0);
+    }
+}
+
+TEST_CASE("Resident: the front hairline starts just beneath the actual forehead") {
+    for (auto body : {Body::Human, Body::Skirt}) {
+        for (u32 variant : {0u, 52u, kFaceCount - 1}) {
+            CAPTURE(variant);
+            const auto actor = resident(body, variant);
+            const auto pose = animate(actor.rig, Pose::Standing, 0, 1);
+            const auto& mesh = actor.surface;
+            int roots = 0;
+            for (std::size_t i = 0; i < actor.skin.size(); ++i) {
+                const auto uv = mesh.uvs[i] * 512.f;
+                // First ring, straight ahead and 30 degrees to either side.
+                if (actor.skin[i].first != Head || std::abs(uv.y - 68) > .01f)
+                    continue;
+                const float across = std::abs(uv.x - 273.5f);
+                if (across > .01f && std::abs(across - 37.75f) > .01f)
+                    continue;
+                const auto p = mesh.positions[i] * (1000 / actor.rig.height);
+                const float under = headAt(actor, pose, p.y, p.z, true).depth - p.x;
+                CHECK(under > .45f);
+                CHECK(under < 1.8f);
+                ++roots;
+            }
+            CHECK(roots == 3);
+        }
     }
 }
 

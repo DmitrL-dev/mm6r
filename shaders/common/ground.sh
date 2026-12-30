@@ -1,3 +1,15 @@
+// One continuous bed of granite across both triangles and neighbouring cells.
+// The atlas has about seven setts across and nine courses down. Work at a
+// slight angle to the road, letting the joints wander over a few metres.
+// Keep the coordinates unwrapped for mip selection and the tangent frame.
+vec2 pavingCourses(vec2 at)
+{
+	vec2 p = at * vec2(1.0, -1.0) / 512.0;
+	vec3 bow = sin(vec3(dot(p, vec2(2.13, 3.11)), dot(p, vec2(3.67, -1.72)), dot(p, vec2(0.89, 0.74))));
+	return vec2(1.71 * p.x + 0.15 * p.y, 1.55 * p.y - 0.12 * p.x)
+	       + vec2(0.065, 0.039) * bow.xy + vec2(0.08, -0.033) * bow.z;
+}
+
 // On paved cells the unused sector darkness carries the eight missing
 // neighbours (assets::markPavingEdges). A missing diagonal rounds the inside
 // corner of a bend even when both of its adjoining edges are shared.

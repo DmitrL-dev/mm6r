@@ -16,6 +16,8 @@
 #include <string_view>
 #include <vector>
 
+#include "hud_layout.h"
+#include "visit_layout.h"
 #include "visits.h"
 
 namespace mm6r::app {
@@ -104,18 +106,14 @@ struct Box {
 using Lines = std::vector<std::string_view>;
 using Quad = render::Canvas::Quad;
 
-// Lay out in a 720-high space with at least 960 units across. Rasterize text
-// at the actual display size and snap the two sides of a rule independently.
-struct Ink {
+// Rasterize text at the actual display size and snap the two sides of a rule independently.
+struct Ink : VisitLayout {
     render::Canvas& canvas;
     StoryText& type;
-    float unit;
-    Vec2 extent;
     Vec2 pointer;
 
     Ink(render::Canvas& surface, StoryText& text, IVec2 viewport, Vec2 pointerPixels)
-        : canvas(surface), type(text), unit(std::min(viewport.x / 960.0f, viewport.y / 720.0f)),
-          extent(Vec2(viewport) / unit), pointer(pointerPixels / unit) {}
+        : VisitLayout(viewport), canvas(surface), type(text), pointer(pointerPixels / unit) {}
 
     Box bounds(bool journal, float facesTop = 0) const {
         const float top = journal ? 44 : 52;
@@ -125,8 +123,7 @@ struct Ink {
             const auto w = std::min(extent.x - 72, 978.0f);
             return {(extent.x - w) / 2, top, w, bottom - top};
         }
-        const auto w = std::clamp(extent.x * 0.43f, 486.0f, 572.0f);
-        return {extent.x - w - 32, top, w, bottom - top};
+        return {cardLeft, top, cardWidth, bottom - top};
     }
 
     bool over(Box b) const {
@@ -756,13 +753,11 @@ void Visits::street(IVec2 viewport) {
                                                              words(wind.point), percent(air.wind));
         const auto humidity = std::format("{} {}", words("humidityShort"), percent(air.humidity));
         const auto temp = degrees(air.temperature, m_russian, !m_text.supportsCyrillic());
-        // InGame::drawClock and the minimap use the height of the original
-        // 480-row HUD. Keep one inset below both dials, even on narrow screens.
-        constexpr float kRadius = 56;
+        const auto dials = hudDials(m_play.m_options.modernGraphics);
         constexpr float kInset = 6;
         const float hudScale = ink.extent.y / 480;
         const float x = kInset * hudScale;
-        const float top = (2 * kRadius + 2 * kInset) * hudScale;
+        const float top = (dials.centre + dials.clockRadius + kInset) * hudScale;
         const float y = top + 16;
         // Fixed columns keep the miniature instrument still as numbers change.
         ink.fill({x, top, 368, 32}, kSlate);
@@ -808,6 +803,14 @@ void Visits::street(IVec2 viewport) {
         }
     }
 
+    // Even when the minimap has no building label, a click there opens the map.
+    // Free look uses the centre ray regardless of the previous pointer position.
+    const auto pointer = m_play.m_pointer;
+    if (!m_play.relativeMouse() && m_play.m_book &&
+        ((m_play.m_minimap && m_play.m_minimap->contains(pointer)) ||
+         (m_play.m_clockDial && m_play.m_clockDial->contains(pointer)))) {
+        return;
+    }
     if (m_play.m_hint.empty() && m_play.m_tip.empty() && offersEntry(m_play.pointed())) {
         const Vec2 at = m_play.m_controls.freeLook() ? ink.extent * 0.5f : ink.pointer;
         ink.diamond(at.x, at.y, 7, kAmber);

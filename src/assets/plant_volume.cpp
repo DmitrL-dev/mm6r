@@ -28,6 +28,22 @@ core::Rgba8 rgb(Vec3 colour) {
     return {byte(colour.r), byte(colour.g), byte(colour.b), 255};
 }
 
+// Measure the envelope separately from its fill. A winter tree can be wide
+// through the middle even when only a few branches cross each scan line.
+struct TreeProfile {
+    std::array<float, 5> width{}; // from the leader down to the roots
+    float fill = 0;
+    float snow = 0;
+
+    bool bare() const { return fill < 0.70f; }
+
+    float span(float z) const {
+        const float row = std::clamp(4.5f - 5 * z, 0.0f, 4.0f);
+        const auto i = std::min<std::size_t>(static_cast<std::size_t>(row), 3);
+        return std::lerp(width[i], width[i + 1], row - static_cast<float>(i));
+    }
+};
+
 struct PlantMesh {
     ModelPart mesh;
     u32 seed;
@@ -39,7 +55,7 @@ struct PlantMesh {
     }
 
     // An original leaf spray cutout for the bent surfaces of the tree.
-    void leafPattern(Vec3 green) {
+    void leafPattern(Vec3 green, float snow) {
         const int side = static_cast<int>(mesh.picture.height());
         const auto stamp = [&](Vec2 from, Vec2 to, float width, Vec3 tint) {
             const auto axis = to - from;
@@ -70,20 +86,24 @@ struct PlantMesh {
             const float f = static_cast<float>(i) / 14;
             const float sign = i % 2 == 0 ? -1.0f : 1.0f;
             const Vec2 from = Vec2(0.5f, 0.038f + 0.76f * f) * scale;
-            const Vec2 to = from + Vec2(sign * (0.33f - 0.19f * f * f), 0.16f) * scale;
+            const float reach = 0.25f + 0.09f * std::sin(i * 2.21f) + 0.06f * std::sin(f * kTurn);
+            const Vec2 to = from + Vec2(sign * reach, 0.16f) * scale;
             stamp(from, to, 1.3f, twig);
             for (int j = 0; j < 16; ++j) {
                 const float u = static_cast<float>(j) / 16;
                 const auto root = from + (to - from) * u;
                 const auto direction = glm::normalize(Vec2(sign * (0.35f + u), j % 2 ? 1.0f : -0.51f));
                 const float size = 7 + random() * 7;
-                const Vec3 tint = green * (0.54f + random() * 0.86f + f * 0.38f);
-                stamp(root, root + direction * size, 0.39f * size, tint);
+                const float fleck = random();
+                const Vec3 tint = green * (0.53f + fleck * 0.61f + f * 0.51f);
+                // Only outer clusters catch snow. The interior stays dark.
+                const float frost = snow * std::clamp(3 * f + fleck - 1.55f, 0.0f, 1.0f);
+                stamp(root, root + direction * size, 0.37f * size, tint + frost * Vec3(98, 116, 134));
             }
         }
     }
 
-    void palette(Vec3 leaves, Vec3 petals) {
+    void palette(Vec3 leaves, Vec3 petals, Vec3 bark = Vec3(94, 73, 52)) {
         constexpr u32 kSide = 128;
         mesh.picture = core::Image(kSide * Count, kSide);
         for (u32 y = 0; y < kSide; ++y) {
@@ -95,8 +115,8 @@ struct PlantMesh {
                 const float groove =
                     std::sin(u * 94 + std::sin(v * 9 + u * 21) * 1.32f + std::sin(13 * v) * 0.72f);
                 const float flake = std::sin(x * 0.7f + y * 0.23f) * std::sin(y * 1.02f - x * 0.33f);
-                mesh.picture.at(x + kSide * Bark, y) = rgb(
-                    Vec3(94, 73, 52) * (0.86f + 0.25f * groove + 0.52f * grain + 0.22f * flake + v * 0.17f));
+                mesh.picture.at(x + kSide * Bark, y) =
+                    rgb(bark * (0.86f + 0.25f * groove + 0.52f * grain + 0.22f * flake + v * 0.17f));
                 mesh.picture.at(x + kSide * Leaf, y) =
                     rgb(leaves * (0.8f + v * 0.72f - 0.23f * vein + grain * 0.16f));
                 mesh.picture.at(x + kSide * Petal, y) =
@@ -150,13 +170,17 @@ struct PlantMesh {
         const auto axial = glm::normalize(reach);
         const auto side = glm::normalize(glm::cross(kUp, axial));
         const auto tangent = side * std::cos(twist) + glm::cross(axial, side) * std::sin(twist);
-        const auto n = glm::normalize(glm::cross(axial, tangent) + kUp * 0.72f);
+        // Blend toward the outside of the clump. Even the four-triangle
+        // spray keeps the change in light across the folded midrib.
+        const auto n = glm::normalize(glm::cross(axial, tangent) * 0.54f + kUp * 0.86f + axial * 0.49f);
+        const auto normal = [&](float w, float t) { return n + tangent * (0.54f * w) + axial * (t * 0.43f); };
         if (distant) {
-            const auto a = vertex(base - tangent * width * 0.7f, n, Foliage, 0, 0);
-            const auto b = vertex(base + tangent * width * 0.7f, n, Foliage, 1, 0);
-            const auto c = vertex(base + reach + tangent * width, n, Foliage, 1, 1);
-            const auto d = vertex(base + reach - tangent * width, n, Foliage, 0, 1);
-            const auto m = vertex(base + reach * 0.5f + kUp * width * 0.41f, n, Foliage, 0.5f, 0.5f);
+            const auto a = vertex(base - tangent * width * 0.7f, normal(-1, 0), Foliage, 0, 0);
+            const auto b = vertex(base + tangent * width * 0.7f, normal(1, 0), Foliage, 1, 0);
+            const auto c = vertex(base + reach + tangent * width, normal(1, 1), Foliage, 1, 1);
+            const auto d = vertex(base + reach - tangent * width, normal(-1, 1), Foliage, 0, 1);
+            const auto m =
+                vertex(base + reach * 0.5f + kUp * width * 0.41f, normal(0, 0.5f), Foliage, 0.5f, 0.5f);
             mesh.indices.insert(mesh.indices.end(), {a, b, m, b, c, m, c, d, m, d, a, m});
             return;
         }
@@ -167,8 +191,7 @@ struct PlantMesh {
                 const float w = static_cast<float>(j);
                 const Vec3 at =
                     centre + tangent * width * w * (0.69f + 0.38f * t) - kUp * width * (0.29f * w * w);
-                const auto id =
-                    vertex(at, n + tangent * (0.46f * w) + axial * (t * 0.5f), Foliage, (w + 1) * 0.5f, t);
+                const auto id = vertex(at, normal(w, t), Foliage, (w + 1) * 0.5f, t);
                 if (ring && j > -1) {
                     quad(id - 4, id - 3, id, id - 1);
                 }
@@ -176,49 +199,67 @@ struct PlantMesh {
         }
     }
 
-    void crown(Vec3 centre, Vec3 radius) {
+    void crown(Vec3 centre, Vec3 radius, Vec3 outward, const TreeProfile& profile) {
         const float offset = random() * kTurn;
+        if (profile.bare()) {
+            // Open forks have a continuous wooden tip, even at a distance.
+            for (int i = 0; i < 3; ++i) {
+                const auto dir = radial(offset + i * kTurn / 3);
+                const auto bend = centre + (dir * 0.34f + outward * 0.34f + kUp * 0.38f) * radius;
+                const auto tip = bend + (dir * 0.37f + kUp * (0.22f + random() * 0.52f)) * radius;
+                const float r = radius.x * 0.023f;
+                branch(centre, bend, r, r * 0.62f, Bark, 3);
+                branch(bend, tip, r * 0.68f, r * 0.10f, Bark, 3);
+                if (!distant)
+                    branch(bend, bend + (glm::cross(kUp, dir) + kUp) * radius * 0.42f, r * 0.44f, r * 0.06f,
+                           Bark, 3);
+            }
+            return;
+        }
         for (int i = 0; i < 19; ++i) {
             const float fraction = static_cast<float>(i) / 19;
             const float rise = -0.63f + 1.62f * fraction;
             const float angle = offset + i * kSpiral;
             const auto dir = radial(angle);
-            const auto shoot =
-                (dir * std::sqrt(1 - rise * rise) + kUp * rise) * radius * (0.79f + 0.49f * random());
-            const auto elbow = centre + shoot * 0.39f;
-            const float spread = radius.x * (0.32f + random() * 0.22f);
-            if (!distant && i % 3 == 0) {
-                branch(centre, elbow, 0.034f * radius.x, 0.015f * radius.x, Bark, 4);
-            }
+            const auto shoot = (dir * std::sqrt(1 - rise * rise) + kUp * rise + outward * 0.31f) * radius *
+                               (0.74f + 0.55f * random());
+            const float spread = radius.x * (0.3f + random() * 0.23f) * profile.fill;
             // Consume the same sequence at both distances, including
             // omitted shoots, so the larger branches keep their shape.
             const auto twist = (random() - 0.5f) * 2.55f;
             const float size = radius.x * (0.12f + 0.18f * random());
             const float tilt = random() - 0.44f;
-            if (distant) {
-                if (i % 3 == 0)
-                    spray(centre, shoot * 1.12f, spread * 1.38f, twist);
-            } else {
-                spray(centre + shoot * 0.12f, shoot, spread, twist);
-                blade(centre + shoot * 0.89f, (dir + kUp * tilt) * size, size * 0.48f, Leaf);
-            }
+            if (distant && i % 2 == 0)
+                continue;
+            spray(centre, shoot, distant ? spread * 1.23f : spread, twist);
+            if (distant)
+                continue;
+            if (i % 3 == 0)
+                branch(centre, centre + shoot * 0.5f + kUp * spread * 0.41f, 0.023f * radius.x,
+                       0.012f * radius.x, Bark, 4);
+            const auto petiole = centre + shoot * 0.88f + kUp * (spread * 0.41f * 0.24f);
+            blade(petiole, (dir + kUp * tilt) * size, size * 0.48f, Leaf);
         }
     }
 
     // Rings follow a crooked centre line. A flared base melts into curved
     // roots and the crown forks at uneven heights along the upper trunk.
-    void tree(float w, float h, bool narrow) {
-        const float r = w * (narrow ? 0.063f : 0.040f);
+    void tree(float w, float h, const TreeProfile& profile) {
+        const bool spire = profile.width[0] < profile.width[3] * 0.49f;
+        const float r = w * (w < h * 0.55f ? 0.063f : 0.040f);
         const float lean = (random() - 0.5f) * w * 0.22f;
         const float twist = random() * kTurn;
         const auto trunk = [&](float t) {
             return Vec3(lean * t + w * 0.027f * std::sin(9 * t), 0.03f * w * std::sin(6 * t), t * h);
         };
-        constexpr int kSides = 17;
+        // Save the distant triangles for the silhouette. Keep alternate
+        // rings, including the foot and the junction with the leader.
+        const int sides = distant ? 9 : 17;
         constexpr std::array<float, 9> kRings{0, 0.035f, 0.13f, 0.235f, 0.34f, 0.46f, 0.58f, 0.70f, 0.83f};
-        for (const auto t : kRings) {
-            for (int i = 0; i <= kSides; ++i) {
-                const float u = static_cast<float>(i) / kSides;
+        for (std::size_t j = 0; j < kRings.size(); j += distant ? 2 : 1) {
+            const float t = kRings[j];
+            for (int i = 0; i <= sides; ++i) {
+                const float u = static_cast<float>(i) / static_cast<float>(sides);
                 const float angle = u * kTurn + twist + t * 0.54f;
                 const float flute = 0.52f + 0.48f * std::cos(7 * angle);
                 const float swell = std::exp(-22 * t) * flute;
@@ -227,7 +268,7 @@ struct PlantMesh {
                 const auto id =
                     vertex(trunk(t) + dir * radius, dir + kUp * (swell * 0.51f), Bark, u, t / 0.83f);
                 if (i && t > 0) {
-                    quad(id - kSides - 2, id - kSides - 1, id, id - 1);
+                    quad(id - sides - 2, id - sides - 1, id, id - 1);
                 }
             }
         }
@@ -235,31 +276,40 @@ struct PlantMesh {
             const auto dir = radial(i * kTurn / 7 + twist);
             const auto reach = r * (2.1f + 1.65f * random());
             const auto bend = dir * r * 1.54f + kUp * r * 0.47f;
-            branch(trunk(0.10f), bend, r * 0.57f, r * 0.40f, Bark, 6);
-            branch(bend, dir * reach + kUp * r * 0.025f, r * 0.40f, r * 0.032f, Bark, 6);
+            branch(trunk(0.10f), bend, r * 0.57f, r * 0.40f, Bark, distant ? 3 : 6);
+            branch(bend, dir * reach + kUp * r * 0.025f, r * 0.40f, r * 0.032f, Bark, distant ? 3 : 6);
         }
+        // A slim base leaves a clear bole. Lower tiers of a conifer reach
+        // out and down, while the forks of a high canopy ascend together.
+        const float skirt =
+            std::clamp((profile.width[3] - 0.17f) * 1.37f + profile.width[4] * 0.60f, 0.0f, 1.0f);
+        const float first = 0.39f - 0.255f * skirt;
         for (int i = 0; i < 13; ++i) {
             const float t = static_cast<float>(i) / 13;
             const float angle = twist + i * kSpiral + random() * 0.54f;
             const Vec3 dir = radial(angle);
-            const auto base = trunk(0.25f + 0.49f * t);
-            const float taper = narrow ? 1 - 0.76f * t : 1 - 0.51f * t * t;
-            const float reach = w * (0.233f + 0.134f * random()) * taper;
-            const auto elbow = base + dir * reach * 0.37f + kUp * h * (0.055f + 0.038f * random());
-            const auto tip =
-                elbow + dir * reach * 0.59f + kUp * h * (narrow ? 0.02f : 0.049f + 0.095f * random());
-            branch(base, elbow, r * 0.50f * taper, r * 0.29f * taper);
-            branch(elbow, tip, r * 0.32f * taper, r * 0.068f * taper);
-            const float size = w * taper * (0.16f + random() * 0.063f);
-            crown(tip, {size, size, h * (narrow ? 0.089f : 0.105f)});
+            const float z = std::lerp(first, 0.75f, t);
+            const auto base = trunk(z);
+            const float taper =
+                (0.17f + 0.89f * profile.span(z + (spire ? 0.05f : 0.16f))) * (1 - 0.25f * t * t);
+            const float reach = w * (0.247f + 0.134f * random()) * taper;
+            const auto elbow = base + dir * reach * 0.41f + kUp * h * (0.044f + 0.046f * random());
+            const float lift = spire ? -0.060f + 0.076f * t : 0.047f + 0.087f * random();
+            const auto tip = elbow + dir * reach * 0.59f + kUp * h * lift;
+            branch(base, elbow, r * 0.50f * taper, r * 0.29f * taper, Bark, distant ? 5 : 7);
+            branch(elbow, tip, r * 0.32f * taper, r * 0.068f * taper, Bark, distant ? 5 : 7);
+            const float size = w * taper * (0.14f + random() * 0.058f);
+            const float depth = h * (spire ? 0.064f : 0.104f);
+            crown(tip, {size, size, depth}, dir, profile);
             for (int j : {-1, 1}) {
-                const auto fork =
-                    elbow + radial(angle + j * 0.85f) * size * 0.90f + kUp * h * (0.043f + random() * 0.102f);
-                branch(elbow, fork, r * 0.23f * taper, r * 0.05f * taper, Bark, 5);
-                crown(fork, {size * 0.78f, size * 0.78f, h * 0.103f});
+                const auto side = radial(angle + j * 0.98f);
+                const auto fork = elbow + side * size * 1.06f + kUp * h * (lift + random() * 0.09f - 0.045f);
+                branch(elbow, fork, r * 0.23f * taper, r * 0.05f * taper, Bark, distant ? 4 : 5);
+                crown(fork, {size * 0.74f, size * 0.74f, depth * 0.86f}, side, profile);
             }
         }
-        crown(trunk(0.83f), {w * 0.16f, w * 0.16f, h * 0.128f});
+        const float top = w * (0.052f + profile.width[0] * 0.18f);
+        crown(trunk(0.83f), {top, top, h * 0.128f}, kUp, profile);
     }
 
     // Fluted columns with rounded shoulders and caps. The arms rise from
@@ -324,15 +374,29 @@ struct PlantMesh {
 ModelPart plantVolume(const core::Image& image, Plant kind, u32 variant, bool distant) {
     Vec3 canopy(0), blossom(0);
     int count = 0, bright = 0;
-    for (const auto& p : image.pixels()) {
-        if (p.a < 128) {
-            continue;
+    TreeProfile profile;
+    for (u32 y = 0; y < image.height(); ++y) {
+        u32 first = image.width(), end = 0;
+        for (u32 x = 0; x < image.width(); ++x) {
+            const auto p = image.at(x, y);
+            if (p.a < 128)
+                continue;
+            canopy += Vec3(p.r, p.g, p.b);
+            ++count;
+            if (kind == Plant::Tree) {
+                first = std::min(first, x);
+                end = x + 1;
+                if (std::min({p.r, p.g, p.b}) > 160)
+                    profile.snow += 1;
+            } else if (std::max(p.r, p.b) > 100 && (p.r > p.g || p.b > p.g)) {
+                blossom += Vec3(p.r, p.g, p.b);
+                ++bright;
+            }
         }
-        canopy += Vec3(p.r, p.g, p.b);
-        ++count;
-        if (std::max(p.r, p.b) > 100 && (p.r > p.g || p.b > p.g)) {
-            blossom += Vec3(p.r, p.g, p.b);
-            ++bright;
+        if (end > first) {
+            const auto span = static_cast<float>(end - first);
+            profile.width[5 * y / image.height()] += span;
+            profile.fill += span;
         }
     }
     if (!count) {
@@ -344,9 +408,17 @@ ModelPart plantVolume(const core::Image& image, Plant kind, u32 variant, bool di
     const auto height = static_cast<float>(image.height());
     const Vec3 leaves = canopy / static_cast<float>(count);
     if (kind == Plant::Tree) {
-        plant.palette(leaves * 1.22f + Vec3(5, 7, 2), Vec3(0));
-        plant.leafPattern(leaves * Vec3(1.69f, 1.42f, 1.16f) + Vec3(14, 13, 2));
-        plant.tree(width, height, width < height * 0.55f);
+        for (float& span : profile.width)
+            span = std::min(1.0f, span * 5 / (width * height));
+        profile.fill = static_cast<float>(count) / profile.fill;
+        profile.snow = std::clamp((profile.snow / static_cast<float>(count) - 0.02f) * 9, 0.0f, 1.0f);
+        if (profile.bare()) {
+            plant.palette(Vec3(0), Vec3(0), leaves + Vec3(20, 12, 8) + profile.snow * Vec3(19, 26, 35));
+        } else {
+            plant.palette(leaves * 1.22f + Vec3(5, 7, 2) + profile.snow * Vec3(50, 56, 64), Vec3(0));
+            plant.leafPattern(leaves * Vec3(1.43f, 1.39f, 1.22f) + Vec3(13, 13, 4), profile.snow);
+        }
+        plant.tree(width, height, profile);
     } else if (kind == Plant::Cactus) {
         plant.palette(leaves + Vec3(7, 12, 3), Vec3(0));
         plant.cactus(width, height);
@@ -360,8 +432,14 @@ ModelPart plantVolume(const core::Image& image, Plant kind, u32 variant, bool di
         bottom = std::min(bottom, p.z);
         top = std::max(top, p.z);
     }
-    for (auto& p : plant.mesh.positions) {
-        p.z = (p.z - bottom) * height / (top - bottom);
+    const float scale = height / (top - bottom);
+    for (std::size_t i = 0; i < plant.mesh.positions.size(); ++i) {
+        auto& p = plant.mesh.positions[i];
+        p.z = (p.z - bottom) * scale;
+        if (kind == Plant::Tree) {
+            auto& n = plant.mesh.normals[i];
+            n = glm::normalize(Vec3(n.x, n.y, n.z / scale));
+        }
     }
     return std::move(plant.mesh);
 }

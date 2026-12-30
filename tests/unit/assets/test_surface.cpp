@@ -575,6 +575,385 @@ TEST_CASE("Surface: paving moves whole flat cells between distinct nearby entran
     CHECK(partitionPaving(mesh, ground, order) == 0);
 }
 
+WorldMesh timberWall(float columns, bool mirrored = false) {
+    WorldMesh mesh;
+    const float w = columns * 128;
+    exteriorFace(mesh, {{0, 0, 0}, {w, 0, 0}, {w, 0, 256}, {0, 0, 256}}, {0, -1, 0});
+    auto& wall = mesh.batches.front();
+    wall.texture = "oak-panel";
+    for (auto& p : wall.vertices) {
+        p.u = mirrored ? columns - p.x / 128 : p.x / 128;
+        p.v = 1 - p.z / 256;
+    }
+    return mesh;
+}
+
+std::size_t fitTimber(WorldMesh& mesh, std::span<const DoorPanel> entrances = {},
+                      std::span<const u8> heights = {}) {
+    const auto timber = [](std::string_view name) { return name == "oak-panel"; };
+    return addArchitecture(mesh, {}, {}, nullptr, nullptr, {timber, entrances, heights});
+}
+
+TEST_CASE("Surface: narrow timber bays follow the painted brace and stand on a stone sill") {
+    for (bool mirrored : {false, true}) {
+        CAPTURE(mirrored);
+        auto mesh = timberWall(1, mirrored);
+        const auto count = fitTimber(mesh);
+        REQUIRE(mesh.batches.size() == 2);
+        const auto& trim = mesh.batches.back();
+        REQUIRE(trim.texture == kTrimTexture);
+        CHECK(count <= 148);
+        CHECK(std::ranges::all_of(trim.vertices, [](const auto& p) {
+            return p.x >= 0 && p.x <= 128 && p.z >= 0 && p.z <= 256 && p.y <= 0 && p.y >= -16;
+        }));
+        CHECK(std::ranges::any_of(
+            trim.vertices, [](const auto& p) { return p.v < .125f && p.z > 24 && p.z < 36 && p.y < -7; }));
+        bool diagonal = false;
+        for (std::size_t i = 0; i < trim.indices.size(); ++i) {
+            const auto& a = trim.vertices.at(trim.indices[i]);
+            const auto& b = trim.vertices.at(trim.indices[i / 3 * 3 + (i + 1) % 3]);
+            if (std::abs(a.x - b.x) < 80 || a.y > -5 || b.y > -5 || a.v < .125f || a.v >= .25f)
+                continue;
+            const float x = (a.x + b.x) * .5f;
+            const float u = mirrored ? 1 - x / 128 : x / 128;
+            const float height = 256 * (1 - (.61f - .53f * u));
+            if (std::abs((a.z + b.z) * .5f - height) < 12 &&
+                (a.x - b.x) * (a.z - b.z) * (mirrored ? -1 : 1) > 6400)
+                diagonal = true;
+        }
+        CHECK(diagonal);
+        CHECK(fitTimber(mesh) == 0);
+    }
+}
+
+TEST_CASE("Surface: the coping and head cover the open joints even on the smallest timber bay") {
+    for (float width : {112.f, 256.f}) {
+        for (float height : {192.f, 320.f}) {
+            CAPTURE(width);
+            CAPTURE(height);
+            auto wall = timberWall(1);
+            for (auto& p : wall.batches.front().vertices) {
+                p.x *= width / 128;
+                p.z *= height / 256;
+            }
+            REQUIRE(fitTimber(wall) > 0);
+            const float sill = .132f * height;
+            bool drip = false, foot = false;
+            int shoulders = 0;
+            for (const auto& p : wall.batches.back().vertices) {
+                if ((p.nz > .999f && std::abs(p.z - (sill - 4)) < .01f) ||
+                    (p.nz < -.999f && std::abs(p.z - sill) < .01f))
+                    FAIL("Hidden horizontal face at the coping");
+                drip |= p.nz > .999f && std::abs(p.z - sill) < .01f && p.y < -8;
+                foot |= p.nz < -.97f && p.ny > .1f && p.z < .82f * height;
+                // Every corner of the bracket end must be inside the bevelled head plate.
+                if (p.y > -11 || p.y < -15.4f || p.z < .94f * height || p.z > .945f * height)
+                    continue;
+                const float bevel = (-p.y / 15.5f - .64f) / .36f;
+                if (p.x <= .35f || p.x >= width - .35f || p.z <= height * (.931f + .0345f * .29f * bevel))
+                    FAIL("Uncovered bracket end");
+                if (p.nz > .97f)
+                    FAIL("Hidden bracket cap");
+                shoulders |= p.x < width / 2 ? 1 : 2;
+            }
+            CHECK(shoulders == 3);
+            CHECK(drip);
+            CHECK(foot);
+        }
+    }
+}
+
+TEST_CASE("Surface: timber head plates fit under the original sloping stable eaves") {
+    auto wall = timberWall(3, true);
+    // The soffit drops eight units across sixteen. The third bay is uncovered.
+    exteriorFace(wall, {{-16, -16, 248}, {0, 0, 256}, {128, 0, 256}, {256, 0, 256}, {256, -16, 248}},
+                 glm::normalize(Vec3(0, .5f, -1)));
+    REQUIRE(fitTimber(wall) > 0);
+    unsigned plates = 0;
+    bool bracket = false, seat = false;
+    for (const auto& p : wall.batches.back().vertices) {
+        if (p.x < 256 && p.z > 256 + .5f * p.y + .01f)
+            FAIL("Timber breaks through the soffit");
+        if (p.y < -15.4f && p.z > 245) {
+            if (p.x > 256)
+                CHECK(p.z > 253);
+            plates |= p.x < 128 ? 1u : p.x < 256 ? 2u : 4u;
+        }
+        // The bracket ends at z = 241.9, just inside the outer bevel.
+        seat |= p.x < 8 && p.y < -15.4f && p.z > 238 && p.z < 241;
+        bracket |= p.x < 8 && p.y < -14 && p.y > -15.4f && p.z > 241 && p.z < 242;
+    }
+    CHECK(plates == 7u);
+    CHECK(bracket);
+    CHECK(seat);
+}
+
+TEST_CASE("Surface: repeated timber bays share posts and leave entrances clear") {
+    auto wall = timberWall(1);
+    const auto single = fitTimber(wall);
+    REQUIRE(single > 0);
+    auto pair = timberWall(2, true);
+    const auto joined = fitTimber(pair);
+    CHECK(joined > single);
+    CHECK(joined < single * 2);
+    CHECK(joined <= 274);
+    // The central bracket spans the narrow split between two head plates.
+    CHECK(std::ranges::any_of(pair.batches.back().vertices, [](const auto& p) {
+        return std::abs(p.x - 128) < 6 && p.nz > .97f && p.ny < -.1f && p.z > 240;
+    }));
+    auto split = timberWall(1);
+    split.batches.push_back(timberWall(1, true).batches.front());
+    for (auto& p : split.batches.back().vertices)
+        p.x += 128;
+    CHECK(fitTimber(split) == joined);
+    auto duplicate = timberWall(1);
+    duplicate.batches.push_back(timberWall(1).batches.front());
+    CHECK(fitTimber(duplicate) == single);
+
+    auto panel = timberWall(2);
+    const std::array doors{DoorPanel{{192, 1, 112}, {0, -1, 0}, 80, 224}};
+    CHECK(fitTimber(panel, doors) == single);
+    CHECK(std::ranges::all_of(panel.batches.back().vertices, [](const auto& p) { return p.x <= 128; }));
+    for (std::string_view test : {"clickable", "crop", "skew", "indoor", "other finish"}) {
+        CAPTURE(test);
+        auto mesh = timberWall(test == "crop" ? .75f : 1.f);
+        auto& batch = mesh.batches.front();
+        if (test == "clickable")
+            batch.clickableFaces.push_back(0);
+        else if (test == "skew")
+            batch.vertices[0].v -= .25f;
+        else if (test == "indoor")
+            mesh.faces.push_back({0, 0, 4});
+        else if (test == "other finish")
+            batch.texture = "lime";
+        auto plain = mesh;
+        CHECK(fitTimber(mesh) == addArchitecture(plain));
+    }
+}
+
+TEST_CASE("Surface: hinged shutters fold only onto a full unobstructed neighbouring bay") {
+    WorldMesh mesh;
+    const auto bay = [&](float x, bool glazed, bool reverse) {
+        auto wall = timberWall(1, reverse);
+        auto& panel = wall.batches.front();
+        for (auto& v : panel.vertices)
+            v.x += x;
+        if (glazed)
+            panel.texture = "glass";
+        mesh.batches.push_back(std::move(panel));
+    };
+    bay(0, true, true);
+    bay(256, true, false);
+    bay(128, false, true);
+    std::vector<DoorPanel> doors;
+    unsigned expected = 3;
+    SUBCASE("Both sides of one post bay") {}
+    SUBCASE("A playable doorway replaces the support") {
+        doors.push_back({{192, 0, 112}, {0, -1, 0}, 80, 224});
+        expected = 0;
+    }
+    SUBCASE("A room door on a window") {
+        doors.push_back({{64, 0, 112}, {0, -1, 0}, 80, 224});
+        expected = 2;
+    }
+    SUBCASE("A clickable window") {
+        mesh.batches[1].clickableFaces.push_back(0);
+        expected = 1;
+    }
+    SUBCASE("A projecting sign") {
+        exteriorFace(mesh, {{143, -12, 135}, {143, -64, 135}, {143, -64, 156}, {143, -12, 156}}, {-1, 0, 0});
+        expected = 2;
+    }
+    SUBCASE("An incomplete window") {
+        for (auto& v : mesh.batches[0].vertices)
+            v.v *= .91f;
+        expected = 2;
+    }
+    SUBCASE("An offset support") {
+        for (auto& v : mesh.batches[2].vertices)
+            v.y += 2;
+        expected = 0;
+    }
+    SUBCASE("Two windows without a supporting panel") {
+        mesh.batches.pop_back();
+        expected = 0;
+    }
+    std::vector<std::array<Vec3, 3>> solids, rain;
+    const auto timber = [](auto name) { return name == "oak-panel"; };
+    const auto glass = [](auto name) { return name == "glass"; };
+    REQUIRE(addArchitecture(mesh, {}, glass, &solids, &rain, {timber, doors, {}}) > 0);
+    CHECK(solids.empty());
+    CHECK(rain.empty());
+    unsigned boards = 0, hardware = 0;
+    for (const auto& v : mesh.batches.back().vertices) {
+        if (v.y >= -17 || std::abs(v.nx) > .99f || std::abs(v.x - 143) < 8)
+            continue;
+        if (v.x < 116 || v.x > 268 || std::abs(v.x - 192) < 12 || v.y <= -25 || v.z < 97 || v.z >= 218)
+            FAIL("Leaf crosses glass, its neighbour or a roof bracket");
+        (v.y < -21 ? hardware : boards) |= v.x < 192 ? 1u : 2u;
+    }
+    CHECK(boards == expected);
+    CHECK(hardware == expected);
+}
+
+TEST_CASE("Surface: footings reach the low side of sloping ground but spare the upper storey") {
+    std::vector<u8> heights(128 * 128, 3);
+    for (int row = 0; row < 128; ++row)
+        heights[row * 128 + 65] = 7;
+    auto wall = timberWall(1);
+    for (auto& p : wall.batches.front().vertices) {
+        p.v *= 2;
+        p.z = 128 + 2 * p.z;
+    }
+    REQUIRE(fitTimber(wall, {}, heights) > 0);
+    const auto& trim = wall.batches.back();
+    CHECK(std::ranges::any_of(trim.vertices,
+                              [](const auto& p) { return p.v < .125f && p.x < 8 && p.z <= 97 && p.y < -5; }));
+    CHECK(std::ranges::none_of(trim.vertices,
+                               [](const auto& p) { return p.z < 95 || (p.z > 384 && p.v < .125f); }));
+}
+
+TEST_CASE("Surface: a two-storey six-bay timber wall keeps the floor over an added entrance") {
+    // The long wall at the keep has a T-junction halfway up one edge.
+    WorldMesh wall;
+    exteriorFace(wall, {{0, 0, 512}, {0, 0, 256}, {0, 0, 0}, {768, 0, 0}, {768, 0, 512}}, {0, -1, 0});
+    auto& face = wall.batches.front();
+    face.texture = "oak-panel";
+    for (auto& p : face.vertices) {
+        p.u = p.x / 128;
+        p.v = 2 - p.z / 256;
+    }
+    auto row = timberWall(6);
+    auto pair = timberWall(2);
+    const auto full = fitTimber(row), two = fitTimber(pair);
+    REQUIRE(full > 2 * two);
+    const std::array entrance{DoorPanel{{384, 0, 122}, {0, -1, 0}, 144, 244}};
+    REQUIRE(fitTimber(wall, entrance) == full + 2 * two);
+    const auto& trim = wall.batches.back();
+    unsigned lower = 0, upper = 0;
+    for (const auto& p : trim.vertices) {
+        REQUIRE(p.x >= 0);
+        REQUIRE(p.x < 768);
+        if (p.z < 256)
+            lower |= 1u << static_cast<unsigned>(p.x / 128);
+        else
+            upper |= 1u << static_cast<unsigned>(p.x / 128);
+    }
+    CHECK(lower == 0b110011u);
+    CHECK(upper == 0b111111u);
+    // An edge crossing the opening could have both endpoints outside it.
+    for (std::size_t i = 0; i < trim.indices.size(); i += 3) {
+        const auto& a = trim.vertices.at(trim.indices[i]);
+        const auto& b = trim.vertices.at(trim.indices[i + 1]);
+        const auto& c = trim.vertices.at(trim.indices[i + 2]);
+        if (std::min({a.z, b.z, c.z}) < 256 && std::max({a.x, b.x, c.x}) > 256 &&
+            std::min({a.x, b.x, c.x}) < 512)
+            FAIL("Lower timber crosses the entrance");
+    }
+}
+
+TEST_CASE("Surface: a split hip eave spans only two bearing timber bays") {
+    const Vec3 front(.6f, -.8f, 0), across(.8f, .6f, 0), up(0, 0, 1);
+    const auto at = [&](float x, float y, float z) { return across * (x - 256) + front * y + up * z; };
+    // Split lower edge and repeated apex, as found in the outdoor outlines.
+    std::vector<Vec3> slope{at(512, 0, 256), at(256, -256, 384), at(256, -256, 384),
+                            at(0, 0, 256),   at(128, 0, 256),    at(384, 0, 256)};
+    std::vector<DoorPanel> added;
+    bool supported = false, second = true;
+    SUBCASE("Door and window between the posts") {
+        supported = true;
+    }
+    SUBCASE("Five corners including a single apex") {
+        slope.erase(slope.begin() + 1);
+        supported = true;
+    }
+    SUBCASE("Four subdivisions and a tripled apex") {
+        slope.insert(slope.begin() + 1, at(256, -256, 384));
+        slope.insert(slope.end() - 1, at(256, 0, 256));
+        supported = true;
+    }
+    SUBCASE("Four subdivisions instead of three") {
+        slope.insert(slope.end() - 1, at(256, 0, 256));
+        supported = true;
+    }
+    SUBCASE("A bearing bay was replaced by an entrance") {
+        added.push_back({at(64, 0, 112), front, 80, 224});
+    }
+    SUBCASE("Roof without its right post") {
+        second = false;
+    }
+    SUBCASE("Broken lower edge") {
+        slope.back().z += 24;
+    }
+    SUBCASE("A detached roof above a second storey") {
+        for (auto& p : slope)
+            p.z += 256;
+    }
+    WorldMesh mesh;
+    exteriorFace(mesh, slope, glm::normalize(up + .5f * front));
+    auto plain = mesh;
+    const auto oldRoof = addArchitecture(plain);
+    for (int i = 0; i < 4; ++i) {
+        if (i == 3 && !second)
+            continue;
+        const float x = 128.f * i;
+        exteriorFace(mesh, {at(x, 0, 0), at(x + 128, 0, 0), at(x + 128, 0, 256), at(x, 0, 256)}, front,
+                     i == 1);
+        auto& wall = mesh.batches.back();
+        wall.texture = i == 1 ? "door" : i == 2 ? "glass" : "oak-panel";
+        for (auto& p : wall.vertices) {
+            p.u = (glm::dot(Vec3(p.x, p.y, p.z), across) + 256 - x) > 64 ? 1 : 0;
+            p.v = 1 - p.z / 256;
+        }
+    }
+    auto walls = mesh;
+    walls.batches.erase(walls.batches.begin());
+    const auto fit = [&](WorldMesh& scene) {
+        std::vector<std::array<Vec3, 3>> solids, shelters;
+        const auto count =
+            addArchitecture(scene, {}, [](auto name) { return name == "glass"; }, &solids, &shelters,
+                            {[](auto name) { return name == "oak-panel"; }, added, {}});
+        CHECK(solids.empty());
+        CHECK(shelters.empty());
+        return count;
+    };
+    if (slope.size() == 5)
+        std::rotate(mesh.batches.begin(), mesh.batches.begin() + 1, mesh.batches.end());
+    const auto baseline = fit(walls) + oldRoof;
+    const auto count = fit(mesh);
+    const auto& trim = mesh.batches.back();
+    bool continuous = false;
+    unsigned feet = 0;
+    for (std::size_t i = 0; i < trim.indices.size(); i += 3) {
+        const auto local = [&](std::size_t j) {
+            const auto& v = trim.vertices.at(trim.indices[i + j]);
+            const Vec3 p(v.x, v.y, v.z);
+            return Vec3(glm::dot(p, across) + 256, glm::dot(p, front), p.z);
+        };
+        const auto a = local(0), b = local(1), c = local(2);
+        const float depth = std::max({a.y, b.y, c.y});
+        if (depth < 25)
+            continue;
+        const auto [left, right] = std::minmax({a.x, b.x, c.x});
+        const float low = std::min({a.z, b.z, c.z});
+        continuous |= right - left > 500;
+        if (low < 240 && depth > 30) {
+            constexpr std::array posts{8.f, 120.f, 392.f, 504.f};
+            for (std::size_t j = 0; j < posts.size(); ++j)
+                if (left >= posts[j] - 7.01f && right <= posts[j] + 7.01f)
+                    feet |= 1u << j;
+        }
+        if (depth >= 37 || (right > 128 && left < 384 && low < 245))
+            FAIL("Carved eave extends into an opening or beyond the collision radius");
+    }
+    CHECK(continuous == supported);
+    CHECK(feet == (supported ? 15u : 0u));
+    if (supported)
+        CHECK(count + 40 <= baseline);
+    else
+        CHECK(count == baseline);
+}
+
 TEST_CASE("Surface: exterior window trim follows tiled UVs and leaves both panes clear") {
     using namespace mm6r;
     using namespace mm6r::assets;

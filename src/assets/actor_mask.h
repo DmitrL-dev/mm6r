@@ -59,12 +59,18 @@ struct Mask {
         return {glm::mix(r.x, r.y, .5f + .5f * facing) + sculpt(y, z) + lift, y, z};
     }
 
-    void build(Sculpt& m) const {
-        m.surface(Head, skin, 72, 58, [&](float u, float v, int) {
-            const float z = 780 + 156 * v;
+    // The same mapping locates a complexion texel and its facial landmarks.
+    static float azimuth(float u) {
+        const float phase = (u - .5f) * turn;
+        return phase - .63f * std::sin(phase);
+    }
+    static float elevation(float v) { return 780 + 156 * v; }
+
+    void build(Sculpt& m, int complexion = -1) const {
+        m.surface(Head, complexion < 0 ? skin : complexion, 72, 58, [&](float u, float v, int) {
+            const float z = elevation(v);
             const auto r = section(z);
-            const float phase = (u - .5f) * turn;
-            const float a = phase - .63f * std::sin(phase);
+            const float a = azimuth(u);
             const float facing = std::cos(a), y = std::sin(a) * r.z;
             return Vertex{
                 {glm::mix(r.x, r.y, .5f + .5f * facing) + sculpt(y, z) * ease(.16f, .56f, facing), y, z}};

@@ -1,6 +1,7 @@
 #include "mm6r/assets/ground_cover.h"
 
 #include <doctest/doctest.h>
+#include <glm/geometric.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -96,6 +97,77 @@ TEST_CASE("Ground cover: small rounded stones meet the road on the flat and both
         CHECK(std::abs(dust.b - 54) < 10);
         CHECK(patch.picture.at(2, 0).r < patch.picture.at(3, 0).r);
     }
+}
+
+TEST_CASE("Ground cover: grass follows the meadow colour and roots stay put across a change of slope") {
+    assets::GroundCover meadow, marsh;
+    meadow.add(ground(), solid({102, 133, 58, 255}));
+    marsh.add(ground(), solid({43, 76, 40, 255}));
+    const auto a = meadow.patch(IVec2(-1)), b = marsh.patch(IVec2(-1));
+    REQUIRE_FALSE(a.positions.empty());
+    CHECK(a.positions == b.positions);
+    CHECK(a.positions.size() <= 224 * 7 * 5);
+    CHECK(a.indices.size() <= 224 * 7 * 9);
+    CHECK(a.picture.at(0, 0).g > b.picture.at(0, 0).g + 20);
+    CHECK(a.picture.at(1, 1).r > b.picture.at(1, 1).r);
+    CHECK(a.picture.at(0, 0).g > a.picture.at(0, 1).g);
+    int roots = 0, blades = 0, broad = 0;
+    for (std::size_t i = 0; i < a.positions.size(); ++i) {
+        const auto p = a.positions[i];
+        const auto uv = a.uvs[i];
+        const float d = (p.x + 512 + p.y) / 512;
+        const float h = p.z - (d > 0 ? 64 * d : -128 * d);
+        CHECK(uv.x >= .125f);
+        CHECK(uv.x <= .375f);
+        CHECK(glm::length(a.normals[i]) == doctest::Approx(1.f));
+        if (uv.y == .75f) {
+            ++roots;
+            CHECK(h < 0);
+            CHECK(h > -2.1f);
+        }
+        blades += uv.y == .25f && h > 15;
+        broad += uv.y == .39f && h < 12;
+    }
+    CHECK(roots > 0);
+    CHECK(blades > 0);
+    CHECK(broad > 0);
+}
+
+TEST_CASE("Ground cover: the verge thins towards paving without growing on a green fleck in stone") {
+    auto flat = ground();
+    for (auto& p : flat.vertices)
+        p.z = 0;
+    core::Image tile(16, 16);
+    std::ranges::fill(tile.pixels(), core::Rgba8{91, 92, 80, 255});
+    tile.at(13, 7) = {75, 103, 62, 255};
+    assets::GroundCover rock;
+    rock.add(flat, tile);
+    CHECK(rock.patch(IVec2(-1)).positions.empty());
+    for (u32 y = 0; y < 16; ++y)
+        for (u32 x = 0; x < 8; ++x)
+            tile.at(x, y) = {75, 103, 62, 255};
+    assets::GroundCover verge;
+    verge.add(flat, tile);
+    const auto patch = verge.patch(IVec2(-1));
+    float tallest = 0, edge = 0;
+    for (const auto p : patch.positions) {
+        CHECK(p.x <= -256.f);
+        tallest = std::max(tallest, p.z);
+        if (p.x > -274.f)
+            edge = std::max(edge, p.z);
+    }
+    CHECK(edge > 0);
+    CHECK(edge < .80f * tallest);
+
+    // Each sample centre looks green, yet the rest of its footprint is road.
+    core::Image road(32, 32);
+    std::ranges::fill(road.pixels(), core::Rgba8{130, 85, 54, 255});
+    for (u32 y = 1; y < 32; y += 2)
+        for (u32 x = 1; x < 32; x += 2)
+            road.at(x, y) = {75, 103, 62, 255};
+    assets::GroundCover crossing;
+    crossing.add(flat, road);
+    CHECK(crossing.patch(IVec2(-1)).positions.empty());
 }
 
 TEST_CASE("Ground cover: stones on dirt and no detail on water, shores, walls or steep faces") {

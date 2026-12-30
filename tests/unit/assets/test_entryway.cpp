@@ -1,3 +1,4 @@
+#include "mm6r/assets/entryway.h"
 #include "mm6r/assets/surface.h"
 
 #include <doctest/doctest.h>
@@ -40,6 +41,48 @@ TEST_CASE("Room textures: local keys work without an art pack and keep opaque mi
     const auto floor = roomTexture("#room-floor", art);
     REQUIRE_FALSE(floor.empty());
     CHECK(floor.at(42, 43).r < 55);
+}
+
+TEST_CASE("Room finishes: the same BLV layout carries plaster, long grain and cross-cut ends") {
+    CHECK_FALSE(roomFinish("#room-door"));
+    CHECK_FALSE(roomFinish("#room-window"));
+    CHECK(roomFinish("#room-lime") == roomFinish("#room-wall"));
+    CHECK(roomMaps(RoomFinish::Back, {}).colour.empty());
+    ArchitectureArt art;
+    for (auto* image : {&art.quarry, &art.street, &art.detail}) {
+        *image = core::Image(65, 65);
+        for (u32 y = 0; y < image->height(); ++y)
+            for (u32 x = 0; x < image->width(); ++x)
+                image->at(x, y) = {170, static_cast<u8>(120 + (3 * x + y) % 75), 90, 255};
+    }
+    const auto beam = roomTexture("#room-beam", art);
+    for (auto key : {"#room-board", "#room-end"})
+        CHECK(roomTexture(key, art).pixels() == beam.pixels());
+
+    std::size_t bytes = 0;
+    for (auto key : {"#room-service", "#room-wall", "#room-oak", "#room-beam", "#room-board", "#room-end"}) {
+        CAPTURE(key);
+        const auto finish = roomFinish(key);
+        REQUIRE(finish);
+        auto maps = roomMaps(*finish, art);
+        REQUIRE(maps.colour.width() >= 256);
+        REQUIRE(maps.colour.width() == maps.colour.height());
+        REQUIRE(maps.material.width() == maps.colour.width());
+        REQUIRE(maps.material.height() == maps.colour.height());
+        CHECK(std::ranges::all_of(maps.colour.pixels(), [](auto p) { return p.a == 255; }));
+        CHECK(std::ranges::any_of(maps.material.pixels(), [](auto p) { return p.r != 128 || p.g != 128; }));
+        CHECK(std::ranges::all_of(maps.material.pixels(), [](auto p) { return p.b > 110 && p.a == 1; }));
+        while (maps.material.width() > 1) {
+            bytes += 2 * maps.material.pixels().size() * sizeof(core::Rgba8);
+            maps.material = core::downsample(maps.material);
+        }
+        bytes += 2 * sizeof(core::Rgba8);
+        CHECK(maps.material.at(0, 0).a == 1);
+    }
+    // The extra classic textures for the shelf sides and ends have separate GPU handles.
+    for (u32 side = beam.width(); side; side /= 2)
+        bytes += 2 * side * side * sizeof(core::Rgba8);
+    CHECK(bytes < 19 * 1024 * 1024);
 }
 
 TEST_CASE("Street joinery sits on the exterior, with finite bounds, ranges and face normals") {

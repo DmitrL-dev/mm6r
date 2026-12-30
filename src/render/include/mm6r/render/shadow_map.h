@@ -44,6 +44,9 @@ public:
     // coordinates as assets::WorldVertex) into square `cascade`: their depth
     // where `texture` shows.
     void submit(std::size_t cascade, u16 texture, bool skinned = false) const;
+    // Rigid geometry with every mip opaque. Keep the texture for the
+    // regular shader if the depth-only variant could not be loaded.
+    void submitOpaque(std::size_t cascade, u16 texture) const;
     // The squares of the last begin, for the world shader.
     [[nodiscard]] ShadowLook look() const;
     // Whether the depth runs -1..1 (OpenGL), for shadowCascades.

@@ -9,6 +9,7 @@
 #include <cmath>
 #include <map>
 #include <numbers>
+#include <optional>
 #include <set>
 #include <utility>
 
@@ -29,12 +30,14 @@ u8 byte(float value) {
 float luminance(core::Rgba8 c) {
     return (c.r * 0.25f + c.g * 0.64f + c.b * 0.11f) / 255.0f;
 }
+enum class Mount { Free, Wall, Housed, BelowCoping, AboveCoping, Bracket };
 struct Edge {
     Vec3 a, b, normal;
     float darkness, sector;
     float halfWidth, depth;
     Finish finish;
     bool shelter = false;
+    Mount mount = Mount::Free;
 };
 using Edges = std::map<u16, std::vector<Edge>>;
 
@@ -45,7 +48,9 @@ void extrude(MeshBatch& out, const Edge& e, std::vector<std::array<Vec3, 3>>* sh
     const auto axis = glm::normalize(delta);
     const auto side = glm::normalize(glm::cross(e.normal, axis));
     const auto top = glm::cross(axis, side);
-    const auto a = e.a + top * 0.14f, b = e.b + top * 0.14f;
+    const bool exposedBack = e.mount == Mount::Free || e.mount == Mount::Bracket;
+    const auto lift = exposedBack ? top * 0.14f : Vec3(0);
+    const auto a = e.a + lift, b = e.b + lift;
     const auto w = side * e.halfWidth, d = top * e.depth;
     if (shelters && e.shelter) {
         // The full-width undersides overlap even at the bevels. Keep the
@@ -57,7 +62,12 @@ void extrude(MeshBatch& out, const Edge& e, std::vector<std::array<Vec3, 3>>* sh
     const auto vertex = [&](Vec3 p, Vec3 n, float u, float v) {
         out.vertices.push_back({p.x, p.y, p.z, u, strip(e.finish, v), e.darkness, n.x, n.y, n.z, e.sector});
     };
-    for (std::size_t i = 0; i < section.size(); ++i) {
+    // Applied joinery has no exposed back. A housed rail or post has
+    // both ends let into neighbouring members as well.
+    for (std::size_t i = exposedBack ? 0 : 1; i < section.size(); ++i) {
+        // Only the flat faces against the wider coping are buried. Keep both bevels.
+        if ((i == 1 && e.mount == Mount::BelowCoping) || (i == 5 && e.mount == Mount::AboveCoping))
+            continue;
         const auto f = section[i], t = section[(i + 1) % section.size()];
         const Vec3 n = glm::normalize(glm::cross(t - f, axis));
         const auto k = static_cast<u32>(out.vertices.size());
@@ -68,7 +78,11 @@ void extrude(MeshBatch& out, const Edge& e, std::vector<std::array<Vec3, 3>>* sh
         out.indices.insert(out.indices.end(), {k, k + 1, k + 2, k, k + 2, k + 3});
         out.lines.insert(out.lines.end(), {k, k + 3});
     }
+    if (e.mount == Mount::Housed)
+        return;
     for (bool last : {false, true}) {
+        if (last && e.mount == Mount::Bracket)
+            continue;
         const auto k = static_cast<u32>(out.vertices.size());
         for (auto p : section) {
             vertex((last ? b : a) + p, last ? axis : -axis, 0.5f + glm::dot(p, side) / (2 * e.halfWidth),
@@ -307,15 +321,23 @@ void roofCourses(Edges& edges, u16 sector, std::span<const Vec3> corners, const 
     }
 }
 
-// A wall can contain several window bays, sometimes reversed or cut short.
+struct WallTiles {
+    Vec3 origin, step;
+    float left, right, top, bottom, height;
+    Vec3 at(float u, float v) const { return origin + step * (u - left) - kUp * (height * (v - top)); }
+};
+
+// A wall can contain several bays, sometimes reversed or cut short.
 // Fit the texture axes to the actual corners before adding any woodwork.
-void windows(Edges& edges, u16 sector, const MeshBatch& source, std::span<const u32> lines, Vec3 normal) {
+std::optional<WallTiles> wallTiles(const MeshBatch& source, std::span<const u32> lines) {
     const auto& face = source.vertices[lines.front()];
     const auto* left = &face;
     const auto* right = &face;
     float top = face.v, bottom = face.v, low = face.z, high = face.z;
     for (std::size_t i = 0; i < lines.size(); i += 2) {
         const auto& v = source.vertices[lines[i]];
+        if (!std::isfinite(v.u + v.v + v.x + v.y + v.z))
+            return std::nullopt;
         if (v.u < left->u) {
             left = &v;
         }
@@ -329,47 +351,52 @@ void windows(Edges& edges, u16 sector, const MeshBatch& source, std::span<const 
     }
     const float cols = right->u - left->u, rows = bottom - top;
     if (cols < 0.9f || cols > 24 || rows < 0.7f || rows > 8) {
-        return;
+        return std::nullopt;
     }
     const Vec3 step = Vec3(right->x - left->x, right->y - left->y, 0) / cols;
     const float width = glm::length(step), height = (high - low) / rows;
     if (width < 112 || width > 256 || height < 192 || height > 320) {
-        return;
+        return std::nullopt;
     }
-    const Vec3 up(0, 0, 1), across = step / width;
-    const auto at = [&](float u, float v) {
-        return Vec3(left->x, left->y, high) + step * (u - left->u) - up * (height * (v - top));
-    };
+    const WallTiles tiles{{left->x, left->y, high}, step, left->u, right->u, top, bottom, height};
     unsigned corners = 0;
     for (std::size_t i = 0; i < lines.size(); i += 2) {
         const auto& p = source.vertices[lines[i]];
         const bool side = p.u == left->u || p.u == right->u;
         const bool end = p.v == top || p.v == bottom;
-        if ((!side && !end) || glm::length(at(p.u, p.v) - Vec3(p.x, p.y, p.z)) > 1.5f) {
-            return;
+        if ((!side && !end) || glm::length(tiles.at(p.u, p.v) - Vec3(p.x, p.y, p.z)) > 1.5f) {
+            return std::nullopt;
         }
         if (side && end) {
             corners |= 1u << ((p.u == right->u ? 1 : 0) + (p.v == bottom ? 2 : 0));
         }
     }
-    if (corners != 15) {
+    if (corners != 15)
+        return std::nullopt;
+    return tiles;
+}
+
+void windows(Edges& edges, u16 sector, const MeshBatch& source, std::span<const u32> lines, Vec3 normal) {
+    const auto tiles = wallTiles(source, lines);
+    if (!tiles)
         return;
-    }
+    const auto& face = source.vertices[lines.front()];
+    const Vec3 up(0, 0, 1), across = glm::normalize(tiles->step);
     const auto beam = [&](Vec3 a, Vec3 b, float half, float depth, Finish finish = Wood) {
         edges[sector].push_back({a, b, normal, face.darkness, face.sector, half, depth, finish});
     };
     // Match streetMap's opening. Keep all members outside the glass except
     // the narrow mullion along the painted meeting stile.
-    for (float v = std::floor(top); v + 0.77f <= bottom; ++v) {
-        if (v + 0.05f < top) {
+    for (float v = std::floor(tiles->top); v + 0.77f <= tiles->bottom; ++v) {
+        if (v + 0.05f < tiles->top) {
             continue;
         }
-        for (float u = std::floor(left->u); u + 0.98f <= right->u; ++u) {
-            if (u + 0.02f < left->u) {
+        for (float u = std::floor(tiles->left); u + 0.98f <= tiles->right; ++u) {
+            if (u + 0.02f < tiles->left) {
                 continue;
             }
-            const Vec3 a = at(u + 0.095f, v + 0.62f), b = at(u + 0.905f, v + 0.62f);
-            const Vec3 rise = up * (height * 0.505f);
+            const Vec3 a = tiles->at(u + 0.095f, v + 0.62f), b = tiles->at(u + 0.905f, v + 0.62f);
+            const Vec3 rise = up * (tiles->height * 0.505f);
             beam(a - across * 7.0f - up * 4.0f, b + across * 7.0f - up * 4.0f, 4, 16, Stone);
             beam(a + rise - across * 6.0f + up * 4.0f, b + rise + across * 6.0f + up * 4.0f, 4, 11);
             beam(a + rise - across * 8.0f + up * 9.5f, b + rise + across * 8.0f + up * 9.5f, 1.5f, 14);
@@ -396,6 +423,37 @@ struct Panel {
     Vec3 right() const { return glm::cross(kUp, out); }
     Vec3 at(float x, float y, float z) const { return foot + right() * x + out * y + kUp * z; }
 };
+struct TimberBay {
+    Panel wall;
+    bool mirrored, bottom;
+};
+
+// Only whole repeats have all four posts and rails in the right places.
+// Keep the ordinary edge trim on a cut-out, pitched gable or skewed panel.
+bool timberBays(std::vector<TimberBay>& bays, const MeshBatch& source, std::span<const u32> lines) {
+    const auto& face = source.vertices[lines.front()];
+    if (std::abs(face.nz) > .001f || std::hypot(face.nx, face.ny) < .99f ||
+        std::ranges::binary_search(source.clickableFaces, lines.front()))
+        return false;
+    const auto grid = wallTiles(source, lines);
+    if (!grid || std::floor(grid->left) != grid->left || std::floor(grid->right) != grid->right ||
+        std::floor(grid->top) != grid->top || std::floor(grid->bottom) != grid->bottom)
+        return false;
+    const Vec3 out = glm::normalize(Vec3(face.nx, face.ny, 0));
+    if (std::abs(glm::dot(out, grid->step)) > 1.5f)
+        return false;
+    const bool mirrored = glm::dot(glm::cross(kUp, out), grid->step) < 0;
+    for (float v = grid->top; v < grid->bottom; ++v)
+        for (float u = grid->left; u < grid->right; ++u)
+            bays.push_back({{grid->at(u + .5f, v + 1), out, glm::length(grid->step), grid->height,
+                             face.darkness, face.sector},
+                            mirrored,
+                            v + 1 == grid->bottom});
+    return true;
+}
+
+constexpr float kHeadDepth = 15.5f;
+
 struct Pitch {
     Vec3 left, right, eaveL, eaveR, out;
 };
@@ -405,7 +463,9 @@ struct Deck {
 };
 struct BuildingFaces {
     std::vector<Panel> doors, rails, posts, stacks, piers, walls;
-    std::vector<Pitch> slopes, vaults, hips;
+    std::vector<TimberBay> timber, windows;
+    std::vector<std::pair<const MeshBatch*, std::span<const u32>>> eaves;
+    std::vector<Pitch> slopes, vaults, hips, soffits;
     std::vector<Deck> decks;
     std::vector<std::span<const WorldVertex>> solids;
 
@@ -434,9 +494,14 @@ struct BuildingFaces {
                                  glm::length(b), face.darkness, face.sector});
         }
         const bool wall = std::abs(face.nz) < 0.001f;
-        if ((!wall && (face.nz < 0.48f || face.nz > 0.985f)) || std::hypot(face.nx, face.ny) < 0.15f)
+        // Stable roofs have a short, downward-facing 1:2 soffit.
+        const bool soffit = face.nz < -.87f && face.nz > -.92f;
+        if ((!wall && !soffit && (face.nz < 0.48f || face.nz > 0.985f)) ||
+            std::hypot(face.nx, face.ny) < 0.15f)
             return;
-        const auto out = glm::normalize(Vec3(face.nx, face.ny, 0));
+        auto out = glm::normalize(Vec3(face.nx, face.ny, 0));
+        if (soffit)
+            out = -out;
         const auto across = glm::cross(kUp, out);
         float lo = face.z, hi = face.z;
         for (const auto& p : corners) {
@@ -444,7 +509,7 @@ struct BuildingFaces {
             hi = std::max(hi, p.z);
         }
         const float height = hi - lo;
-        if (height < 12 || height > (wall ? 1900 : 520))
+        if (soffit ? (height < 2 || height > 8) : (height < 12 || height > (wall ? 1900 : 520)))
             return;
         // Recover the two complete edges, including any T-junctions.
         std::array<Vec3, 2> l{}, r{};
@@ -466,6 +531,13 @@ struct BuildingFaces {
         const float width = glm::dot(r[0] - l[0], across);
         if (!wall) {
             const float run = glm::dot(l[0] - l[1], out);
+            if (soffit) {
+                // The lower lip must cover the full depth and width of the plate.
+                if (run >= kHeadDepth && glm::dot(r[0] - r[1], out) >= kHeadDepth &&
+                    glm::dot(l[0] - l[1], across) <= 0 && glm::dot(r[0] - r[1], across) >= 0)
+                    soffits.push_back({l[1], r[1], l[0], r[0], out});
+                return;
+            }
             if (height >= 192 && width >= 128 && width <= 544 && run >= 144 && run <= 560 &&
                 glm::length(r[1] - l[1]) <= 96 && std::abs(glm::dot(r[0] - l[0], out)) < 2)
                 hips.push_back({l[1], r[1], l[0], r[0], out});
@@ -550,6 +622,173 @@ struct BuildingFaces {
         return false;
     }
 };
+
+// Signed height above a bay's foot, on the same NW-SE diagonal as the
+// original terrain. The visible soil clips the stone on the uphill side.
+float groundAt(std::span<const u8> heights, Vec3 p) {
+    constexpr int n = data::kOdmCells;
+    if (heights.size() < n * n)
+        return 0;
+    const float x = n / 2 + p.x / data::kOdmCellSize, y = n / 2 - p.y / data::kOdmCellSize;
+    if (!(x >= 0 && y >= 0 && x < n - 1 && y < n - 1))
+        return 0;
+    const int col = static_cast<int>(x), row = static_cast<int>(y), i = row * n + col;
+    const float u = x - col, v = y - row;
+    const float h = heights[i] * (1 - std::max(u, v)) + heights[i + n + 1] * std::min(u, v) +
+                    heights[i + (u >= v ? 1 : n)] * std::abs(u - v);
+    return h * data::kOdmHeightScale - p.z;
+}
+
+// A leaf swung flat against the timber next door. The hinge pin sits
+// on the jamb, with a return from each iron strap back to the frame.
+void openShutter(std::vector<Edge>& edges, const Panel& p, float side) {
+    const float width = .405f * p.width, low = .38f * p.height + 1;
+    // Tuck the top under the knee of the eave beside the window.
+    const float high = std::min(.875f * p.height, p.height - 39);
+    const auto at = [&](float x, float y, float z) { return p.at(side * (width + 6 + x), y, z); };
+    const auto beam = [&](Vec3 a, Vec3 b, float half, float depth, Finish finish, Mount mount) {
+        edges.push_back({a, b, p.out, p.darkness, p.sector, half, depth, finish, false, mount});
+    };
+    // Alternate the direction of the grain. The joints between the boards
+    // are open at the bevel but close together at the back.
+    const float plank = width * .25f;
+    for (int i = 0; i < 4; ++i) {
+        const float x = (i + .5f) * plank;
+        beam(at(x, 16, i % 2 ? low : high), at(x, 16, i % 2 ? high : low), .5f * plank, 4, Wood, Mount::Free);
+    }
+    for (float z : {low + 19, high - 19}) {
+        beam(at(0, 18, z), at(width, 18, z), 5, 3.5f, Wood, Mount::Wall);
+        beam(at(-3, 20.5f, z), at(.79f * width, 20.5f, z), 1.8f, 2.3f, Iron, Mount::Wall);
+        beam(at(-3, 9, z - 5), at(-3, 9, z + 5), 2.45f, 14.5f, Iron, Mount::Wall);
+        const float pin = .75f * width;
+        beam(at(pin, 22, z - 1.6f), at(pin, 22, z + 1.6f), 1.7f, 1.9f, Metal, Mount::Wall);
+    }
+}
+
+std::vector<const TimberBay*> frameTimber(std::vector<Edge>& edges, const BuildingFaces& faces,
+                                          const TimberWalls& trim) {
+    // The two halves of a stud may be in different texture batches. Join
+    // them only at the same height, facing the same side of the building.
+    using Joint = std::array<long, 6>;
+    const auto joint = [](const Panel& p, float side) -> Joint {
+        const auto at = p.at(side * p.width * .5f, 0, 0);
+        return {std::lround(at.x),     std::lround(at.y),           std::lround(at.z),
+                std::lround(p.height), std::lround(p.out.x * 1024), std::lround(p.out.y * 1024)};
+    };
+    std::set<Joint> centres;
+    struct Post {
+        int count = 0;
+        float halfBay = 0;
+    };
+    std::map<Joint, Post> posts;
+    std::vector<const TimberBay*> visible;
+    const auto blocked = [&](const Panel& p, bool glazing) {
+        const auto overlaps = [&](Vec3 centre, Vec3 out, float width, float height, float margin) {
+            const auto d = centre - p.foot;
+            return glm::dot(p.out, out) > .99f && std::abs(glm::dot(d, p.out)) < 16 &&
+                   std::abs(glm::dot(d, p.right())) < (width + p.width) * .5f + margin - 1 &&
+                   d.z + height * .5f > 1 && d.z - height * .5f < p.height + margin - 1;
+        };
+        const auto opening = [&](const Panel& q) {
+            return overlaps(q.foot + kUp * (.5f * q.height), q.out, q.width, q.height, 0);
+        };
+        return std::ranges::any_of(trim.entrances,
+                                   [&](const DoorPanel& d) {
+                                       return overlaps(d.centre, d.outward, d.width, d.height, 18);
+                                   }) ||
+               std::ranges::any_of(faces.doors, opening) ||
+               (!glazing &&
+                std::ranges::any_of(faces.walls, [&](const Panel& q) { return q.bays && opening(q); }));
+    };
+    for (const auto& bay : faces.timber) {
+        const auto& p = bay.wall;
+        if (blocked(p, false) || !centres.insert(joint(p, 0)).second)
+            continue;
+        visible.push_back(&bay);
+        for (float side : {-1.f, 1.f}) {
+            auto& post = posts[joint(p, side)];
+            ++post.count;
+            post.halfBay = .5f * p.width;
+        }
+    }
+
+    for (const auto& window : faces.windows) {
+        const auto& p = window.wall;
+        if (p.width < 120 || p.width > 136 || p.height < 240 || p.height > 272 || blocked(p, true) ||
+            !centres.insert(joint(p, 0)).second)
+            continue;
+        for (float side : {-1.f, 1.f}) {
+            // Reserve the other half of a bay for a second open window.
+            const auto post = posts.find(joint(p, side));
+            if (post == posts.end() || post->second.count != 1 || .31f * p.width + 8 > post->second.halfBay)
+                continue;
+            if (!faces.occupied(p.at(side * (.6075f * p.width + 6), 13, .6325f * p.height), p.out,
+                                {.2025f * p.width + 7, 12, .2525f * p.height + 2}))
+                openShutter(edges, p, side);
+        }
+    }
+
+    for (const auto* bay : visible) {
+        const auto& p = bay->wall;
+        const float half = .5f * p.width, h = p.height;
+        // Stop the exposed ends just inside the panel, including the outer
+        // edges of unpaired posts. Shared posts straddle their seam.
+        const float edge = half - .35f;
+        const auto beam = [&](Vec3 a, Vec3 b, float radius, float depth, Finish finish, Mount mount) {
+            edges.push_back({a, b, p.out, p.darkness, p.sector, radius, depth, finish, false, mount});
+        };
+        const auto course = [&](float bottom, float top, float depth, Finish finish, Mount mount) {
+            const float z = .5f * (bottom + top);
+            beam(p.at(-edge, 0, z), p.at(edge, 0, z), .5f * (top - bottom), depth, finish, mount);
+        };
+        // A continuous drip over a battered plinth. Don't grow stone legs
+        // down to the ground from upper floors or overhanging galleries.
+        const float low =
+            std::min({groundAt(trim.heights, p.at(-half, 9, 0)), groundAt(trim.heights, p.at(0, 9, 0)),
+                      groundAt(trim.heights, p.at(half, 9, 0))});
+        const bool base = bay->bottom && low >= -48;
+        const float sill = .132f * h;
+        course(base ? std::min(0.f, low) : 0, sill - 4, 9, base ? Stone : Wood, Mount::BelowCoping);
+        course(sill - 6, sill, 14, base ? Stone : Wood, Mount::Wall);
+        course(sill, .174f * h, 11, Wood, Mount::AboveCoping);
+        // A low original eave can dip through the head plate. Lower only
+        // its top, keeping the seat of the brackets at the same height.
+        float head = h;
+        for (const auto& s : faces.soffits) {
+            const auto a = s.left - p.foot, b = s.right - p.foot;
+            if (glm::dot(s.out, p.out) > .999f && std::abs(a.z - h) < .1f &&
+                std::abs(glm::dot(a, p.out)) < .1f && std::abs(glm::dot(b, p.out)) < .1f &&
+                glm::dot(a, p.right()) <= -edge && glm::dot(b, p.right()) >= edge)
+                head = std::min(head, s.eaveL.z - p.foot.z);
+        }
+        course(.931f * h, head, kHeadDepth, Wood, Mount::Wall);
+
+        // Match streetMap's actual rail and diagonal, including mirrored U.
+        // A constant UV thickness projects to a different beam width on a
+        // long or short wall. Measure perpendicular to the diagonal.
+        const float stud = .052f * p.width;
+        const float run = half - stud * .65f;
+        beam(p.at(-run, 0, .363f * h), p.at(run, 0, .363f * h), .019f * h, 9, Wood, Mount::Housed);
+        const float brace = .041f / std::hypot(.53f / p.width, 1.f / h);
+        const auto end = [&](float u) {
+            return p.at((u - .5f) * (bay->mirrored ? -p.width : p.width), 0, (.39f + .53f * u) * h);
+        };
+        // Leave the end bevels within even the narrowest accepted panel.
+        beam(end(.056f), end(.944f), brace, 8, Wood, Mount::Wall);
+        for (float side : {-1.f, 1.f}) {
+            const bool shared = posts.at(joint(p, side)).count > 1;
+            if (shared && side < 0)
+                continue;
+            const float x = side * (shared ? half : edge - stud * .5f);
+            beam(p.at(x, 0, .17f * h), p.at(x, 0, .94f * h), shared ? stud : stud * .5f, 10.5f, Wood,
+                 Mount::Housed);
+            // A shared bracket spans a seam between head plates, so its cap remains visible.
+            beam(p.at(x, 6, .81f * h), p.at(x, 11, .945f * h), shared ? stud * .88f : stud * .48f, 4, Wood,
+                 shared ? Mount::Free : Mount::Bracket);
+        }
+    }
+    return visible;
+}
 
 void gallery(std::vector<Edge>& edges, const BuildingFaces& faces, const Panel& rail) {
     const auto along = [&](Vec3 p) { return glm::dot(p - rail.foot, rail.right()); };
@@ -1123,10 +1362,79 @@ void gate(std::vector<Edge>& edges, std::vector<Spire>& towers, const BuildingFa
                      w * 0.72f, 14, Iron});
 }
 
+// Hip roofs often have a single apex repeated several times and an eave
+// split at each wall joint. The two corner bays must actually carry it.
+bool hipEave(std::vector<Edge>& edges, std::span<const TimberBay* const> supports,
+             std::span<const Vec3> outline, Vec3 normal, float low, float high, const WorldVertex& face) {
+    if (std::hypot(normal.x, normal.y) < .35f)
+        return false;
+    const Vec3 out = glm::normalize(Vec3(normal.x, normal.y, 0));
+    const Vec3 across = glm::cross(kUp, out);
+    const auto apex = *std::ranges::max_element(outline, {}, &Vec3::z);
+    const auto [left, right] =
+        std::ranges::minmax_element(outline, {}, [&](Vec3 p) { return glm::dot(p - apex, across); });
+    const float width = glm::dot(*right - *left, across);
+    const auto mid = (*right + *left) * .5f;
+    if (width < 384 || width > 768 ||
+        glm::length(apex - mid + out * (.5f * width) - kUp * (high - low)) > 1.5f)
+        return false;
+    int joints = 0;
+    auto a = outline.back();
+    for (auto b : outline) {
+        if (b.z == low) {
+            if (std::abs(glm::dot(b - mid, out)) > 1.5f)
+                return false;
+            if (a.z == low) {
+                if (glm::length(b - a) < 128 || glm::dot(b - a, across) <= 0)
+                    return false;
+                ++joints;
+            }
+        } else if (glm::length(b - apex) > .01f || (a.z == low && a != *right))
+            return false;
+        a = b;
+    }
+    if (joints < 3)
+        return false;
+
+    std::array<const Panel*, 2> ends{};
+    for (const auto* bay : supports) {
+        const auto& p = bay->wall;
+        if (glm::dot(p.out, out) < .999f || p.height < 224)
+            continue;
+        if (glm::length(p.at(-.5f * p.width, 0, p.height) - *left) < 1.5f)
+            ends[0] = &p;
+        if (glm::length(p.at(.5f * p.width, 0, p.height) - *right) < 1.5f)
+            ends[1] = &p;
+    }
+    if (!ends[0] || !ends[1] || ends[0]->width + ends[1]->width > width + 1.5f)
+        return false;
+    // A slight kick at the foot of the roof throws water over the fascia.
+    // Keep the projecting knees over posts, clear of the centre openings.
+    const auto beam = [&](Vec3 l, Vec3 r, Vec3 n, float half, float depth, Finish finish) {
+        edges.push_back({l, r, n, face.darkness, face.sector, half, depth, finish});
+    };
+    const auto course = [&](float y, float z, Vec3 n, float half, float depth, Finish finish) {
+        const auto offset = out * y + kUp * z;
+        beam(*left + offset, *right + offset, n, half, depth, finish);
+    };
+    course(9, -2.5f, glm::normalize(kUp + .23f * out), 19.5f, 8.5f, Slate);
+    course(24, -5.5f, out, 4.5f, 6, Wood);
+    course(29, -4.5f, out, 1.65f, 2.25f, Metal);
+    for (const auto* p : ends) {
+        for (float sign : {-1.f, 1.f}) {
+            const auto top = p->at(sign * (.5f * p->width - 8), 0, p->height);
+            const auto at = [&](float y, float z) { return top + out * y + kUp * z; };
+            beam(at(6, -13), at(32, -18), kUp, 7, 11, Wood);
+            beam(at(7.5f, -39), at(26, -15), out, 4, 5, Wood);
+        }
+    }
+    return true;
+}
+
 // The mesh builder records every closed polygon as a run of line pairs.
 // Work on original edges only, independent of the triangle fan inside.
 void mould(Edges& edges, u16 sector, const MeshBatch& source, std::span<const u32> lines, bool outdoors,
-           bool window) {
+           bool window, std::span<const TimberBay* const> supports = {}) {
     if (lines.size() < 6) {
         return;
     }
@@ -1172,6 +1480,8 @@ void mould(Edges& edges, u16 sector, const MeshBatch& source, std::span<const u3
     if (roof) {
         roofCourses(edges, sector, corners, first, normal, low, high);
     }
+    const bool joined =
+        !supports.empty() && hipEave(edges[sector], supports, corners, normal, low, high, first);
     middle /= static_cast<float>(lines.size() / 2);
     for (std::size_t j = 0; j < lines.size(); j += 2) {
         const auto& v = source.vertices[lines[j]];
@@ -1194,6 +1504,8 @@ void mould(Edges& edges, u16 sector, const MeshBatch& source, std::span<const u3
         };
         if (roof) {
             if (std::abs(axis.z) < 0.035f && std::abs(v.z - low) < 2) {
+                if (joined)
+                    continue;
                 add(0, len, 6, 6, 11, Wood);
                 add(0, len, 14, 2, 7, Metal);
                 // Rafter tails beneath the lip, following the pitch.
@@ -1386,6 +1698,13 @@ std::size_t addArchitecture(WorldMesh& mesh, std::span<const data::DlvDoor> door
                             const std::function<bool(std::string_view)>& window,
                             std::vector<std::array<Vec3, 3>>* solids,
                             std::vector<std::array<Vec3, 3>>* shelters) {
+    return addArchitecture(mesh, doors, window, solids, shelters, {});
+}
+
+std::size_t addArchitecture(WorldMesh& mesh, std::span<const data::DlvDoor> doors,
+                            const std::function<bool(std::string_view)>& window,
+                            std::vector<std::array<Vec3, 3>>* solids,
+                            std::vector<std::array<Vec3, 3>>* shelters, const TimberWalls& timber) {
     if (std::ranges::any_of(mesh.batches, [](const auto& b) { return b.texture == kTrimTexture; })) {
         return 0;
     }
@@ -1406,6 +1725,7 @@ std::size_t addArchitecture(WorldMesh& mesh, std::span<const data::DlvDoor> door
             continue;
         }
         const bool glazed = mesh.faces.empty() && window && window(source.texture);
+        const bool framed = mesh.faces.empty() && !glazed && timber.matches && timber.matches(source.texture);
         for (const auto& range : source.sectors) {
             const auto lines = std::span(source.lines).subspan(range.firstLine, range.lineCount);
             std::size_t first = 0;
@@ -1415,9 +1735,23 @@ std::size_t addArchitecture(WorldMesh& mesh, std::span<const data::DlvDoor> door
                 }
                 if (!moving.contains({b, lines[first]})) {
                     const auto outline = lines.subspan(first, j + 1 - first);
-                    if (mesh.faces.empty() && outline.size() >= 6)
-                        buildings[range.sector].inspect(source, outline, glazed);
-                    mould(edges, range.sector, source, outline, mesh.faces.empty(), glazed);
+                    bool fitted = false;
+                    if (mesh.faces.empty() && outline.size() >= 6) {
+                        auto& faces = buildings[range.sector];
+                        faces.inspect(source, outline, glazed);
+                        fitted = framed && timberBays(faces.timber, source, outline);
+                        if (glazed && timber.matches)
+                            timberBays(faces.windows, source, outline);
+                        // Roof and supporting panels can arrive in either material order.
+                        const auto& v = source.vertices[lines[first]];
+                        if (timber.matches && !glazed && !fitted && outline.size() >= 10 && v.nz > .87f &&
+                            v.nz < .92f && !std::ranges::binary_search(source.clickableFaces, lines[first])) {
+                            faces.eaves.emplace_back(&source, outline);
+                            fitted = true;
+                        }
+                    }
+                    if (!fitted)
+                        mould(edges, range.sector, source, outline, mesh.faces.empty(), glazed);
                 }
                 first = j + 1;
             }
@@ -1426,6 +1760,9 @@ std::size_t addArchitecture(WorldMesh& mesh, std::span<const data::DlvDoor> door
     for (const auto& [sector, faces] : buildings) {
         auto& list = edges[sector];
         auto& forms = towers[sector];
+        const auto supports = frameTimber(list, faces, timber);
+        for (const auto& [source, outline] : faces.eaves)
+            mould(edges, sector, *source, outline, true, false, supports);
         for (std::size_t i = 0; i < faces.hips.size(); ++i)
             watchtower(list, forms, faces, i);
         for (const auto& deck : faces.decks) {

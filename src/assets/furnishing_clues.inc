@@ -119,6 +119,17 @@ void wardKey(Vec3 p, Vec3 normal) {
     }
 }
 
+// The same singed edge and loose fibres survive when Meret cuts off the sleeve.
+// Sink the outer lip into the curved wool and recess the dark centre behind it.
+void scorchedCuff(Vec3 at) {
+    turned(Coal, at, {{-2, 3.8f}, {.3f, 3.5f}, {.8f, 2.85f}, {.32f, 2.25f}, {.3f, 0}}, 11, {0, -1, 0});
+    for (int j = 0; j < 8; ++j) {
+        const float a = kTurn * j / 8;
+        const Vec3 p = at + Vec3(3 * std::cos(a), -.62f, 3 * std::sin(a));
+        rod(Label, p, p + Vec3(noise(j, 7), 0, -1.8f - .7f * noise(j, 4)), .18f, 5);
+    }
+}
+
 void vacantHanger() {
     if (room.phase == "end_quiet") {
         beam(Oak, {-27, -3, 126}, {27, -3, 126}, 30, 4);
@@ -140,12 +151,7 @@ void vacantHanger() {
     turned(Wool, cuff, {{0, 6}, {12, 7}, {20, 6.5f}, {45, 8}, {58, 9}, {60, 7.4f}}, 16);
     turned(Leather, cuff, {{0, 6.2f}, {7, 7}, {8, 6.8f}}, 16);
     finish(first, Response::Damp);
-    turned(Coal, cuff + Vec3(0, -6.7f, 18), {{0, 4}, {.85f, 3.5f}, {1, 2.6f}, {1.05f, 0}}, 9, {0, -1, 0});
-    for (int j = 0; j < 8; ++j) {
-        const float a = kTurn * j / 8;
-        const Vec3 p = cuff + Vec3(3 * std::cos(a), -7.5f, 18 + 3 * std::sin(a));
-        rod(Label, p, p + Vec3(noise(j, 7), 0, -2.5f), .18f, 5);
-    }
+    scorchedCuff(cuff + Vec3(0, -6.7f, 18));
 }
 
 void coat() {
@@ -155,7 +161,7 @@ void coat() {
     for (float s : {-1.f, 1.f})
         beam(Walnut, {s * 39, -26, 4}, {s * 39, 39, 4}, 13, 8);
     turned(Oak, {0, 31, 8}, {{0, 7}, {8, 6}, {12, 4}, {172, 4}, {182, 5}, {186, 4}, {188, 0}});
-    beam(Walnut, {0, 31, 186}, {0, 0, 186}, 7, 6);
+    beam(Walnut, {0, 31, 186}, {0, -7, 186}, 7, 6);
     rod(Brass, {0, -4, 170}, {0, -4, 190}, 1.2f, 12);
     for (float side : {-1.f, 1.f}) {
         beam(Chestnut, {0, -3, 176}, {side * 28, 1, 163}, 5, 4);
@@ -176,11 +182,13 @@ void coat() {
                     53 + 121 * v - (9 * x * x + 6 * std::max(0.f, -y)) * std::pow(v, 6.f) +
                         1.7f * std::sin(5 * a) * (1 - v));
     };
-    // The coat arrived wet. Until the cuff is drawn up, the heavy edges
-    // and the stiff left shoulder retain moisture even in a dry room.
+    // Turning the cuffs shows the lining. Only pulling the threads draws
+    // up a sleeve and releases the moisture in the hem and left shoulder.
+    const bool turnedBack = room.phase == "turned_cuffs";
+    const bool wet = room.phase.empty() || turnedBack;
     const auto fabric = [&](std::size_t first, float amount, bool sleeve = false) {
         finish(first, Response::Damp, amount);
-        if (!room.phase.empty())
+        if (!wet)
             return;
         for (auto i = first; i < cursor(); ++i) {
             auto& p = mesh->vertices[i];
@@ -200,7 +208,7 @@ void coat() {
           [&](float u, float v) { return shell(u, .54f + .04f * v) * Vec3(1.025f, 1.04f, 1); });
     const auto hem = cursor();
     sheet(Leather, 56, 2, [&](float u, float v) { return shell(u, .035f * v) * Vec3(1.018f, 1.03f, 1); });
-    if (room.phase.empty())
+    if (wet)
         fabric(hem, .57f);
     for (float side : {-1.f, 1.f}) {
         const auto facing = [&](float u, float v) {
@@ -211,32 +219,70 @@ void coat() {
         sheet(Leather, 3, 26, facing);
         fabric(seam, 1);
         const bool folded = side < 0 && (room.phase == "coat" || room.phase == "end_bond");
+        const float bottom = folded ? 114.f : turnedBack ? 98.f : 87.f;
         const auto sleeve = [&](float u, float v) {
             const auto a = kTurn * u;
             const float r = 6.7f + 2.6f * v + 1.35f * std::sin(6 * v) + .64f * std::sin(31 * v + 2 * a);
             return Vec3(side * (34 - 9 * v + 3 * std::sin(3.2f * v)) + r * std::sin(a),
                         -4 + 5 * v - r * std::cos(a),
-                        (folded ? 114 + 52 * v : 87 + 79 * v) - 3 * std::sin(a) * side * v * v * v);
+                        bottom + (166 - bottom) * v - 3 * std::sin(a) * side * v * v * v);
         };
         const auto cloth = cursor();
         sheet(Wool, 22, 23, sleeve);
         if (folded) {
-            for (int i = 0; i < 4; ++i)
-                sheet(i == 3 ? Teal : Wool, 24, 4, [&](float u, float v) {
+            for (int i = 0; i < 4; ++i) {
+                const auto fold = [&](float u, float v) {
                     const float a = u * kTurn;
                     const auto p = sleeve(u, .09f + .083f * (i + v));
                     const float lip = 1.1f + .68f * std::sin(.5f * kTurn * v);
                     return p + Vec3(lip * std::sin(a), -lip * std::cos(a), 0);
-                });
+                };
+                sheet(i == 3 ? Teal : Wool, 24, 4, fold);
+                if (i == 1)
+                    scorchedCuff(fold(0, .5f));
+            }
         }
         fabric(cloth, .8f, true);
+        const auto band = [&](float u, float v, float lift) {
+            const auto p = sleeve(u, (turnedBack ? .2f : .105f) * v);
+            const float thickness = turnedBack ? 1.6f + .45f * std::sin(.5f * kTurn * v) : .6f;
+            return p + (thickness + lift) * Vec3(std::sin(kTurn * u), -std::cos(kTurn * u), 0);
+        };
         const auto cuff = cursor();
-        sheet(Leather, 22, 3, [&](float u, float v) {
-            const auto p = sleeve(u, .105f * v);
-            return p + Vec3(.6f * std::sin(kTurn * u), -.6f * std::cos(kTurn * u), 0);
-        });
-        if (room.phase.empty())
+        sheet(turnedBack ? Teal : Leather, 22, turnedBack ? 6 : 3,
+              [&](float u, float v) { return band(u, v, 0); });
+        if (turnedBack) {
+            // The rolled lip curves back into the wool at the top of the lining.
+            sheet(Leather, 22, 4, [&](float u, float v) {
+                const float lip = std::sin(.5f * kTurn * v);
+                return band(u, .85f + .24f * lip, .1f + .68f * lip - 1.95f * v * v * v);
+            });
+        }
+        if (wet)
             fabric(cuff, .8f, true);
+        // Three bound slits in each row. The second row is inside the fold.
+        for (int row = 0; row < (turnedBack ? 2 : 1); ++row) {
+            const float v = turnedBack ? .28f + .37f * row : .5f;
+            for (float u : {-.084f, 0.f, .084f}) {
+                rod(Linen, band(u - .028f, v, .12f), band(u + .028f, v, .12f), .79f, 6);
+                rod(Coal, band(u - .021f, v, .74f), band(u + .021f, v, .74f), .43f, 6);
+            }
+        }
+        if (turnedBack && side < 0) {
+            // One loose thread leaves the upper row and runs into the stiff shoulder.
+            const auto first = cursor();
+            auto last = band(0, .65f, 1);
+            for (int j = 1; j <= 15; ++j) {
+                const float t = j / 15.f;
+                const float u = .034f * std::sin(1.5f * kTurn * t) + .025f * t;
+                const auto p = sleeve(u, .13f + .81f * t) - Vec3(0, 3.1f - 2.85f * t, 0);
+                rod(Ember, last, p, .42f, 6);
+                last = p;
+            }
+            // Only the scarlet end of this swatch, without its yellow gradient.
+            for (auto i = first; i < cursor(); ++i)
+                mesh->vertices[i].v = uv(Ember, 0, .025f).y;
+        }
         sheet(Teal, 22, 4, [&](float u, float v) {
             const float a = side > 0 ? .34f * u : 1 - .34f * (1 - u);
             const auto p = shell(a, 1);

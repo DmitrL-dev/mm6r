@@ -16,7 +16,7 @@ uniform vec4 u_waveTurns; // xyz: each band's tile turned from the wind, radians
 uniform vec4 u_eye;    // xyz: the camera; w: (the sky's) the brightness of the sea and the fog
 uniform vec4 u_waterColour; // rgb: the water's own colour, its texture's mean (its pattern is not drawn)
 uniform vec4 u_splashes[8]; // xy: the middle of a fountain's falling water, z: how far round it it meets the pool
-                            // (0: none), w: the pool's height
+                            // (0: none, negative: four separate jets), w: the pool's height
 
 // The atlas (render/sea_waves.h): a band's tile of 128 cells, 8 levels.
 #define WAVE_CELLS 128.0
@@ -285,6 +285,37 @@ vec3 splashes(vec3 at)
 	for (int i = 0; i < 8; ++i)
 	{
 		vec4 splash = u_splashes[i];
+#ifdef MM6R_FRAME_DATA_SH
+		// Only the world pass sees carved fountains. Outside, the indoor
+		// drop texels hold each jet's impact, radius and phase. No reads
+		// over the sea or beyond the reach of the outgoing ripples.
+		if (splash.z < 0.0 && abs(at.z - splash.w) < 8.0)
+		{
+			vec2 offset = at.xy - splash.xy;
+			if (dot(offset, offset) < 4.84 * splash.z * splash.z)
+			{
+				for (int j = 0; j < 4; ++j)
+				{
+					vec4 jet = frameDrop(4 * i + j);
+					vec2 p = (at.xy - jet.xy) / max(jet.z, 0.001);
+					float r = length(p);
+					if (r < 36.0)
+					{
+						float fade = 1.0 - r / 36.0;
+						float crest = cos(0.94 * r - 12.56637 * u_water.y + jet.w);
+						sum.xy += p / max(r, 1.0) * (0.23 * fade * fade * crest);
+						float foam = 0.085 * fade * smoothstep(0.65, 1.0, crest);
+						if (r < 8.0)
+						{
+							float churn = noise(p * 0.44 + vec2(1.4, -1.8) * u_water.y + vec2_splat(jet.w));
+							foam += (0.35 + 0.54 * churn) * (1.0 - smoothstep(1.0, 4.0 + 4.0 * churn, r));
+						}
+						sum.z = max(sum.z, foam);
+					}
+				}
+			}
+		}
+#endif
 		if (splash.z > 0.0 && abs(at.z - splash.w) < 8.0)
 		{
 			vec2 off = at.xy - splash.xy;

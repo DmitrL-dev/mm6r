@@ -87,6 +87,9 @@ uniform vec4 u_fog;                         // rgb: the fog over the neighbourin
 uniform vec4 u_fogEdge;                     // x: the edge, y: the depth (assets::fogShare)
 uniform vec4 u_mist;                        // rgb: the map's fog, w: its share beyond its end (0: none)
 uniform vec4 u_mistRange;                   // x: where it begins, y: where it is whole
+// Only in a windowed visit (ambient.w = -1, daylight.w = 0), the three
+// xyz vectors below carry the opening centre, incident linear light and
+// room limits (counter wall y, nearest partition y, upper deck z).
 uniform vec4 u_daylight;                    // xyz: towards the sun or the moon, w: 1 for our own light
 uniform vec4 u_direct;                      // rgb: its light on a face turned to it, w: modern rendering
 uniform vec4 u_ambient;                     // rgb: the sky's light, w: terrain
@@ -213,6 +216,135 @@ vec3 indirectResponse(Brdf m, vec3 n, float roughness)
 	return (1.0 - fresnel) * m.diffuse + fresnel * environment;
 }
 
+// Broad diffuse light from the sky in front of the surface. Sample the
+// same air as the background, without the disc or any cloud noise. The
+// ambient light still supplies the energy, including fog and eclipses.
+vec3 outdoorFill(vec3 n, vec3 ambient, vec3 inherited)
+{
+	float weight = smoothstep(-0.20, -0.025, u_sun.z);
+	if (weight <= 0.0)
+	{
+		return inherited;
+	}
+	vec3 ray = normalize(vec3(n.xy, 0.16 + max(0.0, n.z)));
+	// The night term in scatteredAir has zero weight in full daylight.
+	float day = smoothstep(-0.12, 0.20, u_sun.z);
+	float moonlight = day < 1.0 ? visibleMoonlight() : 0.0;
+	vec3 dome = scatteredAir(ray, u_sun.xyz, moonlight, day);
+	vec3 luma = vec3(0.2126, 0.7152, 0.0722);
+	vec3 tint = clamp(dome / max(0.05, dot(dome, luma)), vec3_splat(0.52), vec3_splat(1.55));
+	// Upward faces see more of the blue dome. The underside of eaves,
+	// leaves and chins receives a weaker, warmer return from the ground.
+	float upper = clamp(0.78 + 0.62 * n.z, 0.0, 1.0);
+	vec3 fill = mix(vec3(0.67, 0.55, 0.43), 1.16 * mix(vec3_splat(1.0), tint, 0.60), upper);
+	float low = 1.0 - smoothstep(0.02, 0.37, u_sun.z);
+	float clear = (1.0 - u_clouds.x) * (1.0 - u_mist.w);
+	// The sunward horizon stays warm while the opposite sky cools.
+	// Keep its bearing on the sun even when the moon takes the shadows.
+	float side = dot(n.xy, u_sun.xy) * clear;
+	fill *= 1.0 + (0.14 + 0.18 * low) * side;
+	vec3 base = mix(ambient, vec3_splat(dot(ambient, luma)), 0.42 * low * clear);
+	return mix(inherited, base * fill, weight);
+}
+
+// outdoorFill includes the sky reflected by the ground. The sunlight
+// landing there also returns to the underside of a leaf, sill or chin.
+// Estimate it over the surrounding ground using the same average cloud
+// transmission as outdoorBrightness, independent of the receiver's shadow.
+vec3 groundSunlight(float normalZ)
+{
+	float sun = max(0.0, u_daylight.z) * smoothstep(0.0, 0.12, u_sun.z);
+	float transmission = 1.0 - 0.92 * u_clouds.x;
+	// Effective diffuse reflectance of mixed ground, reduced by the
+	// same wetting as the terrain. The cosine-weighted lower hemisphere
+	// subtends half the view of a wall, none of an upward plane.
+	float dry = 1.0 - 0.35 * u_clouds.z;
+	float groundView = clamp(0.5 - 0.5 * normalZ, 0.0, 1.0);
+	return linearLight(u_direct.rgb) * (0.14 * dry * dry * sun * transmission * groundView);
+}
+
+// Keep the nearby town clear. On a long path the last hills still
+// disappear into the horizon shared by land and water. A rising line of
+// sight crosses less low haze. Leave the map's own fog profile intact.
+float airExtinction(vec3 direction, float range)
+{
+	float day = smoothstep(-0.20, -0.025, u_sun.z);
+	// Follow the afterglow in scatteredAir. Keep more of the horizon's
+	// colour along a low sun's path, fading back to clear air by day.
+	day *= mix(0.65, 1.0, smoothstep(0.02, 0.32, u_sun.z));
+	float particles = max(max(u_atmosphere.x, u_atmosphere.y), max(u_atmosphere.z, u_atmosphere.w));
+	float clear = day * (1.0 - 0.48 * u_clouds.x) * (1.0 - smoothstep(0.03, 0.65, max(particles, u_mist.w)));
+	float density = mix(0.000039, 0.000081, smoothstep(2600.0, 20500.0, range));
+	density *= 1.0 - 0.42 * smoothstep(0.04, 0.48, direction.z);
+	return mix(0.000092, density, clear);
+}
+
+// Project the finite pane onto the service opening. Its frame, counter
+// and lintel mask the light well before it reaches the back of the niche.
+float roomAperture(vec3 p, vec3 toPane)
+{
+	float depth = p.y - u_ambient.x;
+	float along = max(1.0, -toPane.y);
+	float t = clamp((depth + 14.0) / along, 0.0, 1.0);
+	vec2 at = p.xz + t * toPane.xz;
+	vec2 spread = vec2(2.0, 2.0) + t * vec2(72.0 * abs(toPane.x) / along, 67.0);
+	vec2 clearance = vec2(112.0 - abs(at.x), min(at.y - 86.0, 222.0 - at.y));
+	vec2 visible = smoothstep(-spread, spread, clearance);
+	float gap = mix(1.0, visible.x * visible.y, smoothstep(0.0, 5.0, depth));
+	if (u_ambient.y > 0.0)
+		gap *= smoothstep(u_ambient.y, u_ambient.y + 96.0, p.y);
+	return gap * (1.0 - smoothstep(u_ambient.z - 28.0, u_ambient.z, p.z));
+}
+
+vec3 roomLight(vec3 world, Brdf m, vec3 n, float roughness, float metalness,
+               vec3 indirect, vec3 local, float shadow, bool host)
+{
+	vec3 toPane = u_daylight.xyz - world;
+	float distance2 = max(1.0, dot(toPane, toPane));
+	vec3 l = toPane * inversesqrt(distance2);
+	float aperture = roomAperture(world, toPane);
+	float fall = abs(l.x) / (1.0 + distance2 / (380.0 * 380.0));
+	vec3 incident = u_direct.rgb * (aperture * fall);
+
+	// A broad source softens the terminator on skin and cloth. Keep the
+	// glossy reflection on the curved cornea tied to the actual window.
+	float cosine = dot(n, l);
+	float facing = max(0.0, cosine);
+	float wrap = max(0.0, cosine + 0.32) / 1.32;
+	Brdf pane = m;
+	pane.alpha2 = max(m.alpha2, 0.018);
+	if (host && metalness == 0.0)
+	{
+		// One window reflection. F0 rises from the tear film's 2% through
+		// skin to the usual 4% on rough cloth. Keep (1-F) * diffuse intact.
+		float film = 1.0 - smoothstep(0.50, 0.84, roughness);
+		float f0 = 0.04 - 0.02 * film;
+		pane.f0 = vec3_splat(f0);
+		pane.diffuse *= 0.96 / (1.0 - f0);
+		// A pane of half-height 67 spreads the half-vector by roughly
+		// half its angular radius. Add that variance to the GGX lobe.
+		float spread = 0.25 * (67.0 * 67.0) / (distance2 + 67.0 * 67.0);
+		pane.alpha2 = mix(pane.alpha2, 1.0, spread * film);
+	}
+	vec3 response = directResponse(pane, n, l, facing);
+	response += m.diffuse * (wrap - facing);
+	if (host && metalness > 0.0)
+	{
+		float gloss = 1.0 - smoothstep(0.31, 0.46, roughness);
+		float glint = max(0.0, dot(reflect(-m.viewDir, n), l));
+		response += m.f0 * (gloss * facing * pow(glint, 14.0));
+	}
+
+	// Local lamps and bounce stay warm after sunset. Fire occlusion can
+	// dim the warm bounce but cannot switch off the independent window.
+	float above = 0.5 + 0.5 * n.z;
+	float recess = smoothstep(0.0, 136.0, world.y - u_ambient.x);
+	float bounce = (host ? 0.32 : 0.25) * (0.78 + 0.38 * above) * (1.0 - 0.32 * recess);
+	vec3 warm = indirect * bounce + local * (host ? 0.78 : 0.58);
+	warm *= vec3(1.22, 0.96, 0.71) * (1.0 - 0.32 * shadow);
+	return warm + incident * (response + indirect * 0.13);
+}
+
 // Our fires' light on `world` of a face `normal` (zero: a sprite, by half),
 // added over the rest (assets/fire_light.h has the same formula), in their
 // shadows none; in w how deep in a fire's shadow it lies (its falloff where
@@ -247,7 +379,8 @@ vec4 fireLight(vec3 world, vec3 face, vec3 normal, float reach, Brdf material)
 			if (front && float(i) < u_fireShadow.x)
 			{
 				seen = fireSeen(i, world + lightDir * min(reach, away * 0.8), face);
-				dark = max(dark, sqrt(fall) * (1.0 - seen));
+				float coverage = u_ambient.w < -0.5 ? smoothstep(0.0, 0.25, facing) : 1.0;
+				dark = max(dark, sqrt(fall) * (1.0 - seen) * coverage);
 			}
 			vec3 emission = frameFireColour(i).rgb;
 			if (material.alpha2 > 0.0)
@@ -438,6 +571,22 @@ void main()
 	}
 	vec2 materialUV = uv;
 	vec2 normalWeight = vec2_splat(1.0);
+	// Only the Modern paving draw has a repeating swatch above the local
+	// gravel. Keep the original held UVs and derivatives for that gravel.
+#if MM6R_WAVES || MM6R_FOUNTAIN
+	bool setts = false;
+#else
+	bool setts = u_uvOffset.w == 5.0 && u_ambient.w > 0.5 && u_direct.w > 0.5;
+#endif
+	vec2 bed = uv;
+	vec2 bedX = slopeX;
+	vec2 bedY = slopeY;
+	if (setts)
+	{
+		bed = pavingCourses(v_world.xy);
+		bedX = dFdx(bed);
+		bedY = dFdy(bed);
+	}
 	vec4 color;
 	if (v_range.x <= v_range.z)
 	{
@@ -472,6 +621,12 @@ void main()
 				normalWeight.y = weight.y;
 			}
 		}
+		if (setts)
+		{
+			holdU = false;
+			holdV = false;
+			kept = bed;
+		}
 		if (holdU && holdV)
 		{
 			color = gradLookup(s_textureHeld, within, slopeX, slopeY);
@@ -486,12 +641,12 @@ void main()
 		}
 		else
 		{
-			color = gradLookup(s_texture, kept, slopeX, slopeY);
+			color = gradLookup(s_texture, kept, bedX, bedY);
 		}
 	}
 	else
 	{
-		color = gradLookup(s_texture, uv, slopeX, slopeY);
+		color = gradLookup(s_texture, bed, bedX, bedY);
 	}
 	// A fountain's falling water, marked in its picture (u_water.x 2;
 	// water_sprites.h): drawn as water at the end.
@@ -548,10 +703,21 @@ void main()
 		float value = dot(color.rgb, vec3(0.27, 0.61, 0.12));
 		float wet = u_clouds.z * smoothstep(0.4, 0.95, normal.z);
 		float street = u_uvOffset.w > 2.5 ? 1.0 : 0.0;
+		float polish = 0.0;
 		bool mapped = u_uvOffset.w > 1.5 && u_uvOffset.w < 6.5;
 		if (mapped)
 		{
-			vec4 finish = gradLookup(s_material, materialUV, slopeX, slopeY);
+			vec4 finish = gradLookup(s_material, setts ? bed : materialUV, bedX, bedY);
+			if (setts)
+			{
+				// Foot traffic polishes the high faces, leaving the joints rough.
+				polish = smoothstep(0.22, 0.53, value) * (0.64 + 0.32 * coarse.a);
+				color.rgb *= vec3(1.02, 1.0, 0.98) + vec3(0.061, 0.013, -0.041) * coarse.a;
+				value = dot(color.rgb, vec3(0.27, 0.61, 0.12));
+				finish.b -= 0.12 * polish;
+				vec2 stone = (finish.rg * 255.0 - 128.0) / 127.0;
+				detailNormal = mappedNormal(normal, dx, dy, bedX, bedY, stone * (1.0 - 0.26 * polish));
+			}
 			if (ground && u_uvOffset.w > 4.5)
 			{
 				// Match both colour and relief to the neighbouring gravel.
@@ -575,12 +741,24 @@ void main()
 				if (grit > 0.001)
 				{
 					color.rgb = mix(color.rgb, gradLookup(s_textureHeldU, materialUV, slopeX, slopeY).rgb, grit);
-					finish = mix(finish, gradLookup(s_textureHeldV, materialUV, slopeX, slopeY), grit);
+					vec4 gravel = gradLookup(s_textureHeldV, materialUV, slopeX, slopeY);
+					if (setts)
+					{
+						// The two tangent frames differ. Blend in world space.
+						vec2 soil = (gravel.rg * 255.0 - 128.0) / 127.0;
+						vec3 earth = mappedNormal(normal, dx, dy, slopeX, slopeY, soil * normalWeight);
+						detailNormal = normalize(mix(detailNormal, earth, grit));
+						polish *= 1.0 - grit;
+					}
+					finish = mix(finish, gravel, grit);
 					value = dot(color.rgb, vec3(0.27, 0.61, 0.12));
 				}
 			}
-			vec2 xy = (finish.rg * 255.0 - 128.0) / 127.0;
-			detailNormal = mappedNormal(normal, dx, dy, slopeX, slopeY, xy * normalWeight);
+			if (!setts)
+			{
+				vec2 xy = (finish.rg * 255.0 - 128.0) / 127.0;
+				detailNormal = mappedNormal(normal, dx, dy, slopeX, slopeY, xy * normalWeight);
+			}
 			roughness = finish.b;
 			metalness = finish.a;
 			// The entrance swatch paints dark, nearly neutral iron over
@@ -628,7 +806,8 @@ void main()
 				color.rgb = mix(color.rgb, rock, amount);
 				height += amount * (stone.x * 2.6 + stone.y * 1.8 + stone.z * stone.x);
 			}
-			color.rgb *= 1.0 + fine.b * 0.29 + coarse.b * 0.17 + coarse.a * 0.095;
+			color.rgb *= 1.0 + fine.b * (0.29 - 0.17 * polish) + coarse.b * 0.17 + coarse.a * 0.095;
+			grainSlope *= 1.0 - 0.42 * polish;
 			roughness = (mapped ? roughness : 0.88) - 0.16 * path - 0.29 * wet;
 			// Rain collects between stones and in shallow ruts. Filled
 			// hollows reflect a tighter, smoother patch of sky.
@@ -714,6 +893,7 @@ void main()
 	{
 		vec3 unlit = color.rgb;
 		bool daylit = u_daylight.w > 0.5;
+		bool windowed = physical && u_ambient.w < -0.5;
 		float level = daylit ? 31.0 : (u_lighting.w >= 0.0 ? u_lighting.w : v_shade.y * clamp(v_shade.x / u_lighting.z, 0.0, 1.0));
 		float strongest = 0.0;
 		vec4 localResponse = vec4_splat(0.0);
@@ -732,7 +912,7 @@ void main()
 			// else the point's rounding draws stripes of light and dark.
 			bool behind = dot(v_face.xyz, light.xyz - v_world) < -1.0;
 			float distanceToLight = distance(v_world, light.xyz);
-			if (!otherSector && !behind && distanceToLight < light.w)
+			if (!otherSector && (!behind || windowed) && distanceToLight < light.w)
 			{
 				float amount = brightness.x * (1.0 - distanceToLight / light.w);
 				level = min(level, 31.0 - amount);
@@ -779,7 +959,14 @@ void main()
 			// A room host gets more of the light from the actual fixtures.
 			// At portrait range the depth falloff alone leaves little shade.
 			bool host = skinnedMesh && !daylit && u_uvOffset.z < 0.0;
-			if (host)
+			if (windowed)
+			{
+				vec3 fixtures = localResponse.rgb * (strongest * strongest / max(localResponse.w, 1e-8));
+				radiance = roomLight(v_world, material, detailNormal, roughness, metalness,
+				                     indirect, fixtures, fire.w, host);
+				keptLight = 1.0;
+			}
+			else if (host)
 			{
 				// A hearth screened by its back wall must not cut a hard
 				// contour through the face as its normals turn past the fire.
@@ -787,7 +974,7 @@ void main()
 				keptLight = 1.0;
 				radiance *= 0.70;
 			}
-			if (localResponse.w > 0.0)
+			if (!windowed && localResponse.w > 0.0)
 			{
 				vec3 direct = localResponse.rgb / localResponse.w;
 				vec3 response = host ? 1.05 * direct : 0.62 * direct - 0.36 * indirect;
@@ -798,7 +985,14 @@ void main()
 			{
 				vec3 fill = mix(vec3(0.83, 0.76, 0.69), vec3(0.94, 1.12, 1.32), sky);
 				vec3 sunlight = linearLight(u_direct.rgb * vec3(1.24, 1.15, 1.035)) * visible;
-				vec3 outdoor = indirect * linearLight(u_ambient.rgb * fill);
+				vec3 diffuseSky = u_ambient.rgb * fill;
+				vec3 reflectedSun = vec3_splat(0.0);
+				if (u_lighting.w >= 0.0)
+				{
+					diffuseSky = outdoorFill(normal, u_ambient.rgb, diffuseSky);
+					reflectedSun = groundSunlight(detailNormal.z);
+				}
+				vec3 outdoor = indirect * linearLight(diffuseSky) + material.diffuse * reflectedSun;
 				outdoor += sunlight * directResponse(material, detailNormal, u_daylight.xyz, facing);
 				// Broad diffuse response at the terminator for rough cloth,
 				// skin and fur. Keep the original lobe on metal and eyes.
@@ -816,7 +1010,7 @@ void main()
 				}
 				radiance = max(radiance, outdoor);
 			}
-			else
+			else if (!windowed)
 			{
 				float bounce = host ? 0.92 + 0.15 * sky : 0.75 + 0.37 * material.noV + 0.18 * sky;
 				vec3 fill = vec3(1.10, 1.055, 0.98) * bounce;
@@ -1034,13 +1228,14 @@ void main()
 	// A turn changes view depth, but not the path through the outdoor air.
 	bool openAir = modern && u_lighting.w >= 0.0;
 	float eyeDistance = openAir ? distance(v_world, u_eye.xyz) : v_shade.x;
-	if (openAir && !waterFace)
+	const float clearRange = 400.0;
+	if (openAir && !waterFace && eyeDistance > clearRange)
 	{
 		// Air between the eye and a distant surface. Keep the player's
 		// immediate surroundings clear, and leave the map fog in charge.
-		vec3 direction = (v_world - u_eye.xyz) / max(eyeDistance, 0.001);
-		float range = max(0.0, eyeDistance - 400.0);
-		float airShare = (1.0 - exp(-range * 0.000092)) * (1.0 - 0.72 * u_mist.w);
+		vec3 direction = (v_world - u_eye.xyz) / eyeDistance;
+		float range = eyeDistance - clearRange;
+		float airShare = (1.0 - exp(-range * airExtinction(direction, range))) * (1.0 - 0.72 * u_mist.w);
 		vec3 haze = air(normalize(vec3(direction.xy, 0.067)), u_sun.xyz, visibleMoonlight());
 		gl_FragColor.rgb = mix(gl_FragColor.rgb, haze, airShare * 0.89);
 	}

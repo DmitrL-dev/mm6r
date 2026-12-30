@@ -1,5 +1,6 @@
 #pragma once
 
+#include "mm6r/assets/atmosphere.h"
 #include "mm6r/assets/fire_light.h"
 #include "mm6r/assets/indoor_lighting.h"
 #include "mm6r/assets/indoor_mesh.h"
@@ -13,6 +14,10 @@
 #include "mm6r/render/outdoor_background.h"
 #include "mm6r/render/shadow_map.h"
 
+#include <glm/geometric.hpp>
+
+#include <array>
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <span>
@@ -32,6 +37,13 @@ inline constexpr std::size_t kMaxSplashes = 8;
 // The most drops falling into still water drawn at once (frame_data.h).
 inline constexpr std::size_t kMaxDrops = 32;
 
+// A side window of a generated room, in room coordinates. Zero x means
+// no opening. The bounds are the counter wall y, partition y and deck z.
+struct RoomWindow {
+    Vec3 centre{0};
+    Vec3 bounds{0};
+};
+
 // What reaches a clue on a door frame, inside the room or behind its windows.
 struct RoomWeather {
     Vec4 clue{0};    // water, frost, draught, impact
@@ -39,6 +51,29 @@ struct RoomWeather {
     Vec4 glass{0};   // dampness, ice, lightning, warmth (world Y and -1 outside)
     Vec4 counter{0}; // silver and lead height, lid angle, change in moisture
     bool active = false;
+    RoomWindow window{};
+    Vec3 incident{0}; // linear light entering through the window
+
+    // The door's side vector is the room's +X in the outdoor map. The
+    // sky already includes twilight, fog and eclipses. Only the direct
+    // component sees the extra attenuation under a cloud.
+    void admit(RoomWindow opening, Vec2 side, const assets::Daylight& sky, const assets::Atmosphere& air) {
+        window = {};
+        incident = Vec3(0);
+        if (!sky.on || !air.active || opening.centre.x == 0)
+            return;
+        window = opening;
+        const Vec2 facing = opening.centre.x < 0 ? -side : side;
+        auto light = sky;
+        light.direct *= 1.f - .92f * air.cover;
+        const auto beam = assets::daylit(light, Vec3(facing, 0)) - light.ambient;
+        const Vec2 bolt(std::cos(air.events.y), std::sin(air.events.y));
+        const float flash = air.events.x * (1.f + .42f * glm::dot(facing, bolt));
+        const float glassLoss = .23f * air.weather.x + .12f * air.weather.y + .26f * glass.y;
+        incident = (Vec3(4.1f, 5.0f, 6.2f) * light.ambient * light.ambient + beam * beam +
+                    Vec3(1.3f, 1.7f, 2.3f) * flash) *
+                   (1.f - glassLoss);
+    }
 };
 
 // The original's indoor lighting for a draw (assets/indoor_lighting.h).
@@ -108,8 +143,9 @@ struct IndoorLighting {
     // Indoors: the water lies still, swaying a little, rings spreading from
     // drops falling into it (assets::markStillWater), not the sea's waves.
     bool stillWater = false;
-    // The drops fallen into it (assets::stillDrops): xy where, z how long
-    // ago (seconds), w how strong; the rest with z below 0.
+    // Indoors (assets::stillDrops): xy where, z how long ago (seconds),
+    // w how strong; the rest with z below 0. Outdoors the same frame
+    // texels hold four contacts per carved fountain (assets::fountainImpacts).
     std::array<Vec4, kMaxDrops> drops{};
     // The water's waves (SeaWaves): their atlas and, for the shader, 1 over
     // each band's tile and the slope variance finer than them
@@ -118,7 +154,7 @@ struct IndoorLighting {
     Vec4 waves{0.0f};
     Vec4 waveTurns{0.0f};
     // Where fountains' water falls into their pools: xy the middle, z how
-    // far round it (0: none), w the pool's height.
+    // far round it (0: none, negative: individual jets), w the pool's height.
     std::array<Vec4, kMaxSplashes> splashes{};
     // Torch Light's power (1 without): the darkness by depth comes so many
     // times as far (read from the exe).
@@ -129,6 +165,11 @@ struct IndoorLighting {
     Vec4 reachSphere{0.0f};
     // The seconds the waves within it run by.
     float reachSeconds = 0.0f;
+
+    [[nodiscard]] bool hasRoomWindow() const {
+        return enabled && modern && uniformDarkness < 0 && !daylight.on && room.active && room.glass.w >= 0 &&
+               room.window.centre.x != 0;
+    }
 };
 
 // What IndoorScene::draw shows.
@@ -176,10 +217,11 @@ public:
     void updateVertices(const assets::WorldMesh& mesh, std::span<const std::size_t> batches);
 
     void draw(const Camera& camera, IVec2 viewport, const IndoorDrawOptions& options);
-    // Every face but water into each square of `shadows` (after its begin),
-    // its texture's frame at `seconds`. In all shadow passes, architectural
+    // Every face but water into the squares of `shadows` it can shade (after
+    // begin), with its texture's frame at `seconds`. In all passes, architectural
     // trim casts shadows only with modern lighting.
-    void drawShadows(const ShadowMap& shadows, double seconds, bool modern = false) const;
+    void drawShadows(const ShadowMap& shadows, const std::array<ShadowCascade, kShadowCascades>& cascades,
+                     double seconds, bool modern = false) const;
     // The depth of its faces round each fire of `shadows` (after
     // FireShadows::begin), into every side of it: those of the sectors
     // flagged in `near` for that fire (see visibleSectors' flags).
@@ -199,6 +241,7 @@ public:
     void drawFireReach(const FireShadows& shadows, double seconds, std::span<const std::size_t> reach,
                        bool modern = false) const;
 
+    [[nodiscard]] bool paved(Vec2 at) const;
     [[nodiscard]] std::size_t batchCount() const;
     // Material textures resident on the GPU, counting every animation frame.
     [[nodiscard]] std::size_t materialCount() const;

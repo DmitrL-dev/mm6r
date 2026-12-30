@@ -58,6 +58,8 @@ struct MapViewOptions {
     assets::Daylight daylight;
     RoomWeather room{};
     ActorFocus focus{};
+
+    [[nodiscard]] bool wantsModern() const { return modernGraphics && lighting && textured && !wireframe; }
 };
 
 // A map as drawn (05-rendering.md): the faces of its models or rooms with
@@ -145,9 +147,10 @@ public:
                 const MapViewOptions& options);
 
     // In the world view, between Renderer::beginFrame and endFrame;
-    // `seconds` since the map was opened.
-    void draw(const Camera& camera, IVec2 viewport, double seconds, float hour,
-              const MapViewOptions& options);
+    // `seconds` since the map was opened. On arrival an added building
+    // may block the camera. Use the alternate eye only if it is drawn.
+    void draw(const Camera& camera, IVec2 viewport, double seconds, float hour, const MapViewOptions& options,
+              std::optional<Vec3> arrivalEye = std::nullopt);
 
     // A thin outline in `colour` round the picture of monster `monster` of
     // the map (addMonsters' order), `pixels` thick, from the next draw on;
@@ -160,6 +163,8 @@ public:
 
     [[nodiscard]] bool outdoor() const noexcept { return !m_indoor; }
     [[nodiscard]] bool outdoorEnhancements() const noexcept { return m_roofsVisible; }
+    // Nominal stone cells of the last enhanced outdoor draw, including worn edges.
+    [[nodiscard]] bool paved(Vec2 at) const { return outdoorEnhancements() && m_scene->paved(at); }
     // The indoor map's geometry; null outdoors.
     [[nodiscard]] const data::BlvMap* indoorGeometry() const noexcept {
         return m_indoor ? &*m_indoor : nullptr;

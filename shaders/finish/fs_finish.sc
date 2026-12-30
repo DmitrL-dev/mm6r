@@ -17,9 +17,15 @@ float luma(vec3 c)
 	return dot(c, vec3(0.24, 0.66, 0.10));
 }
 
+float depthAt(vec2 uv)
+{
+	float z = texture2DLod(s_worldDepth, uv, 0.0).r;
+	return u_lens.x / max(1.0 - z * (1.0 - u_lens.x / u_lens.y), 0.00001);
+}
+
 // Estimate the direction of high contrast edges and integrate along them.
 // A weak unsharp mask keeps lower contrast surface details legible.
-vec3 smoothEdges(vec2 p, vec2 d)
+vec3 smoothEdges(vec2 p, vec2 d, float z)
 {
 	vec3 centre = sourceAt(p);
 	vec2 e = vec2(d.x, -d.y);
@@ -31,7 +37,8 @@ vec3 smoothEdges(vec2 p, vec2 d)
 	float lo = min(min(y.x, y.y), min(y.z, y.w));
 	float hi = max(max(y.x, y.y), max(y.z, y.w));
 	vec2 gradient = vec2(y.y + y.w - y.x - y.z, y.z + y.w - y.x - y.y);
-	float range = max(hi, luma(centre)) - min(lo, luma(centre));
+	float yCentre = luma(centre);
+	float range = max(hi, yCentre) - min(lo, yCentre);
 	float edge = smoothstep(0.055, 0.21, range);
 	vec3 sharpened = centre + clamp(centre - (a + b + c + f) * 0.25, vec3_splat(-0.05), vec3_splat(0.05)) * 0.32;
 	if (edge < 0.001)
@@ -47,13 +54,62 @@ vec3 smoothEdges(vec2 p, vec2 d)
 	{
 		filtered = inner;
 	}
-	return mix(sharpened, filtered, edge * 0.78);
-}
+	vec3 base = mix(sharpened, filtered, edge * 0.78);
 
-float depthAt(vec2 uv)
-{
-	float z = texture2DLod(s_worldDepth, uv, 0.0).r;
-	return u_lens.x / max(1.0 - z * (1.0 - u_lens.x / u_lens.y), 0.00001);
+	// On a stair both immediate axes can cross the edge. The four
+	// diagonals still identify the normal of the longer run.
+	float slope = max(abs(gradient.x), abs(gradient.y));
+	if (range <= 0.08 || slope <= range)
+	{
+		return base;
+	}
+	bool acrossX = abs(gradient.x) > abs(gradient.y);
+	vec2 normalStep = acrossX ? vec2(d.x, 0.0) : vec2(0.0, d.y);
+	vec3 neg = sourceAt(p - normalStep);
+	vec3 pos = sourceAt(p + normalStep);
+	float yn = luma(neg);
+	float yp = luma(pos);
+	bool back = abs(yn - yCentre) > abs(yp - yCentre);
+	float yOther = back ? yn : yp;
+	float delta = yOther - yCentre;
+	// Protect thin ridges, soft gradients and alternating detail.
+	float contrast = min(abs(yn - yp), abs(delta));
+	if (contrast <= 0.55 * range)
+	{
+		return base;
+	}
+
+	// Occlusion can darken the foreground after filtering. Admit a smaller
+	// contrast only where the neighbouring pixel is on a separate surface.
+	vec2 across = (back ? -1.0 : 1.0) * normalStep;
+	float strong = smoothstep(0.16, 0.25, range);
+	float strength = strong;
+	if (range < 0.25)
+	{
+		float otherZ = depthAt(p + across);
+		float split = smoothstep(0.12, 0.32, abs(otherZ - z) / max(otherZ, z));
+		strength = mix(strong, smoothstep(0.08, 0.15, range), split);
+		if (strength <= 0.0)
+		{
+			return base;
+		}
+	}
+
+	// Probe halfway across the edge, just beyond the adjacent column.
+	// Opposite departures cancel. A two-pixel run gives 2/3 of a step,
+	// a longer one gives a full step at the corner and a taper beyond.
+	vec2 mid = p + 0.5 * across;
+	vec2 reach = (acrossX ? vec2(0.0, d.y) : vec2(d.x, 0.0)) * (4.0 / 3.0);
+	float sum = luma(sourceAt(mid - reach)) + luma(sourceAt(mid + reach));
+	float turn = 2.0 * (sum - yCentre - yOther) / delta;
+	float coverage = (0.42 + 0.05 * (strength - strong)) * smoothstep(0.04, 1.0, turn);
+	strength *= smoothstep(1.0, 1.42, slope / range);
+	strength *= smoothstep(0.55, 0.85, contrast / range);
+	// Keep the directional filter on fine lines when the new estimate
+	// would undo some of its existing blend across the edge.
+	float prior = (luma(base) - yCentre) / delta;
+	strength *= smoothstep(0.0, 0.025, coverage - prior);
+	return mix(base, mix(centre, back ? neg : pos, coverage), strength);
 }
 
 // Paired horizons cancel on planar slopes. Ignore distant occluders at
@@ -71,9 +127,8 @@ float horizon(vec2 p, vec2 stepUV, float radius, float centre)
 	return max(dot(slopes, weight) - 0.09, 0.0);
 }
 
-float occlusion(vec2 p, vec2 d)
+float occlusion(vec2 p, vec2 d, float z)
 {
-	float z = depthAt(p);
 	if (z > 5500.0)
 	{
 		return 0.0;
@@ -110,8 +165,9 @@ void main()
 {
 	vec2 p = v_texcoord0;
 	vec2 d = 1.0 / vec2(textureSize(s_worldColour, 0));
-	vec3 c = max(smoothEdges(p, d), vec3_splat(0.0));
-	c *= 1.0 - occlusion(p, d);
+	float z = depthAt(p);
+	vec3 c = max(smoothEdges(p, d, z), vec3_splat(0.0));
+	c *= 1.0 - occlusion(p, d, z);
 	c += glow(p) * mix(0.38, 0.22, u_lens.w);
 	// The existing palette and sky are display-referred. Preserve midtones
 	// and gently roll off the extra range of sunlit surfaces and fire.

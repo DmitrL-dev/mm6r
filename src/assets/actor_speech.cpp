@@ -140,6 +140,55 @@ void talk(BonePalette& pose, const Rig& rig, double seconds, float strength) {
     pose[Neck] = glm::translate(jaw, -hinge);
 }
 
+void settle(BonePalette& pose, const Rig& rig, data::MonsterPose action, double seconds, float strength) {
+    if (action != data::MonsterPose::Standing || (rig.body != Body::Human && rig.body != Body::Skirt) ||
+        armed(rig.costume.style) || !(strength > 0) || !(rig.height > 0) || !std::isfinite(seconds))
+        return;
+    // Settle over one foot, spend a shorter time over the other. The
+    // hands trail the shoulder line. Both holds straddle the same clock
+    // across replies, pauses and repeated shadow passes.
+    const auto seed = rig.variant * 2654435761u;
+    const float side = seed & 1 ? -1.f : 1.f;
+    const float period = 11.f + 3.f * ((seed >> 8) & 255) / 255.f;
+    const float phase =
+        static_cast<float>(std::fmod(std::max(0., seconds) / period + (seed >> 24) / 256., 1.));
+    const auto load = [&](float lag) {
+        return side * (1 - 1.78f * accent(phase - lag / period, .19f, .32f, .56f, .70f));
+    };
+    const auto rotate = rotateJoint(pose, rig, smooth(0, 1, strength));
+    const float lean = -(.030f + .011f * ((seed >> 16) & 255) / 255.f) * load(0);
+    rotate(Spine, {lean, 0, 0}, kAboveSpine);
+    rotate(Head, {-.84f * lean, 0, 0}, {Neck, Tip});
+
+    for (bool left : {false, true}) {
+        const float sign = left ? 1.f : -1.f;
+        const auto arm = left ? LeftArm : RightArm, elbow = left ? LeftElbow : RightElbow,
+                   hand = left ? LeftHand : RightHand;
+        // Give the existing speaking gesture precedence as the forearm
+        // lifts. The other arm stays relaxed throughout the phrase.
+        const float lift =
+            std::atan2(-glm::dot(pose[Spine][0], pose[elbow][2]), glm::dot(pose[Spine][2], pose[elbow][2]));
+        const float available = 1 - smooth(.12f, .35f, std::abs(lift));
+        // Draw the elbow back as the hand passes the stone lip. Bend
+        // by the same angle at the elbow to preserve the direction of
+        // the palm, then reach forward once the fingers are clear.
+        const float tuck = .41f * accent(lift, .17f, .67f, 1.12f, 1.67f);
+        if (available == 0 && tuck == 0)
+            continue;
+        const float shoulder = sign * load(.065f), bend = sign * load(.15f), wrist = sign * load(.24f);
+        rotate(arm,
+               {-sign * available * (.035f + .014f * shoulder), tuck - available * .012f * (1 + shoulder), 0},
+               {elbow, hand});
+        rotate(elbow,
+               {0, -tuck - available * (.146f + .074f * bend), -sign * available * (.067f + .035f * bend)},
+               {hand});
+        if (available == 0)
+            continue;
+        rotate(hand, available * Vec3(sign * .032f, .052f + .026f * wrist, -sign * (.094f + .052f * wrist)),
+               {});
+    }
+}
+
 namespace {
 enum class Offer { Palms, Fists, RevealLeft };
 
@@ -182,7 +231,11 @@ void offerHands(BonePalette& pose, const Rig& rig, double seconds, Offer offer, 
 }
 } // namespace
 
-void offerPalms(BonePalette& pose, const Rig& rig, double seconds) {
+void offerPalms(BonePalette& pose, const Rig& rig, double seconds, double lowerAfter) {
+    // Retrace just the part of the lift the player has seen. Each joint
+    // eases back into the current speaking pose around its own pivot.
+    if (lowerAfter >= 0)
+        seconds = std::min(lowerAfter, .48) * (1 - seconds / .40);
     offerHands(pose, rig, seconds, Offer::Palms);
 }
 
@@ -236,8 +289,10 @@ FeatherFlight::Sample FeatherFlight::sample(const BonePalette& worldPose, const 
             open * (1 - smooth(1.68f, 2.1f, t)), angle};
 }
 
-std::array<PalmDrops::Bead, 2> PalmDrops::sample(const BonePalette& worldPose, const Rig& rig,
-                                                 double seconds) {
+std::array<PalmDrops::Bead, 2> PalmDrops::sample(const BonePalette& worldPose, const Rig& rig, double seconds,
+                                                 double lowerAfter) {
+    if (lowerAfter >= 0)
+        seconds += lowerAfter;
     std::array<Bead, 2> result{};
     const auto& hand = worldPose[LeftHand];
     const float height = rig.height * glm::length(Vec3(hand[0]));
@@ -268,6 +323,8 @@ std::array<PalmDrops::Bead, 2> PalmDrops::sample(const BonePalette& worldPose, c
         const double cycle = std::floor((seconds - drip.start) / drip.period);
         const double start = drip.start + cycle * drip.period;
         const double release = start + drip.growth;
+        if (lowerAfter >= 0 && release > m_seconds)
+            continue;
         const float radius = drip.radius * height;
         const Vec3 skin(hand * Vec4(rig.pivots[LeftHand] + rig.height * drip.offset, 1));
         auto& finger = m_fingers[i];
@@ -296,7 +353,10 @@ std::array<PalmDrops::Bead, 2> PalmDrops::sample(const BonePalette& worldPose, c
         const float clearance = bead.position.z - finger.floor;
         bead.radius *= smooth(0, 40 * bead.radius, clearance);
     }
-    m_seconds = seconds;
+    // Freeze the last sample of the raised hand. A later pass must
+    // never infer a new release from the descending fingertips.
+    if (lowerAfter < 0)
+        m_seconds = seconds;
     return result;
 }
 

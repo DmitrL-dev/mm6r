@@ -90,6 +90,10 @@ bool dialogue(const Json& place, Conversation& out, StoryKeys& links, Speaker sp
         if (item.contains("foley") &&
             (item.contains("when") || !text(item, "foley", node.foley) || !identifier(node.foley)))
             return false;
+        if (item.contains("pose") &&
+            (speaker != Speaker::Object || item.contains("when") || field(place, "prop") != "coat" ||
+             !text(item, "pose", node.pose) || node.pose != "turned_cuffs"))
+            return false;
         if (item.contains("look")) {
             const auto& look = field(item, "look");
             if (look == "player")
@@ -207,7 +211,8 @@ core::Result<Story> parseStory(std::string_view input, std::string_view source) 
                 for (const auto& change : changes) {
                     auto& look = person.appearance.emplace_back();
                     if (!change.contains("when") || !keys(change, "when", look.when) ||
-                        !text(change, "phase", look.phase) || !identifier(look.phase))
+                        !text(change, "phase", look.phase) || !identifier(look.phase) ||
+                        look.phase == "turned_cuffs")
                         return core::makeError("Invalid clue phase", std::string(source) + "/" + person.id);
                 }
             }
@@ -302,10 +307,19 @@ bool Story::known(const StoryResident& resident, const StoryFlags& flags) const 
            flags.contains(id + ".seen." + resident.id) || flags.contains(id + ".lead." + resident.id);
 }
 
-std::string Story::appearance(const StoryResident& resident, const StoryFlags& flags) const {
+std::string Story::appearance(const StoryResident& resident, const StoryFlags& flags,
+                              const StoryNode* inspection, std::string_view current) const {
     for (const auto& look : resident.appearance)
         if (matches(look.when, flags))
             return look.phase;
+    // A fresh inspection starts at the saved appearance. During the same
+    // inspection, only this object's own poses can survive another reply.
+    if (inspection && !inspection->when && resident.clue) {
+        const std::string_view pose = inspection->pose.empty() ? current : std::string_view(inspection->pose);
+        const auto& steps = resident.clue->nodes;
+        if (!pose.empty() && std::ranges::find(steps, pose, &StoryNode::pose) != steps.end())
+            return std::string(pose);
+    }
     return {};
 }
 

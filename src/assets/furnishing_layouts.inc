@@ -15,33 +15,71 @@ void shelter() {
     if (mesh)
         possessions();
 }
+// The shell provides the three solid boards. Seat a retaining lip on the
+// lowest one and pin the other mouldings flush to the exposed end grain.
+void shelfJoinery(int side) {
+    const bool wagon = room.style == InteriorStyle::Wagon;
+    const float y = room.size.y + 100;
+    const auto wood = wagon ? Walnut : (room.seed & 4) ? Chestnut : Oak;
+    const auto edge = [&](float z, float depth, float height) {
+        const float centre = y - 2.5f + .5f * depth;
+        beam(wood, {53.2f * side, centre, z}, {125.8f * side, centre, z}, depth, height);
+        for (float x : {56.f, 123.f})
+            turned(wagon ? Brass : Iron, {x * side, y - 2.45f, z}, {{0, 1.45f}, {.7f, 0}}, 7, front);
+    };
+    edge(108, 4, 4);
+    edge(154, 2.7f, 5.5f);
+    edge(205, 2.7f, 5.5f);
+    // The far end bears on the side wall. A knee supports the free end.
+    // The wagon has a front upright to retain its load on the road.
+    const float x = 55 * side;
+    for (float z : {106.f, 157.f}) {
+        const float post = y + (wagon ? 3.5f : 32.5f);
+        block(wood, {x, post, z + 22.375f}, {3.8f, 5, 44.75f});
+        beam(Walnut, {x, post, z + 23}, {x, y + (wagon ? 32 : 3), z + 43.25f}, 3.6f, 3.8f);
+    }
+}
+
+// A strip wound on itself, facing the aisle. The recessed inner turn is
+// visible even where the shelf above hides the top of the bundle.
+void roll(Vec3 p, Finish cloth, Finish tie, float r, float length) {
+    const Vec3 through(0, 1, 0);
+    turned(cloth, p, {{1, 0}, {1, .54f * r}, {0, .67f * r}, {.2f, .91f * r}, {1, r}, {3, r}}, 8, through);
+    turned(tie, p, {{3, r}, {5, r}}, 8, through);
+    turned(cloth, p, {{5, r}, {length, r}, {length, 0}}, 8, through);
+}
 void parcel(Vec3 p, Vec3 size) {
-    const auto h = size.z * .5f;
-    block(Label, p + up * h, size);
-    block(Wine, p + up * h, {size.x + .5f, 2.8f, size.z + .54f});
-    block(Wine, p + up * h, {2.8f, size.y + .55f, size.z + .65f});
-    rod(Brass, p + up * (size.z + .4f), p + up * (size.z + 1.3f), 3.4f, 9);
+    const auto half = size * .5f;
+    const auto end = p + front * (half.y + .18f);
+    beam(Label, p + Vec3(-half.x, 0, half.z), p + Vec3(half.x, 0, half.z), size.y, size.z);
+    sliver(Linen, end + Vec3(-half.x, 0, size.z - 2), end + Vec3(half.x, 0, size.z - 2),
+           end + up * (.7f * half.z));
+    block(Leather, p + up * (half.z + .18f), {size.x + .45f, 2.1f, size.z + .36f});
+    block(Leather, p + up * (half.z + .29f), {2.1f, size.y + .8f, size.z + .58f});
+    turned(Wine, end + up * half.z, {{0, 3.1f}, {1, 3.3f}, {1.4f, 0}}, 8, front);
 }
 void dispatchCase() {
     block(Walnut, {0, 19, 100}, {181, 8, 199});
     for (float s : {-1.f, 1.f})
         beam(Chestnut, {s * 89, 0, 0}, {s * 89, 0, 205}, 48, 9);
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < 5; ++i) {
         const float z = 6 + i * 39.f;
         beam(Oak, {-94, 0, z}, {94, 0, z}, 46, 6);
-        if (i == 5)
-            continue;
         for (int j = -2; j <= 2; ++j) {
             const float x = 34.f * j;
-            block(Chestnut, {x + 17, 0, z + 19}, {3, 39, 33});
+            if (j < 2)
+                block(Chestnut, {x + 17, 0, z + 19.5f}, {3, 39, 33});
             if (room.state == "lost")
                 continue;
             const auto id = room.seed + i * 7 + j;
-            if (id % 3 == 1) {
+            if (id % 7 == 2) {
+                for (float x0 : {-7.f, 7.f})
+                    roll({x + x0, -19 + x0 * .2f, z + 9}, Linen, Wine, 6, 29);
+            } else if (id % 3 == 1) {
                 parcel({x, -4, z + 3}, {27, 30, 17});
             } else if (id % 5 != 0) {
                 for (int k = 0; k < 2 + static_cast<int>(id % 3); ++k) {
-                    const Vec3 p(x + noise(k, id) * 4, -7 + noise(id, k) * 4, z + 4 + k * 3.f);
+                    const Vec3 p(x + noise(k, id) * 4, -7 + noise(id, k) * 4, z + 4.3f + k * 2.6f);
                     block(k % 2 ? Linen : Label, p, {24, 21, 2.6f});
                     if (k == 0)
                         block(Wine, p + Vec3(0, -11, 0), {4, 2, 2});
@@ -51,7 +89,7 @@ void dispatchCase() {
             block(Iron, {x, -23.7f, z}, {8, 1, 2});
         }
     }
-    beam(Walnut, {-95, 0, 205}, {95, 0, 205}, 52, 6);
+    beam(Walnut, {-95, 0, 203}, {95, 0, 203}, 52, 10);
     if (cold())
         rime({0, -26, 204}, 165, 21);
 }

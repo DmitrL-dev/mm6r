@@ -781,6 +781,7 @@ private:
     rules::AppraisalRules m_appraisal;
     std::unique_ptr<Minimap> m_minimap;
     std::unique_ptr<ClockDial> m_clockDial;
+    render::Texture m_hudShadow;
     std::unique_ptr<BookWindow> m_book;
     // The Load window (read from the exe), over the title or the game.
     std::unique_ptr<LoadWindow> m_loadWindow;
@@ -1362,6 +1363,8 @@ private:
     void playSound(std::uint32_t id, std::optional<Vec3> at = std::nullopt, float pitch = 1.0f);
     // The sounds the world made, heard from where the party stands.
     void playWorldSounds();
+    [[nodiscard]] audio::Wave footstepWave(std::uint32_t sound, bool inRoom) const;
+    void playFootsteps(std::optional<std::uint32_t> sound, bool inRoom);
     // Only a walkable room keeps the weather audible behind the window.
     void silenceLoops(bool keepWeather = false);
     // `character`'s face after its blow, hand to hand (`melee`) or shot

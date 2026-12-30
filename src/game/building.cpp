@@ -1042,7 +1042,10 @@ struct Interior {
         for (float sign : {-1.f, 1.f}) {
             const auto face = [&](Vec3 axis, float thick, float width, float height) {
                 const Vec3 n = axis * sign;
-                plane(finish, centre + n * (thick * 0.5f), n, width, height, data::BlvFace::kUntouchable);
+                // The shelf and sill boards run along the opening. Only the
+                // two short ends expose the rings across the grain.
+                const auto material = finish == "#room-board" && axis.x != 0 ? "#room-end" : finish;
+                plane(material, centre + n * (thick * 0.5f), n, width, height, data::BlvFace::kUntouchable);
             };
             face(kEast, d.x, d.y, d.z);
             face(kNorth, d.y, d.x, d.z);
@@ -1117,9 +1120,10 @@ struct Interior {
                            : style == RoomStyle::Vault ? "#room-lime"
                                                        : "#room-vault";
         timber({-128, y - 8, 0}, {128, y + 20, 76}, apron);
-        timber({-138, y - 16, 76}, {138, y + 28, 86}, frame);
-        timber({-134, y - 13, 0}, {134, y + 2, 10}, frame);
-        timber({-132, y - 12, 66}, {132, y + 4, 76}, frame);
+        const auto board = masonry ? frame : "#room-board";
+        timber({-138, y - 16, 76}, {138, y + 28, 86}, board);
+        timber({-134, y - 13, 0}, {134, y + 2, 10}, board);
+        timber({-132, y - 12, 66}, {132, y + 4, 76}, board);
         for (float side : {-1.f, 1.f}) {
             const auto x = 120 * side;
             timber({x - 8, y - 14, 10}, {x + 8, y + 4, 222}, frame);
@@ -1178,7 +1182,7 @@ struct Interior {
             plane(lining(), {sign * 128, length + 68, 111}, -kEast * sign, 136, 222);
             for (float z : {106.f, 157.f, 208.f}) {
                 const auto left = sign > 0 ? 53.f : -126.f;
-                timber({left, length + 100, z - 6}, {left + 73, length + 136, z});
+                timber({left, length + 100, z - 6}, {left + 73, length + 136, z}, "#room-board");
             }
         }
         plane(lining(), {0, length, (222 + spring) * 0.5f}, -kNorth, 256, spring - 222);

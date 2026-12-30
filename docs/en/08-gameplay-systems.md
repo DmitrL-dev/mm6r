@@ -23,6 +23,10 @@ Walk to the counter to use the original house services. An added room can instea
 
 A visit has its own camera, movement and collisions. The outdoor party stays in place and the world clock stops. The room exists only during the visit. With modern graphics off, the original house interface opens directly.
 
+With `WalkSound` on, you hear quieter footsteps on wood as you cross the room. Running forward changes the sound. The steps stop when you reach a wall, speak to someone or examine an object. Opening the field journal stops footsteps immediately, indoors or out. The background rain and wind fall silent while the journal is open.
+
+If a map event queues the door sound and the keeper’s greeting, [both play at the threshold](../../src/app/visits.cpp). Opening the service screen at the counter won’t repeat them. If you leave a post wagon straight away, the closing sound replaces the opening sound.
+
 ### Neighbours and letters
 
 The two investigations in [ui/stories](../../ui/stories) start at the post wagons near New Sorpigal. Each has one contact from the start, including in older saves. Short neighbourhood encounters do not add pages to the journal. See [Visits and the field journal](visits.md) for the starting addresses and how to write a story.

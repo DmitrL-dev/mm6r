@@ -1,5 +1,6 @@
 #include "mm6r/render/map_view.h"
 
+#include "mm6r/assets/entryway.h"
 #include "mm6r/assets/fire_sprites.h"
 #include "mm6r/assets/model.h"
 #include "mm6r/assets/outdoor_lighting.h"
@@ -108,9 +109,10 @@ public:
     }
 
     [[nodiscard]] std::vector<std::array<Vec3, 3>>
-    addOutdoorArchitecture(assets::WorldMesh& mesh, std::vector<std::array<Vec3, 3>>& roofs) {
+    addOutdoorArchitecture(assets::WorldMesh& mesh, std::vector<std::array<Vec3, 3>>& roofs,
+                           std::span<const assets::DoorPanel> panels, std::span<const u8> heights) {
         const auto& art = architecture();
-        const auto hasWindow = [&](std::string_view texture) {
+        const auto drawnWith = [&](std::string_view texture, assets::StreetFinish expected) {
             if (art.street.width() < 32 || art.street.height() < 32 || art.detail.width() < 32 ||
                 art.detail.height() < 32) {
                 return false;
@@ -119,19 +121,24 @@ public:
             std::ranges::transform(key, key.begin(),
                                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
             const auto finish = art.finishes.find(key);
-            if (finish == art.finishes.end() || finish->second != assets::StreetFinish::Window) {
+            if (finish == art.finishes.end() || finish->second != expected) {
                 return false;
             }
-            // An art-pack replacement or a transparent pane keeps its own
-            // design. Its openings need not align with streetMap's windows.
+            // A transparent or replacement image can have different openings.
             const auto& images = levels(texture);
             return images.size() > 1 && !images.front().empty() &&
                    std::max(images.front().width(), images.front().height()) <= 256 &&
                    std::ranges::all_of(images.front().pixels(), [](auto p) { return p.a == 255; });
         };
+        const auto window = [&](std::string_view name) {
+            return drawnWith(name, assets::StreetFinish::Window);
+        };
+        const auto timber = [&](std::string_view name) {
+            return drawnWith(name, assets::StreetFinish::Timber);
+        };
         roofs.clear();
         std::vector<std::array<Vec3, 3>> canopies;
-        assets::addArchitecture(mesh, {}, hasWindow, &roofs, &canopies);
+        assets::addArchitecture(mesh, {}, window, &roofs, &canopies, {timber, panels, heights});
         return canopies;
     }
 
@@ -157,6 +164,7 @@ public:
 
 private:
     const assets::AssetCatalog::WorldTexture& load(std::string_view texture, bool colorKey) {
+        texture = assets::classicRoomKey(texture);
         auto [it, fresh] = m_textures.try_emplace({std::string(texture), colorKey});
         if (fresh) {
             it->second = m_catalog.worldTexture(texture, colorKey);
@@ -466,7 +474,8 @@ std::unique_ptr<MapViewLoad> MapViewLoad::outdoor(const assets::AssetCatalog& ca
         view->m_mesh = assets::buildOutdoorMesh(
             map.geometry, catalog.tiles(), [cache](std::string_view texture) { return cache->size(texture); },
             &catalog.textureFrames());
-        view->addEntrances(cache->addOutdoorArchitecture(view->m_mesh, view->m_roofs));
+        view->addEntrances(
+            cache->addOutdoorArchitecture(view->m_mesh, view->m_roofs, view->m_panels, map.geometry.heights));
         // The art pack's models of decorations, lit and shaded as the world.
         std::ranges::move(*models, std::back_inserter(view->m_mesh.batches));
         models->clear();
@@ -1018,7 +1027,8 @@ void MapView::refreshOutdoor(const data::OutdoorMapFiles& map) {
     m_mesh = assets::buildOutdoorMesh(
         map.geometry, m_catalog->tiles(), [this](std::string_view texture) { return sizeOf(texture); },
         &m_catalog->textureFrames());
-    addEntrances(TextureCache(*m_catalog).addOutdoorArchitecture(m_mesh, m_roofs));
+    addEntrances(
+        TextureCache(*m_catalog).addOutdoorArchitecture(m_mesh, m_roofs, m_panels, map.geometry.heights));
     m_roofsVisible = false;
     remakeScene();
 }
@@ -1097,15 +1107,22 @@ Vec3 nearestInBox(Vec3 point, const data::BlvBox& box) {
 
 } // namespace
 
-void MapView::draw(const Camera& camera, IVec2 viewport, double seconds, float hour,
-                   const MapViewOptions& options) {
-    const bool modern = options.modernGraphics && options.lighting && options.textured &&
-                        !options.wireframe && Renderer::enhanceWorld(camera, outdoor());
+void MapView::draw(const Camera& current, IVec2 viewport, double seconds, float hour,
+                   const MapViewOptions& options, std::optional<Vec3> arrivalEye) {
+    const bool modern = options.wantsModern() && Renderer::enhanceWorld(current, outdoor());
     m_roofsVisible = modern && outdoor();
+    Camera camera = current;
+    if (m_roofsVisible && arrivalEye) {
+        camera.position = *arrivalEye;
+        // The nearest lights, including the party's torch, follow the eye.
+        update(camera, static_cast<float>(viewport.x) / static_cast<float>(std::max(1, viewport.y)), hour, {},
+               options);
+    }
     if (m_billboards) {
-        m_billboards->beginFrame(camera, viewport, options.models3D, options.culling,
-                                 modern && outdoor() ? options.sky.atmosphere : assets::Atmosphere{},
-                                 options.focus);
+        m_billboards->beginFrame(
+            camera, viewport, options.models3D, options.culling,
+            modern && outdoor() ? options.sky.atmosphere : assets::Atmosphere{}, options.focus,
+            modern && outdoor() ? std::span<const Vec4>(m_splashes) : std::span<const Vec4>{});
     }
     if (m_background) {
         const float brightness = options.lighting ? outdoorBrightness(hour, options) : 1.0f;
@@ -1289,6 +1306,8 @@ void MapView::draw(const Camera& camera, IVec2 viewport, double seconds, float h
         light.waveTurns = OutdoorBackground::waveTurns();
         std::ranges::copy(std::span(m_splashes).first(std::min(m_splashes.size(), kMaxSplashes)),
                           light.splashes.begin());
+        if (modern && options.sprites && m_billboards && !m_splashes.empty())
+            m_billboards->fountainSplashes(light, m_drawList, m_catalog->frames(), seconds);
     }
     if (m_shore && bgfx::isValid(m_shore->texture)) {
         constexpr float kTerrainHalf =
@@ -1306,7 +1325,7 @@ void MapView::draw(const Camera& camera, IVec2 viewport, double seconds, float h
         const auto cascades = shadowCascades(camera.position, camera.forward(), sun.direction, m_low, m_high,
                                              ShadowMap::kResolution, ShadowMap::homogeneousDepth());
         m_shadows->begin(cascades);
-        m_scene->drawShadows(*m_shadows, seconds, modern);
+        m_scene->drawShadows(*m_shadows, cascades, seconds, modern);
         if (options.sprites && m_billboards) {
             m_billboards->drawShadows(*m_shadows, cascades, m_drawList, m_catalog->frames(), seconds,
                                       sun.direction);

@@ -15,6 +15,14 @@ constexpr Vec3 kX{1, 0, 0}, kY{0, 1, 0}, kZ{0, 0, 1};
 constexpr u32 kCell = 128;
 constexpr float kTau = 2 * std::numbers::pi_v<float>;
 constexpr Vec3 kLamp{91, -22, 207};
+// The collision shell uses this profile at both ends of the carriage.
+constexpr std::array<Vec2, 7> kArch{
+    {{-136, 294}, {-100, 330}, {-56, 354}, {0, 364}, {56, 354}, {100, 330}, {136, 294}}};
+constexpr float kFront = 1, kRear = 508, kThreshold = 42;
+
+Vec3 baseOf(const DoorPanel& door) {
+    return door.centre - kZ * (kThreshold + door.height * .5f);
+}
 enum Finish {
     Oak,
     Walnut,
@@ -228,23 +236,21 @@ struct Coach {
     void collision() const {
         // One convex barrel roof, without the overhangs and wheel hubs.
         // The front lies behind the door, including at shallow pick angles.
-        constexpr std::array<Vec2, 7> arch{
-            {{-136, 294}, {-100, 330}, {-56, 354}, {0, 364}, {56, 354}, {100, 330}, {136, 294}}};
-        constexpr float near = 1, far = 508;
+        constexpr float near = kFront, far = kRear;
         for (float sign : {-1.f, 1.f}) {
-            const auto a = kX * (136 * sign);
-            solid(a + kY * near, a + kY * far, a + kY * far + kZ * 294.f, a + kY * near + kZ * 294.f,
-                  kX * sign);
+            const auto a = kX * (kArch.back().x * sign);
+            const auto rise = kZ * kArch.back().y;
+            solid(a + kY * near, a + kY * far, a + kY * far + rise, a + kY * near + rise, kX * sign);
         }
         solid({-136, near, 0}, {136, near, 0}, {136, far, 0}, {-136, far, 0}, -kZ);
-        for (std::size_t i = 1; i < arch.size(); ++i) {
-            const auto left = arch[i - 1], rightEdge = arch[i];
+        for (std::size_t i = 1; i < kArch.size(); ++i) {
+            const auto left = kArch[i - 1], rightEdge = kArch[i];
             const Vec3 a(left.x, near, left.y), b(rightEdge.x, near, rightEdge.y), delta(0, far - near, 0);
             solid(a, b, b + delta, a + delta, kZ);
             solid({a.x, near, 0}, {b.x, near, 0}, b, a, -kY);
             solid({a.x, far, 0}, {b.x, far, 0}, b + delta, a + delta, kY);
         }
-        solid({-68, -102, 1}, {68, -102, 1}, {68, 0, 42}, {-68, 0, 42}, kZ);
+        solid({-68, -102, 1}, {68, -102, 1}, {68, 0, kThreshold}, {-68, 0, kThreshold}, kZ);
     }
     void wheel(float side, float y) const {
         const Vec3 axle(side * 140, y, 62);
@@ -417,6 +423,23 @@ struct Coach {
 };
 } // namespace
 
+bool insideWaystation(const DoorPanel& door, Vec3 feet) {
+    if (door.width <= 0 || door.height <= 0 || glm::length(Vec2(door.outward)) < .5f)
+        return false;
+    const Vec3 out(glm::normalize(Vec2(door.outward)), 0);
+    const Vec3 delta = feet - baseOf(door);
+    const float depth = -glm::dot(delta, out);
+    const float x = glm::dot(delta, glm::cross(kZ, out));
+    if (depth < kFront || depth > kRear || delta.z < 0 || x < kArch.front().x || x > kArch.back().x)
+        return false;
+    for (std::size_t i = 1; i < kArch.size(); ++i) {
+        const auto a = kArch[i - 1], b = kArch[i];
+        if (x <= b.x)
+            return delta.z < std::lerp(a.y, b.y, (x - a.x) / (b.x - a.x));
+    }
+    return false;
+}
+
 core::Image waystationAtlas() {
     core::Image image(4 * kCell, 4 * kCell);
     u32 state = 8147;
@@ -444,9 +467,7 @@ std::vector<std::array<Vec3, 3>> addWaystations(WorldMesh& mesh, std::span<const
         if (door.width <= 0 || door.height <= 0 || glm::length(Vec2(door.outward)) < 0.5f)
             continue;
         const Vec3 outward(glm::normalize(Vec2(door.outward)), 0);
-        const Coach wagon{
-            body,    glass, solids, door.centre - kZ * (42.f + door.height * 0.5f), glm::cross(kZ, outward),
-            -outward};
+        const Coach wagon{body, glass, solids, baseOf(door), glm::cross(kZ, outward), -outward};
         wagon.chassis();
         wagon.sides();
         wagon.roof();

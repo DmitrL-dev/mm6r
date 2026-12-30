@@ -4,6 +4,7 @@
 #include <glm/geometric.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace {
@@ -174,6 +175,62 @@ TEST_CASE("Volume: plant geometry is repeatable and occupies all three axes") {
             REQUIRE(material(i) == material(i + 1));
             REQUIRE(material(i) == material(i + 2));
         }
+    }
+}
+
+TEST_CASE("Volume: tree crowns follow the painted canopy and keep their folds at both distances") {
+    const auto tree = [](std::array<int, 5> widths, bool bare = false) {
+        auto image = rectangle(80, 120);
+        for (u32 y = 0; y < image.height(); ++y) {
+            for (u32 x = 0; x < image.width(); ++x) {
+                const int span = widths[y / 24];
+                const int d = std::abs(2 * static_cast<int>(x) - 79);
+                if (d > span || (bare && d < span - 2 && d > 6 && (x + y) % 5 != 0))
+                    image.at(x, y).a = 0;
+            }
+        }
+        return image;
+    };
+    struct Crown {
+        int vertices = 0;
+        float height = 0;
+        float limb = 0;
+    };
+    const auto inspect = [](const core::Image& image, bool distant) {
+        const auto mesh = assets::plantVolume(image, assets::Plant::Tree, 0, distant);
+        CHECK(mesh.indices.size() <= 3u * (distant ? 2184u : 12424u));
+        REQUIRE(mesh.positions.size() == mesh.normals.size());
+        REQUIRE(mesh.positions.size() == mesh.uvs.size());
+        CHECK(std::ranges::all_of(mesh.normals,
+                                  [](Vec3 n) { return std::abs(glm::length(n) - 1.0f) < 0.002f; }));
+        const auto foliage = [&](u32 i) { return mesh.uvs[i].x > 0.2f && mesh.uvs[i].x < 0.4f; };
+        Crown crown;
+        for (u32 i = 0; i < mesh.positions.size(); ++i) {
+            if (foliage(i)) {
+                ++crown.vertices;
+                crown.height += mesh.positions[i].z;
+            } else if (mesh.uvs[i].x < 0.2f && mesh.positions[i].z > 60) {
+                crown.limb = std::max(crown.limb, glm::length(Vec2(mesh.positions[i])));
+            }
+        }
+        if (crown.vertices)
+            crown.height /= static_cast<float>(crown.vertices);
+        int flat = 0;
+        for (std::size_t i = 0; i < mesh.indices.size(); i += 3) {
+            const auto a = mesh.indices[i], b = mesh.indices[i + 1], c = mesh.indices[i + 2];
+            if (foliage(a) && mesh.normals[a] == mesh.normals[b] && mesh.normals[a] == mesh.normals[c])
+                ++flat;
+        }
+        CHECK(flat == 0);
+        return crown;
+    };
+    for (const bool distant : {false, true}) {
+        const auto high = inspect(tree({44, 76, 66, 16, 6}), distant);
+        const auto low = inspect(tree({14, 28, 48, 72, 44}), distant);
+        const auto bare = inspect(tree({44, 76, 66, 16, 6}, true), distant);
+        CHECK(high.height > low.height + 10);
+        CHECK(bare.vertices < high.vertices / 2);
+        CHECK(bare.limb > 20);
     }
 }
 

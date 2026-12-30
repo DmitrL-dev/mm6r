@@ -37,6 +37,51 @@ struct Palette {
     Vec3 body, shadow, edge;
 };
 
+// The djinn has no stone plates. Keep those atlas tiles for the complexion
+// and irises so the eyelids and fingertips can still use unpainted skin.
+constexpr Dye kComplexion = Rock, kIris = Scale;
+constexpr Mask kDjinn{Skin, Deep, Hair, Ivory, kIris, Eye, .977f, .086f, 1.11f};
+
+float beardLine(float y) {
+    const float t = std::abs(y) / 56;
+    return 799 + 24 * t * t + 3 * std::sin(6 * t) + 3 * ease(.83f, 1, t);
+}
+
+Vec3 complexion(const Palette& p, float u, float v, float grain, float curl) {
+    const float angle = Mask::azimuth(u), z = Mask::elevation(v);
+    const float y = kDjinn.section(z).z * std::sin(angle);
+    const float w = std::abs(y);
+    const float front = ease(.02f, .45f, std::cos(angle));
+    const auto stain = [&](float h, float level, float wide, float tall) {
+        return front * ease(1, 0, sq((w - h) / wide) + sq((z - level) / tall));
+    };
+    const float orbit = stain(29, 855, 28, 19);
+    const float crease = stain(31, 844 + .16f * (w - 32), 23, 2.8f);
+    const float cheek = stain(36, 836, 22, 15);
+    const float lip = stain(6, kDjinn.seam(y) - 1, 22, 8);
+    const float ridge = stain(6, 858, 7, 23);
+    const float shade = .99f + .026f * curl + .115f * grain - .23f * orbit - .14f * crease + .085f * cheek -
+                        .21f * ease(866, 883, z) + .08f * ridge;
+    Vec3 tint = glm::mix(p.body, p.shadow, .24f * orbit + .40f * lip);
+    tint += Vec3(34, -7, -9) * (lip + .29f * cheek + .34f * stain(4, 831, 19, 12));
+    // Individual beard roots disappear into a stubble gradient below
+    // the ear. Keep the same asymmetric lip seam as the actual mesh.
+    const float line = beardLine(y) + 2 * curl + 5 * grain;
+    const float sideburn = ease(52, 64, w) * ease(854, 829, z);
+    const float beard = std::max(ease(line + 10, line - 5, z), sideburn);
+    const float shadow = beard * (.67f + .21f * grain) * ease(-.35f, .21f, std::cos(angle));
+    return glm::mix(tint * shade, Vec3(28, 24, 33), shadow);
+}
+
+Vec3 iris(const Palette& p, float u, float v, float grain) {
+    const float x = u * 2 - 1, y = v * 2 - 1;
+    const float radius = std::sqrt(x * x + y * y);
+    const float spokes = std::cos(29 * std::atan2(y, x) + 3 * radius + 2 * grain);
+    const float rim = ease(.38f, .53f, radius) * ease(1, .79f, radius);
+    const auto colour = glm::mix(p.edge, Vec3(247, 148, 45), .69f - .16f * spokes + .09f * grain);
+    return glm::mix(Vec3(17, 18, 25), colour * (.82f - .26f * y), rim);
+}
+
 constexpr std::array<Palette, 18> shades{{{{139, 187, 198}, {47, 72, 86}, {223, 254, 249}},
                                           {{131, 165, 210}, {50, 67, 117}, {222, 244, 255}},
                                           {{126, 113, 176}, {40, 40, 82}, {248, 224, 255}},
@@ -94,10 +139,23 @@ core::Image atlas(u32 id) {
                     alpha = 150 + 70 * (1 - ends) * ease(-.88f, .96f, vein);
                 else
                     alpha = 234 - 23 * ends + 9 * line;
+                if (kind == Genie) {
+                    // Wisps share the hue of the skin. Keep the bright fringe
+                    // translucent so it breaks up before touching the ground.
+                    const float vapour = ease(-1, 1.2f, .62f * curl + .37f * vein + .25f * line);
+                    c = glm::mix(p.body, p.edge, .17f + .54f * vapour + (dye == Streak ? .22f : 0));
+                    // Density occupies the range above the shader's cutout.
+                    const float density = dye == Flow ? 43 + 48 * vapour : 8 + 62 * vapour;
+                    alpha = 146 + density * ease(0, .38f, v);
+                }
                 break;
             }
             case Rock:
             case Scale: {
+                if (kind == Genie) {
+                    c = dye == kComplexion ? complexion(p, u, v, grain, curl) : iris(p, u, v, grain);
+                    break;
+                }
                 // Pressure bands break into little pits and flecks of quartz.
                 const float strata = std::sin(b * 12 + 2 * std::cos(a * 3) + 1.6f * curl + 1.8f * grain);
                 const float pits = ease(.50f, .89f, grain + .34f * line + .13f * curl);
@@ -120,13 +178,33 @@ core::Image atlas(u32 id) {
                 c *= .89f + .14f * grain - .20f * ends + .09f * std::sin(b * 13);
                 if (dye == Rim)
                     c = glm::mix(c, p.shadow, inlay);
+                if (kind == Genie) {
+                    const float border = ease(.40f, .47f, std::abs(v - .5f));
+                    const float patina = .56f + .1f * vein + .12f * curl + .15f * grain;
+                    c = glm::mix(Vec3(144, 79, 35), Vec3(236, 202, 125), patina + .26f * border);
+                    if (dye == Rim)
+                        c = glm::mix(c, Vec3(64, 47, 36), inlay * (1 - border));
+                }
                 break;
             }
             case Crystal:
                 c = glm::mix(p.body, p.edge, .65f + .18f * line + .17f * vein);
+                if (kind == Genie) {
+                    // The twelve facets meet at a single, darker table.
+                    const float facet = std::floor(12 * u);
+                    const float light = .26f + .27f * std::sin(3.7f * facet) + .39f * std::cos(1.41f * facet);
+                    const float cut = ease(.25f, .42f, v) * ease(.72f, .62f, v);
+                    c = glm::mix(.63f * p.shadow, p.edge, .26f + cut * light + .1f * curl * (1 - v));
+                }
                 break;
             case Light:
                 c = p.edge * (1.16f - .25f * ends);
+                if (kind == Genie) {
+                    const float vane = std::abs(std::cos(a));
+                    const float barb = std::sin(33 * b - 12 * vane);
+                    c = glm::mix(p.body * .85f, p.edge, .12f + .48f * v + .09f * barb + .08f * grain);
+                    c = glm::mix(c, Vec3(236, 219, 167), .91f * ease(.11f, .02f, vane));
+                }
                 break;
             case Eye:
                 c = glm::mix(p.edge, Vec3(246, 254, 241), .6f);
@@ -136,15 +214,24 @@ core::Image atlas(u32 id) {
                 break;
             case Ivory:
                 c = Vec3(222, 207, 158) * (.84f + .12f * curl + .07f * grain - .21f * ends);
+                if (kind == Genie)
+                    c = glm::mix(Vec3(176, 188, 186), p.shadow, .52f * ends + .18f * v);
                 break;
             case Cloth:
                 c = glm::mix(p.shadow, p.body, .42f + .11f * curl + .21f * grain + .08f * std::sin(b * 41));
+                if (kind == Genie) {
+                    const float weave = std::sin(39 * b + .7f * curl) + .44f * std::sin(49 * a + .1f * line);
+                    c = glm::mix(Vec3(40, 41, 80), p.shadow, .38f) *
+                        (1.37f + .16f * curl + .2f * grain + .09f * weave - .25f * ends);
+                }
                 break;
             case Hair:
                 c = Vec3(32, 21, 25) * (.86f + .40f * std::sin(a * 37 + 2 * curl) + .12f * grain);
                 break;
             case Skin:
                 c = p.body * (.95f + .075f * curl + .055f * grain - .23f * ends);
+                if (kind == Genie)
+                    c = p.body * (.97f + .043f * curl + .035f * vein + .10f * grain - .045f * ends);
                 break;
             }
             if (kind == Earth ||
@@ -171,6 +258,12 @@ struct Mesh : Sculpt {
         finish[Scale] = finish[Rock] = {.86f, 0};
         finish[Cloth] = {.78f, 0};
         finish[Crystal] = finish[Eye] = {.18f, .04f};
+        if (kind == Genie) {
+            finish[Skin] = finish[kComplexion] = {.61f, 0};
+            finish[kIris] = {.24f, 0};
+            finish[Hair] = {.66f, 0};
+            finish[Flow] = finish[Fringe] = finish[Streak] = {.93f, 0};
+        }
     }
 
     // Split the normals at cleaved faces. Share rim positions so that even
@@ -231,6 +324,16 @@ constexpr std::array<Side, 2> sides{
     {{1, LeftArm, LeftElbow, LeftHand, LeftHip, LeftKnee, LeftFoot, LeftWing},
      {-1, RightArm, RightElbow, RightHand, RightHip, RightKnee, RightFoot, RightWing}}};
 
+// With a smoke tail the three leg slots on each side are free. Drive the
+// grasp with them, keeping the palette shared with the other elementals.
+struct Grasp {
+    Joint leading, outer, thumb;
+};
+
+Grasp grasp(const Side& b) {
+    return {b.hip, b.knee, b.foot};
+}
+
 void joints(Rig& rig, Element kind) {
     auto& p = rig.pivots;
     const bool stone = kind == Earth;
@@ -250,6 +353,16 @@ void joints(Rig& rig, Element kind) {
         // The two rotating jets orbit the common funnel axis.
         p[b.foot] = {0, kind == Air || kind == Fire ? 0.f : s * 119, 76};
         p[b.flank] = {0, s * 106, 646};
+        if (kind == Genie) {
+            p[b.arm] = {0, 156 * s, 705};
+            p[b.flank] = {113, -3, 931};
+            p[b.elbow] = {2, 208 * s, 540};
+            p[b.palm] = {134, 227 * s, 478};
+            const auto grip = grasp(b);
+            p[grip.leading] = p[b.palm] + Vec3(53, -16 * s, -12);
+            p[grip.outer] = p[b.palm] + Vec3(51, 16 * s, -12);
+            p[grip.thumb] = p[b.palm] + Vec3(26, -28 * s, -15);
+        }
     }
     if (stone)
         rig.stride = rig.height * .44f;
@@ -375,34 +488,27 @@ void plume(Mesh& m, Joint base, Joint tip, Dye dye, Vec3 start, Vec3 end, float 
     m.path(base, dye, path, 8, .58f, tip);
 }
 
-// Interleaved jets of vapour have independent angular velocities. The djinn's
-// smoke follows an S bend rather than the open centre of the funnel.
+// Interleaved jets of vapour have independent angular velocities.
 void vortex(Mesh& m) {
-    const bool smoke = m.kind == Genie;
-    const int count = (smoke ? 7 : 11) + m.rank * 2;
+    const int count = 11 + m.rank * 2;
     for (int j = 0; j < count; ++j) {
         const float seed = turn * j / count;
         const float offset = noise(j, 11);
-        const Joint joint = smoke ? Tip : j % 3 == 0 ? LeftFoot : j % 3 == 1 ? RightFoot : Tail;
-        const float height = smoke ? 486 : 472 + 249 * offset;
+        const Joint joint = j % 3 == 0 ? LeftFoot : j % 3 == 1 ? RightFoot : Tail;
+        const float height = 472 + 249 * offset;
         std::array<Vec4, 39> jet;
         for (unsigned k = 0; k < jet.size(); ++k) {
             const float t = float(k) / (jet.size() - 1);
-            const float spin = seed + (smoke ? 6 : 10) * t;
-            const float r = smoke ? 6 + 69 * t : (9 + 222 * t * t) * (1 + .22f * std::sin(7 * t + seed));
-            const float width = (smoke ? 31 : 25) * (1 + .46f * std::sin(seed + 4 * t)) *
-                                (.11f + ease(0, .33f, t) * ease(1, .74f, t));
-            Vec3 p = radial(spin, r, (smoke ? 65.f : 41.f) + height * t);
-            if (smoke)
-                p += Vec3(-101 * (1 - t) - 92 * std::sin(turn * t) - 48 * t, 43 * std::sin(turn * t), 0);
-            else
-                p.z += offset * 32 * (1 - t);
+            const float spin = seed + 10 * t;
+            const float r = (9 + 222 * t * t) * (1 + .22f * std::sin(7 * t + seed));
+            const float width =
+                25 * (1 + .46f * std::sin(seed + 4 * t)) * (.11f + ease(0, .33f, t) * ease(1, .74f, t));
+            Vec3 p = radial(spin, r, 41.f + height * t);
+            p.z += offset * 32 * (1 - t);
             jet[k] = {p, width};
         }
-        m.path(joint, j % 4 == 0 ? Fringe : j % 3 ? Flow : Streak, jet, 9, .57f, smoke ? Pelvis : JointCount);
+        m.path(joint, j % 4 == 0 ? Fringe : j % 3 ? Flow : Streak, jet, 9, .57f);
     }
-    if (smoke)
-        return;
     for (int i = 0; i < 40; ++i) {
         const float t = noise(i, 12);
         const auto p = radial(i * 2.4f, 57 + 231 * t, 106 + 617 * t);
@@ -734,104 +840,454 @@ void sludge(Mesh& m) {
     }
 }
 
-void djinn(Mesh& m) {
-    vortex(m);
-    m.loft(Pelvis, Cloth, {{385, 21, 24, -72}, {422, 72, 89, -29}, {463, 96, 117, -6}, {511, 82, 112, 0}},
-           30);
-    m.loft(Spine, Skin,
-           {{468, 80, 114, 0},
-            {544, 82, 110, 8},
-            {622, 100, 133, 8},
-            {701, 106, 181, -4},
-            {739, 85, 172, -14},
-            {783, 63, 79, -9},
-            {816, 46, 51, 0}},
-           36);
-    m.loft(Pelvis, Rim, {{463, 99, 121, 0}, {471, 98, 121, 0}, {510, 92, 121, 0}, {514, 89, 115, 0}}, 44);
-    m.oval(Pelvis, Gold, {98, 0, 488}, {16, 39, 31}, 20);
-    m.oval(Pelvis, Crystal, {109, 0, 488}, {11, 31, 21}, 16);
-    m.loft(Neck, Skin, {{746, 58, 59, 2}, {817, 47, 59, 20}, {863, 53, 63, 32}}, 24);
-    m.ring(Neck, Gold, {11, 0, 779}, {72, 78, -13}, 8);
-    const Mask mask{Skin, Deep, Hair, Crystal, Deep, Eye, 1.055f, .086f, 1.26f};
-    mask.build(m);
-    m.loft(Head, Cloth,
-           {{880, 72, 74, 31}, {896, 90, 91, 28}, {931, 81, 85, 16}, {956, 61, 70, 8}, {968, 16, 25, -9}},
-           32);
-    for (int i = 0; i < 4; ++i)
-        m.ring(Head, i == 1 ? Rim : Cloth, {20, 0, 895.f + i * 14}, {89.f - 6 * i, 83.f - i * 5, 0}, 12,
-               i % 2 ? .23f : -.24f);
-    m.oval(Head, Gold, {122, 0, 918}, {9, 29, 31}, 18);
-    m.oval(Head, Crystal, {131, 0, 918}, {9, 22, 23}, 14);
-    for (int i = -m.rank; i <= m.rank; ++i)
-        plume(m, Head, i < 0 ? RightWing : LeftWing, i % 2 ? Crest : Cloth, {76, i * 17, 922},
-              {-68, i * 67, 998 + 16 * m.rank - 14 * std::abs(i)}, 27, i * 3.f, 42);
-    for (int i = -6; i <= 6; ++i) {
-        const float w = std::abs(i) / 6.f;
-        const auto p = Vec3(98 - 51 * w * w, i * 8, 796 + 25 * w * w);
-        plume(m, Head, Neck, Hair, p, p + Vec3(-2 - 12 * w, -5 * i, 21 * w - 69), 17, .67f * i, 9);
+// The bending column fades into the underside of the sash. Bring its centre
+// back inside the pelvis before the cloth widens. The curled outer wisps
+// peel off at different heights, with the same skin weights as the core.
+void djinnSmoke(Mesh& m) {
+    const auto axis = [](float t) {
+        const float bend = std::sin(turn * t);
+        const float join = ease(.51f, .94f, t);
+        return Vec3(glm::mix(-143 + 108 * t - 86 * bend, -17.f, join), 38 * bend * (1 - join), 65 + 370 * t);
+    };
+    const auto width = [](float t) {
+        return (2 + 56 * ease(0, .72f, t) + 10 * std::sin(pi * t)) * (1 - .43f * ease(.76f, 1, t));
+    };
+    m.surface(Tip, Flow, 28, 38, [&](float u, float t, int) {
+        const float a = turn * u;
+        const float r = width(t) * (1 + .14f * std::sin(3 * a - 9 * t) + .09f * std::sin(5 * a + 14 * t));
+        return Vertex{axis(t) + radial(a, r, 0), ease(.24f, .93f, t), Tip, Pelvis};
+    });
+    const int count = 7 + 2 * m.rank;
+    for (int j = 0; j < count; ++j) {
+        const float seed = turn * j / count;
+        const float curl = noise(j, 11);
+        m.surface(Tip, j % 3 == 1 ? Streak : Fringe, 9, 36, [&](float u, float v, int) {
+            const float t = v + (.03f + .16f * curl) * sq(1 - v);
+            const float a = seed + (4 + 5 * curl) * t;
+            const float w = width(t);
+            const float lift = ease(.015f, .21f, v) * ease(.99f, .63f, v);
+            const float r = w * (.59f + lift * (.47f + .31f * std::sin(seed + 13 * t)));
+            const float lobe = .015f + lift * (.22f + .14f * std::cos(seed + 17 * t));
+            const float angle = a + lobe * 1.78f * std::sin(turn * u);
+            return Vertex{axis(t) + radial(angle, r + w * lobe * std::cos(turn * u), 0), ease(.24f, .93f, t),
+                          Tip, Pelvis};
+        });
     }
+}
+
+// Sculpt the rib cage, abdomen and neck as one skin. Sections store depth,
+// half-width and the fore/aft centre at 20-unit intervals, starting at the hip.
+Vec3 djinnSection(float z) {
+    constexpr std::array<Vec3, 19> sections{{
+        {85, 106, 0},   {84, 109, 2},   {80, 106, 4},  {78, 103, 6},   {79, 104, 6},
+        {82, 110, 6},   {86, 117, 5},   {90, 125, 3},  {93, 135, 1},   {97, 144, -1},
+        {101, 153, -4}, {101, 162, -6}, {97, 168, -9}, {85, 159, -10}, {68, 123, -11},
+        {53, 77, -6},   {47, 53, 3},    {47, 48, 14},  {49, 51, 24},
+    }};
+    const float k = std::clamp((z - 470) / 20, 0.f, float(sections.size() - 1));
+    const int i = std::min(int(k), int(sections.size()) - 2);
+    const auto p = sections[i], q = sections[i + 1];
+    const auto in = (q - sections[std::max(0, i - 1)]) * .5f;
+    const auto out = (sections[std::min(i + 2, int(sections.size()) - 1)] - p) * .5f;
+    const float t = k - i;
+    return glm::mix(p, q, ease(0, 1, t)) + (in * (1 - t) - out * t) * t * (1 - t);
+}
+
+float ridge(float d) {
+    return sq(std::max(0.f, 1 - d * d));
+}
+
+float djinnRelief(float y, float z) {
+    const float w = std::abs(y);
+    // The lower edge of each pectoral fans up to the armpit. The clavicle
+    // rises away from the sternal notch and turns back down at the shoulder.
+    const float chest = z - 652 - .0022f * sq(w - 49);
+    const float collar = z - 744 - 14 * ridge((w - 93) / 88);
+    float x =
+        (12 + .12f * w) * ease(-9, 12, chest) * ease(102, 40, chest) * ease(1, 35, w) * ease(157, 91, w);
+    x -= 3.7f * ridge(chest / 10) * ridge((w - 62) / 78);
+    x -= 4 * ridge(y / 19) * ridge((z - 711) / 65);
+    x += 5 * ridge(collar / 13) * ridge((w - 70) / 79);
+    x -= 3 * ridge((collar - 12) / 14) * ridge((w - 62) / 60);
+    x += 4 * ridge((w - 20 - .37f * (z - 746)) / 13) * ridge((z - 780) / 52);
+
+    // Abdominal wall broadens under the ribs. Slightly offset tendinous
+    // intersections die away at the obliques, leaving the flank unbroken.
+    const float gut = ease(496, 550, z) * ease(678, 631, z);
+    const float line = w - 54 - .15f * (z - 574);
+    x += gut * (7 * ridge((w - 29) / 53) - 3 * ridge(w / 14) - 2 * ridge(line / 13));
+    const float h = z - y * .045f + .003f * sq(w - 20);
+    x -= (2 * ridge((h - 562) / 10) + 3 * ridge((h - 603) / 10) + 3 * ridge((h - 642) / 12)) *
+         ridge((w - 26) / 41);
+    x += 6 * ridge((line - 21) / 25) * ridge((z - 568) / 84);
+    x -= 4 * ridge(y / 12) * ridge((z - 548) / 9);
+    return x;
+}
+
+Vec3 djinnFront(float y, float z) {
+    const auto s = djinnSection(z);
+    const float c = std::sqrt(std::max(0.f, 1 - sq(y / s.y)));
+    return {s.z + s.x * c + djinnRelief(y, z) * ease(0, .6f, c), y, z};
+}
+
+// Each arm grows from a loop in the rib cage. Walk its four edges from
+// the back (the UV seam), mirroring the direction on the right.
+struct Armholes {
+    static constexpr int columns = 56, width = 14, bottom = 22, offset = 8;
+    static constexpr int samples = 4 * width;
+    u32 first;
+
+    u32 rim(const Side& b, int i) const {
+        const int k = (samples + 5 * width / 2 + (b.s > 0 ? i : -i)) % samples;
+        const int x = std::clamp(std::min(k - width, samples - k), 0, width);
+        const int y = std::clamp(std::abs(k - 3 * width / 2) - width / 2, 0, width);
+        const int col = columns / 2 + (b.s > 0 ? offset + x : -offset - x);
+        return first + (bottom + y) * (columns + 1) + col;
+    }
+};
+
+Armholes djinnTorso(Mesh& m) {
+    auto& mesh = m.actor.surface;
+    const Armholes holes{static_cast<u32>(mesh.positions.size())};
+    const auto start = mesh.indices.size();
+    m.surface(Spine, Skin, holes.columns, 45, [&](float u, float v, int) {
+        const float z = 470 + 360 * v;
+        const auto s = djinnSection(z);
+        // More samples across the chest. The texture seam is on the spine.
+        const float a = turn * (u - .5f) - .28f * std::sin(turn * (u - .5f));
+        const float c = std::cos(a), y = s.y * std::sin(a), w = std::abs(y);
+        float x = s.z + s.x * c;
+        if (c > 0) {
+            x += djinnRelief(y, z) * ease(0, .6f, c);
+        } else {
+            const float blade = ridge((w - 82) / 63) * ridge((z - 695) / 81);
+            const float erector = ridge((w - 31) / 40) * ridge((z - 604) / 157);
+            x += (5 * ridge(y / 22) - 14 * blade - 6 * erector) * ease(0, -.65f, c);
+        }
+        // Leave room beneath the axillary fold for the inner upper arm.
+        const float tuck = 10 * ease(85, 140, w) * ridge((z - 637) / 41);
+        const float shoulder = .38f * ease(84, 153, w) * ridge((z - 697) / 94);
+        if (shoulder > 0 && z <= 758)
+            return Vertex{{x, y - std::copysign(tuck, y), z}, shoulder, Spine, y > 0 ? LeftArm : RightArm};
+        if (z < 544)
+            return Vertex{{x, y, z}, ease(544, 490, z), Spine, Pelvis};
+        return Vertex{{x, y, z}, ease(758, 821, z), Spine, Neck};
+    });
+
+    // Remove the covered quads in reverse order, retaining their perimeter
+    // and the original chest normals across the cut.
+    for (int j = holes.bottom + holes.width - 1; j >= holes.bottom; --j) {
+        for (int i : {holes.columns / 2 + holes.offset, holes.columns / 2 - holes.offset - holes.width}) {
+            const auto at = mesh.indices.begin() + start + 6 * (j * holes.columns + i);
+            mesh.indices.erase(at, at + 6 * holes.width);
+        }
+    }
+    return holes;
+}
+
+void djinnHand(Mesh& m, const Side& b) {
+    const auto grip = grasp(b);
+    const Vec3 wrist = m.pivot(b.palm);
+    const float s = b.s;
+    // Width grows at the knuckles while the heel of the palm stays thick.
+    constexpr std::array<Vec4, 9> hand{{
+        {-15, 19, 17, 5},
+        {-5, 23, 19, 2},
+        {5, 24, 20, -1},
+        {15, 27, 20, -3},
+        {26, 31, 18, -5},
+        {38, 34, 15, -7},
+        {46, 34, 13, -9},
+        {52, 30, 11, -11},
+        {55, 23, 7, -13},
+    }};
+    m.surface(b.palm, Skin, 24, int(hand.size()) - 1, [&](float u, float, int i) {
+        const auto p = hand[i];
+        const float c = std::cos(turn * u), d = std::sin(turn * u);
+        const float y = p.y * c;
+        const float thumb = ridge((s * y + 17) / 16) * ridge((p.x - 26) / 26);
+        const float knuckles = (1 - std::cos(.39f * y)) * ridge((p.x - 45) / 12);
+        const float depth = p.z + (d < 0 ? 4 * thumb : 1.3f * knuckles);
+        return Vertex{wrist + Vec3(p.x - 5 * c * c, y, p.w + d * depth)};
+    });
+    for (int i = 0; i < 4; ++i) {
+        constexpr std::array<float, 4> length{.96f, 1.04f, .98f, .78f};
+        constexpr std::array<float, 4> width{8.3f, 8.6f, 8.f, 7.2f};
+        const float f = i - 1.5f, r = width[i];
+        const auto root = wrist + Vec3(46 - 2 * f * f, s * 16 * f, -10 - f * f);
+        const auto point = [&](float x, float down, float radius) {
+            return Vec4(root + Vec3(x * length[i], s * f * x * .12f, -down * (1 + .04f * i)), r * radius);
+        };
+        // Slight flexion at both finger joints, then a rounded, tapered pad.
+        m.tube(b.palm, Skin,
+               {point(-3, 0, 1.2f), point(6, 1, 1.03f), point(20, 5, .89f), point(24, 7, .94f),
+                point(28, 11, .88f), point(35, 20, .79f), point(38, 24, .83f), point(42, 33, .73f),
+                point(43, 37, .55f), point(43, 39, .08f)},
+               10, .93f, i < 2 ? grip.leading : grip.outer);
+    }
+    m.tube(b.palm, Skin,
+           {{wrist + Vec3(12, -9 * s, -7), 14},
+            {wrist + Vec3(21, -20 * s, -11), 15},
+            {wrist + Vec3(27, -29 * s, -15), 13},
+            {wrist + Vec3(36, -37 * s, -23), 10},
+            {wrist + Vec3(45, -40 * s, -29), 9},
+            {wrist + Vec3(55, -41 * s, -34), 8},
+            {wrist + Vec3(60, -40 * s, -36), 6},
+            {wrist + Vec3(63, -39 * s, -36), 1}},
+           12, .94f, grip.thumb);
+}
+
+void djinnArm(Mesh& m, const Side& b, const Armholes& holes) {
+    const auto arm = m.pivot(b.arm), elbow = m.pivot(b.elbow), wrist = m.pivot(b.palm);
+    const auto upper = glm::normalize(elbow - arm), lower = glm::normalize(wrist - elbow);
+    const auto across = glm::normalize(glm::cross(upper, lower));
+    // Signed distance from elbow, depth in the flexion plane, half-width.
+    // The first section lies under the upper edge of the armlet.
+    constexpr std::array<Vec3, 17> curve{{
+        {-126, 51, 46},
+        {-108, 49, 43},
+        {-88, 49, 43},
+        {-68, 47, 42},
+        {-49, 42, 39},
+        {-32, 36, 36},
+        {-16, 33, 34},
+        {0, 34, 34},
+        {16, 36, 35},
+        {32, 40, 37},
+        {48, 41, 37},
+        {64, 39, 36},
+        {83, 35, 33},
+        {103, 30, 29},
+        {124, 26, 25},
+        {142, 23, 23},
+        {154, 20, 21},
+    }};
+    constexpr int shoulderRows = 8;
+    auto& mesh = m.actor.surface;
+    const auto first = static_cast<u32>(mesh.positions.size());
+    const int rows = shoulderRows + int(curve.size()) - 1;
+    m.surface(b.arm, Skin, holes.samples, rows, [&](float u, float, int row) {
+        const auto r = curve[std::max(0, row - shoulderRows)];
+        // Round the inside of the bend with a quadratic fillet. Its
+        // derivative gives the local frame all the way around the joint.
+        const float t = std::clamp((r.x + 56) / 112, 0.f, 1.f);
+        const float offset = r.x > 56 ? r.x : 56 * t * t;
+        const auto p = elbow + r.x * upper + offset * (lower - upper);
+        const auto front = glm::normalize(glm::cross(across, glm::mix(upper, lower, t)));
+        const float c = -std::cos(turn * u), d = -std::sin(turn * u);
+        const float muscle =
+            8 * ridge((r.x + 94) / 49) * std::max(c, 0.f) - 6 * ridge(r.x / 23) * std::max(c, 0.f);
+        const float bone = 7 * ridge(r.x / 25) * std::max(-c, 0.f);
+        const float inner = b.s * d;
+        const float inset = (row <= shoulderRows ? 12 : row == shoulderRows + 1 ? 2 : 0) * ease(0, 1, inner);
+        const auto q = p + front * ((r.y + muscle + bone) * c) + across * ((r.z - inset) * d);
+        if (row < shoulderRows) {
+            // Cubic sections fan from the chest into the biceps. The upper
+            // fibres roll over the acromion while the lower ones turn under
+            // the pectoral, leaving a shallow groove at the front.
+            const auto k = holes.rim(b, int(std::round(u * holes.samples)));
+            const auto start = mesh.positions[k] * (1000 / m.actor.rig.height);
+            const float outer = std::max(0.f, -inner);
+            const Vec3 a(57 * c - 2, b.s * (146 - 15 * inner), 699 - 41 * inner);
+            const Vec3 h(69 * c, b.s * (158 - 20 * inner + 28 * outer), 698 - 35 * inner + 42 * outer);
+            const float v = float(row) / shoulderRows, w = 1 - v;
+            auto point = start * (w * w * w) + (a * w + h * v) * (3 * v * w) + q * (v * v * v);
+            point.x -= 6 * ridge((v - .36f) / .34f) * sq(std::max(0.f, c));
+            point.z += 4 * ridge((v - .58f) / .38f) * sq(outer);
+            const auto skin = m.actor.skin[k];
+            const float anchor = skin.second == b.arm ? skin.blend : 0.f;
+            const float weight = glm::mix(anchor, 1.f, .55f * v + .45f * ease(0, 1, v));
+            return Vertex{point, weight, Spine, b.arm};
+        }
+        if (r.x < 56)
+            return Vertex{q, ease(-51, 48, r.x), b.arm, b.elbow};
+        return Vertex{q, ease(112, 153, r.x), b.elbow, b.palm};
+    });
+
+    // Keep the two UV charts, but give both sides of the seam exactly
+    // the same positions, weights and normals, including the wrap vertex.
+    for (int i = 0; i <= holes.samples; ++i) {
+        const auto k = holes.rim(b, i);
+        mesh.positions[first + i] = mesh.positions[k];
+        m.actor.skin[first + i] = m.actor.skin[k];
+        if (i != holes.samples)
+            mesh.normals[k] = unit(mesh.normals[k] + mesh.normals[first + i], mesh.normals[k]);
+        mesh.normals[first + i] = mesh.normals[k];
+    }
+
+    // The turned edges close each cuff on the skin. The lower one rides
+    // the forearm, so the wrist can roll inside it without tipping the rim.
+    auto band = [&](Joint joint, Vec3 along, float start, float end, float a, float z, float flat) {
+        const auto point = [&](float t, float radius) { return Vec4(elbow + along * t, radius); };
+        m.tube(joint, Rim,
+               {point(start - .2f, a - 7), point(start, a), point(start + 2, a + 1.5f),
+                point(start + 5, a + 1.5f), point(start + 7, a - 1), point(end - 7, z - 1),
+                point(end - 5, z + 1.5f), point(end - 2, z + 1.5f), point(end, z), point(end + .2f, z - 7)},
+               28, flat);
+    };
+    band(b.arm, upper, -134, -111, 52, 48, 1.12f);
+    band(b.elbow, lower, 81, 137, 38, 28, 1.04f);
+    if (m.rank > 0) {
+        // Fluted overlapping lamellae follow the shoulder rather than
+        // floating as rigid spikes above the upper arm.
+        for (int i = 0; i <= m.rank; ++i) {
+            const float t = -222.f + 22 * i;
+            const float r = i == 0 ? 41 : i == 1 ? 59 : 65;
+            const float w = i == 0 ? 62 : i == 1 ? 68 : 66;
+            band(b.arm, upper, t, t + 24, r, w, 1.05f);
+        }
+    }
+    djinnHand(m, b);
+}
+
+// A turned metal setting and a smaller, cut stone. Orient the facets with
+// the long axis of the mount, keeping the broad table free of an apex.
+void signet(Mesh& m, Joint joint, Vec3 centre, float width, float height) {
+    const auto edge = [&](float u, Vec2 profile) {
+        const float a = turn * u;
+        return Vertex{centre + Vec3(profile.x, width * profile.y * std::cos(a) * (1 - .18f * std::sin(a)),
+                                    height * profile.y * std::sin(a))};
+    };
+    constexpr std::array<Vec2, 8> bezel{
+        {{-9, .81f}, {-4, 1}, {-1, 1.02f}, {1, .97f}, {2, .87f}, {4, .84f}, {4.5f, .72f}, {0, .65f}}};
+    m.surface(joint, Gold, 32, static_cast<int>(bezel.size()) - 1,
+              [&](float u, float, int i) { return edge(u, bezel[i]); });
+    constexpr std::array<Vec2, 4> stone{{{1, .735f}, {5, .739f}, {10, .48f}, {10.5f, .01f}}};
+    m.surface(joint, Crystal, 12, static_cast<int>(stone.size()) - 1,
+              [&](float u, float, int i) { return edge(u, stone[i]); });
+}
+
+// Cloth hugs the skull at the temples, then crosses over itself. The
+// selvedge is a separate strip so it catches light on the upper fold only.
+void headwrap(Mesh& m) {
+    const auto fold = [](float a, float t) {
+        const float front = std::cos(a), side = std::sin(a);
+        const float crease = std::sin(2 * a + 2.4f * t) * .8f;
+        const float dome = std::clamp((t - .51f) / .49f, 0.f, 1.f);
+        const float width = (86 + 8 * std::sin(4 * t) - 4 * t + crease) * std::sqrt(1 - .9999f * sq(dome));
+        const float z = 874 + 101 * t + (8 * front + 3 * side) * (1 - t);
+        return Vec3(26 - 15 * t + front * width, .934f * side * width, z);
+    };
+    m.surface(Head, Cloth, 52, 18, [&](float u, float v, int) { return Vertex{fold(turn * u, v)}; });
+    for (int layer = 0; layer < 3; ++layer) {
+        const auto drape = [&](float u, float v, float lift) {
+            const float a = turn * u;
+            const float direction = layer == 1 ? -1.f : 1.f;
+            const float incline = direction * (14 * std::sin(a) - 5 * std::sin(2 * a + .4f));
+            const float k = (17.f + layer * 16 + incline) * .01f;
+            const float t = std::max(0.f, k + .28f * (v - .5f));
+            const float lip = 1.4f * std::sin(3 * pi * v + .33f * std::sin(a * 3));
+            const float arc = (7 - layer + lip) * std::sin(pi * v);
+            return Vertex{fold(a, t) + radial(a, lift + arc, std::min(0.f, k + .28f * (v - .5f)) * 100)};
+        };
+        m.surface(Head, Cloth, 52, 9, [&](float u, float v, int) { return drape(u, v, -.9f); });
+        if (layer == 1)
+            m.surface(Head, Rim, 52, 2,
+                      [&](float u, float v, int) { return drape(u, .63f + .12f * v, -.2f); });
+    }
+    signet(m, Head, {122, -3, 917}, 19, 29);
+    // Separate vanes leave a small notch at the trailing edge. The tip
+    // sways with the head instead of stretching down to a shoulder.
+    for (int i = -m.rank; i <= m.rank; ++i) {
+        const auto tip = i < 0 ? RightWing : LeftWing;
+        const auto point = [&](float v) {
+            return Vec3(113 - 127 * v * v, -3 + i * (7 + 42 * v) + 64 * v * v,
+                        931 + (135 + 11 * m.rank - 15 * std::abs(i)) * v - 42 * v * v);
+        };
+        m.surface(Head, i == 0 ? Light : Cloth, 12, 28, [&](float u, float v, int) {
+            const float vane = std::sin(pi * v);
+            const float a = turn * u;
+            const float cut = 1 - .48f * ridge((v - .74f + .04f * std::cos(a)) / .045f) -
+                              .24f * ridge((v - .58f - .04f * std::cos(a)) / .04f);
+            const float width = (1 + 22 * vane * cut) * (1.05f - .51f * v);
+            const float shape = -std::sin(a) * (1 + 4 * vane) - 5 * vane * sq(std::cos(a));
+            const float edge = width * std::cos(a);
+            return Vertex{point(v) + Vec3(shape, edge, (shape - .7f * edge) * v), ease(.24f, 1, v), Head,
+                          tip};
+        });
+    }
+}
+
+void djinnBeard(Mesh& m, const Mask& mask) {
+    // Each tapered lock follows the lower jaw to the chin. Integrate the
+    // roots at the cheek instead of hanging a tuft below the mouth.
+    for (int i = -17; i <= 17; ++i) {
+        const float d = i / 17.f, w = std::abs(d), phase = noise(i, 12);
+        const float y = 56 * d + 1.9f * (phase - .5f);
+        const float z = beardLine(y) + 8 * (noise(i, 30) - .5f);
+        const auto root = mask.anchor(y, z, -1);
+        std::array<Vec4, 11> locks;
+        for (unsigned k = 0; k < locks.size(); ++k) {
+            const float t = float(k) / (locks.size() - 1);
+            const float wave = std::sin(t * pi);
+            const float side = y * (1 - .54f * t) + t * (5 * std::sin(7 * t + 4 * d + phase) + 4 * phase);
+            const float end = 746 + 36 * w * w + 13 * phase;
+            const float x = glm::mix(root.x, 98 - 46 * w * w + 8 * phase, t) + (8 - 5 * w + 5 * phase) * wave;
+            const float r =
+                (.5f + (2.5f + 2.1f * w) * ease(0, .22f, t) + 2.8f * wave) * (1 - .98f * ease(.46f, 1, t));
+            locks[k] = {x, side, glm::mix(z, end, t), r};
+        }
+        m.path(Head, Hair, locks, 7, .85f, Neck);
+    }
+    for (float s : {-1.f, 1.f}) {
+        for (int j = 0; j < 3; ++j) {
+            std::array<Vec4, 15> hair;
+            for (unsigned i = 0; i < hair.size(); ++i) {
+                const float t = float(i) / (hair.size() - 1);
+                const float y = s * (1 + (35 - 2 * j) * t);
+                const float z = 823 - 2 * j + 1.6f * std::sin(2 * pi * t) - 20 * t * t;
+                const auto q = mask.anchor(y, z, 1 + 3 * t);
+                hair[i] = {q, .28f + (2.7f - .24f * j) * std::sin(pi * std::pow(t, .73f))};
+            }
+            m.path(Head, Hair, hair, 7, .7f);
+        }
+    }
+}
+
+void djinn(Mesh& m) {
+    djinnSmoke(m);
+    // Soft folds in the sash continue partway down into the vapour.
+    m.surface(Pelvis, Cloth, 48, 16, [&](float u, float v, int) {
+        const float a = turn * u;
+        const float fold = std::sin(11 * a + 4 * v) + .57f * std::sin(17 * a - 7 * v);
+        const float w = ease(0, .82f, v);
+        const float x = -19 + 18 * w + std::cos(a) * (18 + 77 * w + 3 * fold);
+        const float y = std::sin(a) * (31 + 85 * w + 4 * fold);
+        const float z = 350 + 153 * v - (24 * std::cos(3 * a + v) + 5 * fold) * sq(1 - v);
+        return Vertex{{x, y, z}};
+    });
+    const auto holes = djinnTorso(m);
+    m.loft(Pelvis, Rim,
+           {{463, 93, 119, 0},
+            {466, 102, 123, 0},
+            {471, 102, 124, 0},
+            {474, 99, 122, 0},
+            {501, 95, 121, 0},
+            {504, 98, 123, 0},
+            {507, 98, 123, 0},
+            {510, 92, 114, 0}},
+           48);
+    signet(m, Pelvis, {102, 0, 486}, 31, 29);
+    kDjinn.build(m, kComplexion);
+    headwrap(m);
+    djinnBeard(m, kDjinn);
     for (const auto& b : sides) {
         const float s = b.s;
-        std::array<Vec4, 14> moustache;
-        for (unsigned i = 0; i < moustache.size(); ++i) {
-            const float t = float(i) / (moustache.size() - 1);
-            const float y = s * (2 + 34 * t), z = 821 - 14 * t * t;
-            moustache[i] = {mask.anchor(y, z, 1.5f), 1.2f + 3.1f * std::sin(pi * t)};
+        m.tube(Head, Skin, {{32, s * 57, 842, 20}, {22, s * 73, 851, 15}, {5, s * 91, 868, 2}}, 14, .56f);
+        m.ring(Head, Gold, {31, s * 72, 819}, {13, 17, 0}, 2.4f, pi * .5f);
+        // Lay the chain along the collarbone and over the breastbone.
+        std::array<Vec4, 19> chain;
+        for (unsigned i = 0; i < chain.size(); ++i) {
+            const float t = float(i) / (chain.size() - 1);
+            const float y = s * (70 * t + 29 * std::sin(pi * t));
+            const auto p = djinnFront(y, 689 + 79 * t);
+            chain[i] = {p + Vec3(4, 0, 0), 4};
         }
-        m.path(Head, Hair, moustache, 8, .73f);
-        m.tube(Head, Skin, {{32, s * 62, 842, 21}, {21, s * 78, 854, 15}, {1, s * 111, 874, 1}}, 12, .56f);
-        m.ring(Head, Gold, {35, s * 80, 819}, {18, 21, 0}, 3, pi * .5f);
-        m.oval(Spine, Skin, {73, s * 86, 695}, {51, 87, 59}, 22);
-        for (int i = 0; i < 3; ++i)
-            m.oval(Spine, Skin, {96.f - i * 3, 42 * s, 624.f - 39 * i}, {23, 43, 30}, 15);
-        m.tube(Spine, Gold,
-               {{-37, s * 50, 781, 6},
-                {8, s * 91, 765, 7},
-                {71, s * 82, 748, 6},
-                {119, s * 54, 703, 6},
-                {134, 0, 667, 7}},
-               9);
-        const auto arm = m.pivot(b.arm), elbow = m.pivot(b.elbow), palm = m.pivot(b.palm);
-        m.oval(b.arm, Skin, arm, {83, 79, 80}, 20);
-        m.tube(b.arm, Skin,
-               {{arm, 65}, {glm::mix(arm, elbow, .43f), 66}, {glm::mix(arm, elbow, .74f), 53}, {elbow, 43}},
-               18, 1, b.elbow);
-        m.tube(b.arm, Rim, {{glm::mix(arm, elbow, .26f), 71}, {glm::mix(arm, elbow, .48f), 70}}, 22);
-        m.tube(b.elbow, Skin, {{elbow, 48}, {glm::mix(elbow, palm, .32f), 54}, {palm, 31}}, 18, 1, b.palm);
-        m.tube(b.palm, Rim, {{glm::mix(elbow, palm, .57f), 51}, {glm::mix(elbow, palm, .91f), 42}}, 20);
-        m.oval(b.palm, Skin, palm, {56, 37, 42}, 16);
-        for (int i = 0; i < 4; ++i) {
-            const float d = i - 1.5f;
-            const auto p = palm + Vec3(32, 16 * s * d, -11);
-            const auto q = p + Vec3(43, s * 8 * d, -56 + 5 * d * d);
-            m.tube(b.palm, Skin,
-                   {{p, 13},
-                    {p + Vec3(26, d * 4 * s, -7), 11},
-                    {q + Vec3(0, 0, 22), 10},
-                    {q, 7},
-                    {q + Vec3(-8, 0, -4), 2}},
-                   9);
-            if (i == 2)
-                m.tube(b.palm, Gold, {{p + Vec3(28, d * 4 * s, -9), 12}, {p + Vec3(34, d * 5 * s, -17), 11}},
-                       10);
-        }
-        m.tube(b.palm, Skin,
-               {{palm, 19},
-                {palm + Vec3(26, -40 * s, 9), 15},
-                {palm + Vec3(61, -51 * s, 1), 11},
-                {palm + Vec3(68, -42 * s, -12), 6}},
-               10);
-        if (m.rank > 0) {
-            m.oval(b.arm, Gold, arm + Vec3(0, s * 8, 41), {84, 90, 48}, 16);
-            for (int i = 0; i < m.rank * 2; ++i)
-                m.tube(b.arm, Gold,
-                       {{arm + Vec3(i * 25 - 40, s * 48, 51), 16},
-                        {arm + Vec3(i * 25 - 36, s * 109, 89 + 12 * i), .7f}},
-                       9);
-        }
+        m.path(Spine, Gold, chain, 8);
+        m.tube(Spine, Gold, {chain.back(), {0, 77 * s, 773, 4}, {-37, 51 * s, 777, 4}}, 8);
+        djinnArm(m, b, holes);
     }
-    m.oval(Spine, Gold, {123, 0, 662}, {17, 31, 41}, 18);
-    m.oval(Spine, Crystal, {136, 0, 662}, {14, 22, 29}, 14);
+    signet(m, Spine, djinnFront(0, 679) + Vec3(10, 0, 0), 17, 26);
 }
 
 struct Motion {
@@ -888,6 +1344,28 @@ struct Motion {
         }
     }
 
+    void gesture(const Side& b, float punch, float breath) {
+        const float s = b.s;
+        const float idle = 1 - punch - cast;
+        const float raised = s > 0 ? 1.f : 0.f;
+        // One hand weighs the air while the other hangs at the hip.
+        // Both roll open for a spell. Only the striking hand clenches.
+        move(b.arm, Spine, {},
+             {s * (.05f * breath + .25f * recoil + .18f * cast),
+              idle * (.31f - .26f * raised + .18f * swing * s) - 1.21f * punch - .78f * cast + .31f * wind,
+              s * (.12f * look - .14f * raised + .19f * cast)});
+        move(b.elbow, b.arm, {},
+             {.045f * breath, -.46f * raised * idle + .61f * punch - .58f * wind - .24f * look, .06f * wave});
+        move(b.palm, b.elbow, {},
+             {s * (-1.02f - .42f * raised + .66f * cast + .58f * punch), .09f * breath + .42f * punch,
+              s * (.11f * cast + .06f * breath)});
+        const auto grip = grasp(b);
+        move(grip.leading, b.palm, {}, {0, .09f * breath - .43f * cast + 1.03f * punch, -.12f * s * cast});
+        move(grip.outer, b.palm, {}, {0, .18f + .11f * breath - .59f * cast + .89f * punch, .15f * s * cast});
+        move(grip.thumb, b.palm, {},
+             {-.19f * s * punch, -.41f * cast + .37f * punch, s * (.36f * punch - .19f * cast)});
+    }
+
     void flow() {
         if (kind == Air || kind == Genie || kind == Fire)
             move(Pelvis, Pelvis,
@@ -903,6 +1381,11 @@ struct Motion {
             const float punch = s < 0 ? strike : .16f * strike;
             const float reach = punch + .83f * cast;
             const float breath = (1 - fall) * std::sin(4.71f * t + s);
+            if (kind == Genie) {
+                gesture(b, punch, breath);
+                move(b.flank, Head, {}, {s * .036f * breath, .07f * wave, s * .09f * cast});
+                continue;
+            }
             move(b.arm, Spine, {0, 0, 0},
                  {s * (.06f * breath + .31f * wind + .23f * recoil + .27f * cast),
                   .27f * swing * s - .87f * reach + .42f * wind, s * (.13f * look + .16f * cast)});

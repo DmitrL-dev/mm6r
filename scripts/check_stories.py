@@ -23,6 +23,11 @@ OUTCOMES = {f"@{story}.{ending}" for story, endings in FINALES.items() for endin
 # Order in which the extra topics appear on a return visit in the Highlands.
 SNOW_BELL = {"pine": ["thaw"], "storm": ["thaw"], "chalk": ["last_post"],
              "bellows": ["last_post", "thaw"]}
+# Tann's three replies can colour an opening, never the investigation that follows it.
+TANN = {
+    "last_post": ("washer", "wet", {"buckle": "@neighbours.luck_keep"}),
+    "thaw": ("pilot", "cold", {"halves": "@neighbours.luck_half", "pockets": "@neighbours.luck_none"}),
+}
 MAPS = {f"out{x}{y}.odm" for x in "abcde" for y in "123"}
 WEATHER = {"rain", "snow", "fog", "dust", "thunder", "aurora", "rainbow", "eclipse", "dawn", "nightsky"}
 FOLEY = {"dip", "wet_coins", "dry_coins", "jar_rain", "breath", "lid", "brass_tap",
@@ -38,6 +43,31 @@ def unique(pairs):
     result = dict(pairs)
     require(len(result) == len(pairs), f"Repeated key in {list(result)}")
     return result
+
+
+def tann_greetings(kind, places):
+    """Keep each variation adjacent to its original, behind all later stages."""
+    if kind not in TANN:
+        return {}
+    pid, original, variants = TANN[kind]
+    openings = [n for n in places[pid]["nodes"] if "when" in n]
+    index = [n["id"] for n in openings].index(original)
+    alternatives = openings[index - len(variants):index]
+    require([n["id"] for n in alternatives] == list(variants), f"{pid} misplaced Tann greeting")
+    base = openings[index]
+
+    def action(node):
+        return {k: v for k, v in node.items() if k not in {"id", "text", "weather", "when"}}
+
+    for node in alternatives:
+        path = f'{pid}.{node["id"]}'
+        require(node["when"] == [*base["when"], variants[node["id"]]], f"{path} changed opening conditions")
+        require(action(node) == action(base), f"{path} changed a gesture, choice or destination")
+        require({"rain", "thunder"} <= node.get("weather", {}).keys(), f"{path} missing weather")
+    for lang in ("ru", "en"):
+        require(len({n["text"][lang] for n in [base, *alternatives]}) == len(variants) + 1,
+                f"{pid} repeated Tann greeting in {lang}")
+    return {f"{pid}.{nid}": flag for nid, flag in variants.items()}
 
 
 def validate(story):
@@ -62,6 +92,8 @@ def validate(story):
         # all other conditions within this one resident's own scene.
         local = ([name for name in items if name not in OUTCOMES]
                  if kind == "neighbours" and key == "when" else items)
+        if key == "when" and path in readings:
+            local = [name for name in items if name != readings[path]]
         pattern = r"!?[a-z][a-z0-9_]*" if key == "when" else r"[a-z][a-z0-9_]*"
         require(all(re.fullmatch(pattern, name) and len(name.lstrip("!")) <= 48 for name in local),
                 f"{path} invalid {key}")
@@ -76,10 +108,12 @@ def validate(story):
     words(story, "title", 36, story["id"])
     places = {p["id"]: p for p in story["residents"]}
     require(len(places) == len(story["residents"]), "Duplicate residents")
+    readings = tann_greetings(kind, places)
     if kind == "neighbours":
         require(story.get("local") is True, "Local scenes missing the local marker")
         require(len(places) >= 20, "Expected at least twenty independent scenes")
         require(all(p["map"] in MAPS for p in places.values()), "Unexpected local address")
+        require(places["luck"]["map"] == "oute3.odm", "Tann missing in the starting region")
         require(all(places[pid]["map"] == "outc1.odm" for pid in SNOW_BELL), "Missing Snow Bell neighbour")
     elif kind == "last_post":
         require(len(places) == len(MAPS), "Expected 15 unique residents")
@@ -138,7 +172,8 @@ def validate(story):
             for i, change in enumerate(changes):
                 path = f"{pid}.clue.appearance.{i}"
                 phase = change["phase"]
-                require(re.fullmatch(r"[a-z][a-z0-9_]{0,47}", phase) and phase not in phases,
+                require(re.fullmatch(r"[a-z][a-z0-9_]{0,47}", phase) and phase not in phases
+                        and phase != "turned_cuffs",
                         f"{path} invalid or duplicate phase")
                 phases.add(phase)
                 when = names(change, "when", path)
@@ -171,6 +206,9 @@ def validate(story):
             if "foley" in node:
                 require("when" not in node and isinstance(node["foley"], str) and node["foley"] in FOLEY,
                         f"{path} invalid action sound")
+            if "pose" in node:
+                require(pid.endswith(".clue") and "when" not in node and place["prop"] == "coat"
+                        and node["pose"] == "turned_cuffs", f"{path} invalid temporary clue pose")
             if "look" in node:
                 require(node["look"] in {"player", "clue", "away", "counter"}, f"{path} invalid look")
                 if node["look"] == "clue":
@@ -196,7 +234,7 @@ def validate(story):
         require(OUTCOMES <= checks, f"Missing local reactions to {OUTCOMES - checks}")
     else:
         require(leads == set(places), f"Incorrect or missing leads {leads ^ set(places)}")
-    inputs = flags | (checks & OUTCOMES)
+    inputs = flags | (checks & OUTCOMES) | set(readings.values())
     require(checks <= inputs, f"Unset flags {checks - inputs}")
     require(not WEATHER & (checks | flags), "Weather must not gate story progress")
     require({s for s in flags if s.startswith("end_")} == FINALES[kind], "Incorrect ending flags")
@@ -287,6 +325,9 @@ def explore(story, places, unseen, bit):
             scenes = {}
             choices = visit(0)
             require(len(choices) >= 2, f"{pid} choices do not change the next visit")
+            if pid == "luck":
+                luck = {bit[flag.split(".")[1]] for _, _, group in TANN.values() for flag in group.values()}
+                require(choices == {(key, frozenset()) for key in luck}, "Tann's answers disagree with greetings")
             for world in worlds:
                 require(visit(world) == choices, f"{pid} outside story changed the local choices")
                 greetings = {"en": set(), "ru": set()}
@@ -322,6 +363,11 @@ def explore(story, places, unseen, bit):
         print(f"{total} return visits in {len(worlds)} combinations of outcomes, "
               "all nine paired scenes, no shared writes or journal leads")
         return
+    # Exercise the alternate openings separately. The exact same choices
+    # lead into the same graph, so no external bit belongs in the save walk.
+    host, _, readings = TANN[kind]
+    for flag in readings.values():
+        require(visits[host](bit[flag]) == visits[host](0), f"{host} changed progress after {flag}")
     actions = list(visits.values()) + list(clues.values())
     end = sum(bit[name] for name in finales)
     all_houses = sum(bit[name] for name in places if name not in {"washer", "switch"})

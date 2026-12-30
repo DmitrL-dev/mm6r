@@ -9,6 +9,10 @@ struct Atmosphere;
 // Seconds start at the beginning of a line. Strength blends in [0, 1].
 void talk(BonePalette& pose, const Rig& rig, double seconds, float strength);
 
+// A standing host between gestures. Use the continuous room clock, after
+// speech and before steering the head towards the listener.
+void settle(BonePalette& pose, const Rig& rig, data::MonsterPose action, double seconds, float strength);
+
 // Apply to a non-speaking outdoor resident, after animate and before
 // world placement. Yaw is the resident's world heading in radians.
 void braceForWeather(BonePalette& pose, const Rig& rig, data::MonsterPose action, double seconds, float yaw,

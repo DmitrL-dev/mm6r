@@ -194,18 +194,22 @@ public:
         bgfx::setUniform(m_mist, mist.data());
         bgfx::setUniform(m_mistRange, mistRange.data());
         const auto& sun = lighting.daylight;
-        const std::array<float, 4> daylight{sun.direction.x, sun.direction.y, sun.direction.z,
-                                            sun.on && lighting.enabled ? 1.0f : 0.0f};
         const bool modern = lighting.modern && bgfx::isValid(surfaceDetail());
         if (modern && lighting.enabled) {
             bgfx::setTexture(kDetailStage, m_detailSampler, surfaceDetail());
         }
-        const std::array<float, 4> direct{sun.direct.x, sun.direct.y, sun.direct.z, modern ? 1.0f : 0.0f};
-        const std::array<float, 4> ambient{sun.ambient.x, sun.ambient.y, sun.ambient.z,
-                                           terrain ? 1.0f : 0.0f};
-        bgfx::setUniform(m_daylight, daylight.data());
-        bgfx::setUniform(m_direct, direct.data());
-        bgfx::setUniform(m_ambient, ambient.data());
+        // An indoor visit has no outdoor shadow map or sun. Reuse those
+        // three vectors for every draw, including the skinned host. A
+        // negative ambient.w selects the window and keeps daylight.w off.
+        const bool window = modern && lighting.hasRoomWindow();
+        const auto& room = lighting.room;
+        const Vec4 daylight(window ? room.window.centre : sun.direction,
+                            sun.on && lighting.enabled ? 1.f : 0.f);
+        const Vec4 direct(window ? room.incident : sun.direct, modern ? 1.f : 0.f);
+        const Vec4 ambient(window ? room.window.bounds : sun.ambient, window ? -1.f : terrain ? 1.f : 0.f);
+        bgfx::setUniform(m_daylight, &daylight.x);
+        bgfx::setUniform(m_direct, &direct.x);
+        bgfx::setUniform(m_ambient, &ambient.x);
         const std::array<float, 4> reach{lighting.reachSphere.x, lighting.reachSphere.y,
                                          lighting.reachSphere.z, lighting.reachSphere.w};
         bgfx::setUniform(m_reach, reach.data());

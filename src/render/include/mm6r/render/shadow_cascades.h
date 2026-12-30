@@ -30,6 +30,11 @@ struct ShadowCascade {
     [[nodiscard]] bool intersects(Vec3 at, float radius) const;
 };
 
+// Which depth maps can contribute a sample from this caster to sunlit().
+// A caster spanning the join between two squares belongs to both.
+[[nodiscard]] std::array<bool, kShadowCascades>
+shadowCoverage(const std::array<ShadowCascade, kShadowCascades>& cascades, Vec3 at, float radius);
+
 // The squares for an eye at `eye` looking along `forward`, lit from
 // `towardsLight` (a unit vector to the light, above the horizon), each
 // `resolution` texels a side, in a world within `low` and `high`: each

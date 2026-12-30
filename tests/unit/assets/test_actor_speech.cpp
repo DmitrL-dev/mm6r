@@ -170,6 +170,108 @@ TEST_CASE("Speech: short syllables, natural pauses and connected gestures preser
     }
 }
 
+TEST_CASE("Conversation: idle hands settle at different depths without crossing the counter") {
+    for (const auto body : {Body::Human, Body::Skirt}) {
+        const auto actor = speaker(body, body == Body::Skirt ? 0u : 73u);
+        const auto& rig = actor.rig;
+        std::array<Vec3, 2> previous{};
+        float low = 0, high = 0, step = 0, difference = 0, reach = 0;
+        for (int frame = 0; frame <= 300; ++frame) {
+            const double t = frame * .05;
+            const auto base = animate(rig, Pose::Standing, t, 1);
+            auto pose = base;
+            settle(pose, rig, Pose::Standing, t, 1);
+            for (auto j : {Pelvis, LeftHip, RightHip, LeftFoot, RightFoot})
+                if (pose[j] != base[j])
+                    FAIL("Supporting leg moved");
+            const float roll = pose[Spine][1].z;
+            low = std::min(low, roll);
+            high = std::max(high, roll);
+            for (unsigned side : {0u, 1u}) {
+                const auto hand = side ? RightHand : LeftHand;
+                const auto wrist = Vec3(pose[hand] * Vec4(rig.pivots[hand], 1)) / rig.height;
+                if (frame)
+                    step = std::max(step, glm::length(wrist - previous[side]));
+                previous[side] = wrist;
+                if (frame % 10)
+                    continue;
+                // The host stands 62 units behind the opening. The top
+                // extends 28 units into the alcove. Test both camera yaws.
+                const auto span = actor.fingers[side];
+                for (u32 i = span.first; i < span.first + span.count; ++i) {
+                    const Vec3 p = Vec3(pose[hand] * Vec4(actor.surface.positions[i], 1)) / rig.height;
+                    reach = std::max(reach, (165 * p.x + 32 * std::abs(p.y)) / std::hypot(165.f, 32.f));
+                }
+            }
+            difference = std::max(difference, std::abs(previous[0].x - previous[1].x));
+        }
+        CHECK(low < -.020f);
+        CHECK(high > .020f);
+        CHECK(step < .004f);
+        CHECK(difference > .014f);
+        CHECK(reach > .06f);
+        CHECK(164 * reach < 34);
+    }
+}
+
+TEST_CASE("Conversation: fingers clear the stone lip on the way up and down") {
+    for (auto body : {Body::Human, Body::Skirt}) {
+        const auto actor = speaker(body, body == Body::Human ? 73u : 0u);
+        const auto& rig = actor.rig;
+        const Vec3 eye = Vec3(std::hypot(32.f, 165.f), 0, 160) * (rig.height / 164);
+        float over = 0;
+        for (int frame = 0; frame <= 120; ++frame) {
+            const double t = frame * .025;
+            auto pose = animate(rig, Pose::Standing, .75 + t, 1);
+            talk(pose, rig, t, 1);
+            settle(pose, rig, Pose::Standing, .75 + t, std::min(1.f, 1.88f * static_cast<float>(t)));
+            attend(pose, rig, eye, Attention::Player, t, 1);
+            for (unsigned side : {0u, 1u}) {
+                const auto span = actor.fingers[side];
+                const auto& hand = pose[side ? RightHand : LeftHand];
+                for (u32 i = span.first; i < span.first + span.count; ++i) {
+                    const Vec3 p = Vec3(hand * Vec4(actor.surface.positions[i], 1)) * (164 / rig.height);
+                    const float reach = (165 * p.x + 32 * std::abs(p.y)) / std::hypot(165.f, 32.f);
+                    if (reach >= 34 && p.z + 1 < 86)
+                        FAIL("Finger behind the front lip at " << t << " s, vertex " << i);
+                    over = std::max(over, reach);
+                }
+            }
+        }
+        CHECK(over > 42);
+    }
+}
+
+TEST_CASE("Conversation: settling preserves the speaking face and ignores combat and equipment") {
+    const auto rig = speaker(Body::Human, 0).rig;
+    auto base = animate(rig, Pose::Standing, 1.14, 1);
+    talk(base, rig, .64, 1);
+    auto pose = base;
+    settle(pose, rig, Pose::Standing, 1.14, 0);
+    CHECK(pose == base);
+    settle(pose, rig, Pose::Standing, 1.14, 1);
+    auto repeat = base;
+    settle(repeat, rig, Pose::Standing, 1.14, 1);
+    CHECK(pose == repeat);
+    CHECK(pose[Spine] != base[Spine]);
+    for (const auto j : {Neck, Tip}) {
+        const auto drift = glm::inverse(base[Head]) * base[j] - glm::inverse(pose[Head]) * pose[j];
+        for (int i = 0; i < 4; ++i)
+            CHECK(glm::length(drift[i]) < .0002f);
+    }
+    for (const auto action : {Pose::Walking, Pose::MeleeAttack, Pose::RangedAttack, Pose::Hit, Pose::Dead}) {
+        auto other = base;
+        settle(other, rig, action, 1.14, 1);
+        CHECK(other == base);
+    }
+    for (auto other : {speaker(Body::Skirt, 1, Outfit::Guard).rig, speaker(Body::Upright, 1).rig}) {
+        auto idle = animate(other, Pose::Standing, .4, 1);
+        const auto copy = idle;
+        settle(idle, other, Pose::Standing, .4, 1);
+        CHECK(idle == copy);
+    }
+}
+
 TEST_CASE("Gestures: both palms rise into the portrait and stay open while the speaker waits") {
     const auto rig = speaker(Body::Skirt, 137).rig;
     const auto idle = animate(rig, Pose::Standing, .5, 1);
@@ -210,6 +312,34 @@ TEST_CASE("Gestures: both palms rise into the portrait and stay open while the s
             CHECK(palm.x > .30f);
             CHECK(palm.z > .75f);
         }
+    }
+}
+
+TEST_CASE("Gestures: a reply lowers both palms from the actual lift into the next speaking pose") {
+    const auto rig = speaker(Body::Skirt, 242974).rig;
+    auto base = animate(rig, Pose::Standing, .8, 1);
+    const auto wrist = [&](const BonePalette& pose, Joint hand) {
+        return Vec3(pose[hand] * Vec4(rig.pivots[hand], 1));
+    };
+    for (double held : {0., .13, .32, .8, 45.}) {
+        CAPTURE(held);
+        auto raised = base, start = base;
+        offerPalms(raised, rig, held);
+        offerPalms(start, rig, 0, held);
+        CHECK(start == raised);
+        auto next = base;
+        talk(next, rig, 1.2, 1);
+        settle(next, rig, Pose::Standing, 1.2, .75f);
+        auto end = next;
+        offerPalms(end, rig, .4, held);
+        CHECK(end == next);
+    }
+    auto before = base, midway = base;
+    offerPalms(before, rig, .8);
+    offerPalms(midway, rig, .2, .8);
+    for (const auto hand : {LeftHand, RightHand}) {
+        CHECK(wrist(midway, hand).z < wrist(before, hand).z);
+        CHECK(wrist(midway, hand).z > wrist(base, hand).z);
     }
 }
 
@@ -385,8 +515,14 @@ TEST_CASE("Gestures: falling water leaves the hand, fades at the floor and reset
     REQUIRE(falling.speed > 0);
     auto moved = pose;
     moved[LeftHand][3] += Vec4(20, 10, 5, 0);
+    auto lowering = drops;
     const auto next = drops.sample(moved, rig, .85);
     CHECK(drops.sample(moved, rig, .85) == next);
+    CHECK(lowering.sample(moved, rig, 0, .75)[0] == falling);
+    CHECK(lowering.sample(moved, rig, .1, .75)[0] == next[0]);
+    for (const double age : {.25, .41, .48, 1.1, 1.3})
+        CHECK(lowering.sample(moved, rig, age, .75)[1].radius == 0);
+    CHECK(lowering.sample(moved, rig, 1.3, .75)[0].radius == 0);
     CHECK(Vec2(next[0].position) == Vec2(falling.position));
     CHECK(next[0].speed - falling.speed == doctest::Approx(64));
     CHECK(falling.position.z - next[0].position.z == doctest::Approx(6.4f));

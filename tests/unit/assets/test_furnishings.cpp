@@ -109,42 +109,64 @@ TEST_CASE("Interiors: jobs change the furniture, unlabelled houses use the seed"
 }
 
 TEST_CASE("Interiors: the shelves in the portrait show the resident's trade within the recess") {
-    const auto shelves = [](std::string_view id, std::string_view type, u32 seed) {
-        FurnishingRoom room{{640, 736}, seed, {}, {}, {}, true};
+    const auto shelves = [](std::string_view id, std::string_view type, u32 seed, bool wagon = false) {
+        FurnishingRoom room{wagon ? Vec2(384, 544) : Vec2(640, 736),
+                            seed,
+                            {},
+                            {},
+                            {},
+                            true,
+                            wagon ? InteriorStyle::Wagon : InteriorStyle::Timber};
         room.type = type;
         room.specimen = id;
         WorldMesh mesh;
         CHECK(addFurnishings(mesh, room) == furnishingObstacles(room));
         const auto& batch = mesh.batches.at(0);
         checkTriangles(batch);
-        // The right-hand pair of tall shelves is visible beside the speaker.
-        // Compare silhouettes, ignoring materials and the order of the triangles.
-        std::array<float, 148> outline{};
+        // Only the inner half of the two tall shelves clears the dialogue panel.
+        std::array<float, 64> outline{};
+        std::array<bool, 3> edges{};
         std::size_t indices = 0;
         for (auto i : batch.indices) {
             const auto& p = batch.vertices[i];
             if (p.y <= room.size.y + 28)
                 continue; // Ignore the worktop and the room in front of it.
             ++indices;
+            if (p.y <= room.size.y + 100.5f) {
+                const auto row = static_cast<int>((p.z - 100) / 51);
+                const float z = p.z - 51 * row;
+                const bool edge =
+                    row == 0 ? z >= 106 && z <= 110 : row > 0 && row < 3 && z >= 100 && z <= 106;
+                if (!(std::abs(p.x) >= 53 && std::abs(p.x) <= 126 && p.y >= room.size.y + 96 && edge))
+                    FAIL("Moulding outside shelf edge");
+                if (p.x > 0)
+                    edges.at(row) = true;
+                continue;
+            }
             const int row = p.z >= 208 ? 2 : p.z >= 157 ? 1 : 0;
             const float h = p.z - (106 + 51 * row);
             if (!(std::abs(p.x) >= 53 && std::abs(p.x) <= 126 && p.y >= room.size.y + 100 &&
                   p.y < room.size.y + 136 && h >= 0 && h < (row == 2 ? 14 : 45)))
                 FAIL("Stock outside the shelf at " << p.x << ", " << p.y << ", " << p.z);
-            if (p.x > 0 && row < 2) {
-                auto& top = outline.at(row * 74 + static_cast<int>(p.x) - 53);
+            if (p.x >= 57 && p.x < 89 && row < 2) {
+                auto& top = outline.at(row * 32 + static_cast<int>(p.x) - 57);
                 top = std::max(top, h);
             }
         }
-        CHECK(indices > 0);
+        CHECK(std::ranges::all_of(edges, [](bool trimmed) { return trimmed; }));
         CHECK(indices <= 4000 * 3);
         return outline;
     };
-    std::set<std::array<float, 148>> shapes;
-    for (auto id : {"thaw.switch", "thaw.kiln", "last_post.washer", "thaw.pilot", "neighbours.luck",
-                    "neighbours.mirror", "neighbours.drum", "neighbours.swarm"}) {
+    std::set<std::array<float, 64>> shapes;
+    for (auto id : {"thaw.switch", "thaw.kiln", "neighbours.luck", "neighbours.mirror", "neighbours.drum",
+                    "neighbours.swarm", "neighbours.crumb", "last_post.orchard", "neighbours.paint"}) {
         INFO(id);
         CHECK(shapes.insert(shelves(id, "", 17)).second);
+    }
+    for (auto id : {"last_post.washer", "last_post.runner", "last_post.grain", "last_post.watch",
+                    "last_post.sand", "thaw.pilot"}) {
+        INFO(id);
+        CHECK(shapes.insert(shelves(id, "Wagon", 17, true)).second);
     }
     CHECK(shelves("", "Tavern", 17) != shelves("", "Bank", 17));
     CHECK(shelves("thaw.switch", "", 17) == shelves("thaw.switch", "", 17));
@@ -443,34 +465,48 @@ TEST_CASE("Interiors: a story clue occupies the first side bay within reach of t
             for (const auto& p : vertices)
                 if (p.y > size.y && !(p.y < size.y + 136 && p.z >= 106 && p.z < 222 && std::abs(p.x) >= 53 &&
                                       std::abs(p.x) <= 126))
-                    FAIL("Props overlap the host");
+                    FAIL("Props overlap the host at " << p.x << ", " << p.y << ", " << p.z);
         }
     }
     CHECK_FALSE(furnishingClue({{640, 736}, 0, "House R1", "unknown"}));
 }
 
 TEST_CASE("Interiors: both cuffs, the hem and the left shoulder of the fresh coat stay damp indoors") {
-    for (u32 seed : {0u, 1u}) {
+    const auto check = [](u32 seed, bool turned) {
         CAPTURE(seed);
-        FurnishingRoom room{{384, 544}, seed, "Boats", "coat", {}, true, InteriorStyle::Wagon};
+        CAPTURE(turned);
+        FurnishingRoom room{{384, 544},        seed, "Boats", "coat", {}, true, InteriorStyle::Wagon,
+                            "last_post.washer"};
+        if (turned)
+            room.phase = "turned_cuffs";
         const auto centre = furnishingClue(room);
         REQUIRE(centre);
         WorldMesh mesh;
         (void)addFurnishings(mesh, room);
         REQUIRE(mesh.batches.size() == 1);
         bool hem = false, left = false, right = false, shoulder = false, fade = false;
+        bool looseEnd = false, seam = false;
         for (const auto& p : mesh.batches.front().vertices) {
+            const float x = (centre->y - p.y) * (seed == 0 ? 1.f : -1.f);
+            // The scarlet thread runs from the exposed cuff to the left shoulder.
+            if (p.u > .5f && p.u < .75f && p.v > .75f && p.v < 1 && std::hypot(p.x - centre->x, x) < 55) {
+                if (!turned || x >= -20 || p.z < 106 || p.z > 164)
+                    FAIL("Stray scarlet thread");
+                looseEnd |= p.z < 109;
+                seam |= p.z > 159;
+            }
             if (p.vMin != -1 || p.uMax == 0)
                 continue;
-            const float x = (centre->y - p.y) * (seed == 0 ? 1.f : -1.f);
             if (!(p.uMax > 0 && p.uMax < p.uMin))
                 FAIL("Invalid minimum moisture");
             if (p.z < 84) {
                 hem |= p.z < 58 && p.uMax > .4f;
                 fade |= p.z > 65 && p.uMax < .4f;
-            } else if (p.z >= 87 && p.z < 110 && std::abs(x) > 24) {
-                left |= x < 0 && p.z < 95 && p.uMax > .4f;
-                right |= x > 0 && p.z < 95 && p.uMax > .4f;
+            } else if (turned ? p.z >= 98 && p.z < 108 && std::abs(x) > 23 && p.vMax == .8f
+                              : p.z >= 87 && p.z < 110 && std::abs(x) > 24) {
+                const bool wetEdge = p.z < (turned ? 99 : 95) && p.uMax > .4f;
+                left |= x < 0 && wetEdge;
+                right |= x > 0 && wetEdge;
             } else if (p.z > 144 && x < -5) {
                 shoulder |= p.z > 157 && p.uMax > .5f;
             } else
@@ -481,6 +517,49 @@ TEST_CASE("Interiors: both cuffs, the hem and the left shoulder of the fresh coa
         CHECK(left);
         CHECK(right);
         CHECK(shoulder);
+        CHECK(looseEnd == turned);
+        CHECK(seam == turned);
+    };
+    for (u32 seed : {0u, 1u}) {
+        check(seed, false);
+        check(seed, true);
+    }
+}
+
+TEST_CASE("Interiors: drawing up Lenn's left sleeve exposes the burn Meret saves") {
+    for (u32 seed : {0u, 1u}) {
+        FurnishingRoom room{{384, 544},        seed, "Boats", "coat", {}, true, InteriorStyle::Wagon,
+                            "last_post.washer"};
+        const auto aim = furnishingClue(room);
+        REQUIRE(aim);
+        const float side = aim->x > 0 ? 1.f : -1.f;
+        for (const auto phase : {"", "turned_cuffs", "coat", "end_bond", "end_quiet", "end_open"}) {
+            CAPTURE(seed);
+            CAPTURE(phase);
+            room.phase = phase;
+            WorldMesh mesh;
+            (void)addFurnishings(mesh, room);
+            REQUIRE(mesh.batches.size() == 1);
+            const bool cut = room.phase == "end_open";
+            const bool exposed = cut || room.phase == "coat" || room.phase == "end_bond";
+            // Sample the charcoal above the buttonholes, on the face of the fold.
+            // The detached sleeve hangs closer to the centre of the stand.
+            bool top = false, bottom = false;
+            for (const auto& p : mesh.batches.front().vertices) {
+                const float x = (aim->y - p.y) * side;
+                const float depth = (aim->x - p.x) * side;
+                const float height = p.z - (cut ? 122.f : 125.f);
+                if (p.u >= .25f || p.v <= .75f || std::abs(height) > 4 || std::abs(x) < 20 ||
+                    std::abs(x) > 40 || depth < (cut ? 7.f : 13.f) || depth > 16)
+                    continue;
+                if (x > 0)
+                    FAIL("Burn on the wrong sleeve");
+                top |= height > 2;
+                bottom |= height < -2;
+            }
+            CHECK(top == exposed);
+            CHECK(bottom == exposed);
+        }
     }
 }
 
@@ -566,6 +645,8 @@ TEST_CASE("Interiors: eleven pieces of evidence change in place without moving t
             // A change in pose, silhouette, finish or wear should be visible.
             std::array<double, 5> shape{};
             bool marked = false;
+            const bool wetCoat = room.prop == "coat" && (room.phase.empty() || room.phase == "turned_cuffs");
+            float peg = 0, wire = 0;
             for (const auto& p : batch.vertices) {
                 const Vec3 pos(p.x, p.y, p.z);
                 if (!std::isfinite(p.x + p.y + p.z + p.u + p.v + p.nx + p.ny + p.nz) ||
@@ -579,21 +660,32 @@ TEST_CASE("Interiors: eleven pieces of evidence change in place without moving t
                     shape[2] += p.y * p.y;
                     shape[3] += p.z * p.z;
                     shape[4] += p.u + 3 * p.v + p.vMin + p.vMax;
+                    if (room.prop == "coat" && std::abs(p.y - centre->y) <= 3.5f) {
+                        const float depth = std::abs(p.x) - std::abs(centre->x);
+                        if (p.z >= 183 && p.z <= 189)
+                            peg = std::min(peg, depth);
+                        if (p.z == 190)
+                            wire = std::min(wire, depth);
+                    }
                 }
                 if (p.vMin >= 0)
                     continue;
-                if (p.vMin == -1 && (room.prop != "coat" || !room.phase.empty()) && p.uMax != 0)
-                    FAIL("Only the initial coat can retain moisture in dry weather");
+                if (p.vMin == -1 && !wetCoat && p.uMax != 0)
+                    FAIL("Only the coat before pulling the threads can retain moisture in dry weather");
                 marked = true;
                 if (!(p.uMin > p.uMax && p.vMin >= -6 && p.vMin <= -1 && p.vMax >= 0 && p.vMax <= 1 &&
                       std::hypot(p.x - centre->x, p.y - centre->y) < 68 && p.z <= 196))
                     FAIL("Invalid local weather mark");
             }
+            if (room.prop == "coat") {
+                CHECK(wire < 0);
+                CHECK(peg < wire);
+            }
             CHECK(marked);
             CHECK(appearances.insert(shape).second);
         }
     };
-    check("last_post.washer", "coat", {"", "coat", "end_bond", "end_quiet", "end_open"});
+    check("last_post.washer", "coat", {"", "turned_cuffs", "coat", "end_bond", "end_quiet", "end_open"});
     check("last_post.bell", "bell", {"", "knock", "board", "daughter"});
     check("last_post.ledger", "ledger", {"", "ink"});
     check("last_post.barrel", "barrel", {"", "tapped"});
@@ -779,7 +871,8 @@ TEST_CASE("Interiors: rooms fit their own architecture and every parcel wagon ca
                 return std::abs(x) >= 92 + radius || z >= 300;
             };
             for (const auto& p : batch.vertices) {
-                if (p.y > size.y && std::abs(p.x) <= 126 && p.z >= 106 && p.z < 222)
+                if (p.y >= size.y + 96 && p.y < size.y + 136 && std::abs(p.x) >= 53 && std::abs(p.x) <= 126 &&
+                    p.z >= 106 && p.z < 222)
                     continue;
                 if (!clear(p.x, p.y, p.z, 0))
                     FAIL("Room architecture conflict " << p.x << ", " << p.y << ", " << p.z);

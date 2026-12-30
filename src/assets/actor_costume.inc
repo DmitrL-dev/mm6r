@@ -404,9 +404,9 @@ void armour() {
             // The upper rim follows the neck and the lower rings slide under
             // it when the head turns.
             const auto gorget = [&](float u, float v, float rim) {
-                const float t = kTurn * u, c = std::cos(t), s = std::sin(t);
+                const float t = kTurn * (u - .5f), c = std::cos(t), s = std::sin(t);
                 const auto foot = cuirass(t, 0.99f, 0.0013f);
-                const auto throat = neck(t, 0.831f - 0.009f * c) + Vec3(c, s, 0) * 0.005f;
+                const auto throat = neckSkin(t, .831f - .009f * c) + Vec3(c, s, 0) * .005f;
                 const float turn = 0.0024f * std::sin(0.5f * kTurn * v);
                 const float roll = 0.0021f * ridge((v - 0.52f) / 0.11f);
                 return glm::mix(foot, throat, v) + Vec3(c, s, 0) * (roll + rim - turn);
@@ -414,8 +414,12 @@ void armour() {
             panel(Steel, 40, 10, [&](float u, float v) { return gorget(u, v, 0); }, false, 0.45f, 4, true);
             panel(
                 rank ? Brass : Dark, 40, 3,
-                [&](float u, float v) { return gorget(u, 0.916f + v * 0.084f, 0.0014f); }, false, 0.26f, 4,
-                true);
+                [&](float u, float v) {
+                    // Roll the last row inward over the exposed thickness.
+                    const float edge = .916f + .084f * std::min(1.f, v * 1.5f);
+                    return gorget(u, edge, .0014f - .007f * ramp(.7f, 1.f, v));
+                },
+                false, 0.26f, 4, true);
         }
         if (big) {
             // The rolled edges of two flutes converge into the waist.
@@ -442,8 +446,8 @@ void armour() {
                 const float spread = big ? 0.052f : 0.043f;
                 const float r = 0.97f + 0.052f * j + edge - 0.82f * v * v * v;
                 const float z = 0.721f - 0.022f * j + 0.075f * v - 0.009f * side * std::sin(a) * (1 - v);
-                const Vec3 p(0.056f * std::cos(a) * r,
-                             side * (0.111f - 0.057f * v * v * v) + spread * std::sin(a) * r, z);
+                const float y = side * (0.111f - 0.057f * v * v * v) + spread * std::sin(a) * r;
+                const Vec3 p(.056f * std::cos(a) * r, y, z - shoulderDrop(y));
                 auto bind = finish(layer, arm);
                 bind.second = Spine;
                 bind.blend = ramp(0.703f, 0.801f, z);

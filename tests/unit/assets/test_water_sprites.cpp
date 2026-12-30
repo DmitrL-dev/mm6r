@@ -1,10 +1,14 @@
 #include "mm6r/assets/asset_catalog.h"
+#include "mm6r/assets/sprite_volume.h"
 #include "mm6r/assets/water_sprites.h"
 
 #include <doctest/doctest.h>
+#include <glm/geometric.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <cmath>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -194,4 +198,83 @@ TEST_CASE("withFallingWater and fallRadius: what changes in a fountain's picture
     REQUIRE(mm6r::assets::fallRadius(frames, 1.5f).has_value());
     CHECK(*mm6r::assets::fallRadius(frames, 1.5f) == doctest::Approx(7.5f));
     CHECK_FALSE(mm6r::assets::fallRadius(std::vector<Image>{frames[0], frames[0]}, 1.0f).has_value());
+}
+
+TEST_CASE("Fountain: four independent contacts match the cut of the streams at the pool surface") {
+    using namespace mm6r;
+    const Vec2 centre(-9728, -7168);
+    // Neither the height in pixels nor the map's units per pixel fix the fall radius.
+    for (const auto size : {Vec3(266, 76, 1), Vec3(130, 56, 2.25f), Vec3(400, 114, .5f)}) {
+        const auto jets = assets::fountainVolume(size.x, size.y).streams;
+        for (const float yaw : {0.f, -.74f, 4.712389f}) {
+            const auto hits = assets::fountainImpacts(centre, yaw, size.y * size.z);
+            std::array<int, 4> cuts{};
+            float worst = 0;
+            const Vec2 x(std::cos(yaw), std::sin(yaw)), y(-x.y, x.x);
+            // Intersect triangle edges, independently of the sweep's topology.
+            for (std::size_t i = 0; i < jets.indices.size(); ++i) {
+                const auto a = jets.positions[jets.indices[i]];
+                const auto b = jets.positions[jets.indices[i % 3 == 2 ? i - 2 : i + 1]];
+                if (a.z > 0 || b.z <= 0)
+                    continue;
+                const auto p = a + (b - a) * (a.z / (a.z - b.z));
+                const Vec2 at = centre + size.z * (x * p.x + y * p.y);
+                const auto distance = [&](Vec4 hit) { return glm::length(at - Vec2(hit)); };
+                const auto nearest = std::ranges::min_element(hits, {}, distance);
+                ++cuts[static_cast<std::size_t>(nearest - hits.begin())];
+                REQUIRE(nearest->z > 0);
+                worst = std::max(worst, std::abs(distance(*nearest) / nearest->z - 1));
+            }
+            CHECK(std::ranges::all_of(cuts, [](int count) { return count >= 6; }));
+            CHECK(worst < .04f);
+        }
+    }
+}
+
+TEST_CASE("Fountain: the casting stands in the pool and separate arcs reach the original radius") {
+    using namespace mm6r;
+    CHECK(assets::fountainVolume(0, 76).sculpture.positions.empty());
+    CHECK(assets::fountainVolume(266, 0).streams.positions.empty());
+    for (const float scale : {1.f, .5f}) {
+        const auto model = assets::fountainVolume(266 * scale, 76 * scale);
+        const auto& solid = model.sculpture;
+        const auto& water = model.streams;
+        CHECK(solid.indices.size() + water.indices.size() <= 3u * 4096u);
+        for (const auto* mesh : {&solid, &water}) {
+            REQUIRE_FALSE(mesh->indices.empty());
+            REQUIRE(mesh->positions.size() == mesh->normals.size());
+            REQUIRE(mesh->positions.size() == mesh->uvs.size());
+            CHECK(*std::ranges::max_element(mesh->indices) < mesh->positions.size());
+            CHECK(std::ranges::all_of(mesh->normals,
+                                      [](Vec3 n) { return std::abs(glm::length(n) - 1.f) < .002f; }));
+            CHECK(std::ranges::all_of(mesh->uvs,
+                                      [](Vec2 uv) { return uv.x > 0 && uv.x < 1 && uv.y > 0 && uv.y < 1; }));
+        }
+        CHECK(std::ranges::all_of(water.picture.pixels(),
+                                  [](auto p) { return p.a == assets::kFallingWaterAlpha; }));
+        CHECK(std::ranges::all_of(solid.picture.pixels(), [](auto p) { return p.a == 255; }));
+        float bottom = 1, top = 0, widest = 0;
+        for (auto p : solid.positions) {
+            p /= scale;
+            bottom = std::min(bottom, p.z);
+            top = std::max(top, p.z);
+            widest = std::max(widest, glm::length(Vec2(p)));
+        }
+        CHECK(bottom < 0);
+        CHECK(top > 228);
+        CHECK(top < 266);
+        CHECK(widest < 72);
+        std::array<bool, 4> quadrants{};
+        for (auto p : water.positions) {
+            p /= scale;
+            const float r = glm::length(Vec2(p));
+            if (p.z < 0) {
+                CHECK(std::abs(r - 76.f) < 4.f);
+                quadrants[(p.x > 0 ? 1 : 0) + (p.y > 0 ? 2 : 0)] = true;
+            }
+            if (p.z > 40 && p.z < 115)
+                CHECK(r > 50);
+        }
+        CHECK(std::ranges::all_of(quadrants, [](bool hit) { return hit; }));
+    }
 }

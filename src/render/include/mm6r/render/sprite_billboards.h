@@ -42,11 +42,13 @@ struct ActorFocus {
     assets::AttentionTrack* track = nullptr;
     double gestureSeconds = -1; // time from the start of the line, independent of speech length
     Hands hands = Hands::Palms;
-    double offeredFor = 1; // duration of the preceding offer when a fist opens
+    double offeredFor = 1;  // duration of the preceding offer when a fist opens
+    double lowerAfter = -1; // duration of the wet palm gesture before the reply
     assets::FeatherFlight* feather = nullptr;
     float draught = 0;
     assets::PalmDrops* drops = nullptr;  // same lifetime as track
     PrecipitationParticle counterDrop{}; // world space, independent of the hands
+    float stance = 0;                    // free hands in an ordinary conversation, eased by the room
 };
 
 // Where a ray from `eye` along `direction` (unit) meets an upright billboard
@@ -101,8 +103,14 @@ public:
     void addGround(const assets::MeshBatch& batch, const core::Image& tile);
 
     // Choose the level of detail from the player's eye once for all passes.
+    // Modern outdoor pools supply their splash rings for the same frame.
     void beginFrame(const Camera& camera, IVec2 viewport, bool models3D, bool culling,
-                    const assets::Atmosphere& air = {}, const ActorFocus& focus = {});
+                    const assets::Atmosphere& air = {}, const ActorFocus& focus = {},
+                    std::span<const Vec4> splashes = {});
+
+    // Before the pool draws, match its foam to the same picture and model as draw().
+    void fountainSplashes(IndoorLighting& lighting, std::span<const assets::SpritePlacement> sprites,
+                          const data::SpriteFrameTable& frames, double seconds);
 
     // Between Renderer::beginFrame and Renderer::endFrame, after the view
     // transform of the world view is set (IndoorScene::draw). `sectors` as in

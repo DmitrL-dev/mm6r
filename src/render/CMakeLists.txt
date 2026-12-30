@@ -51,6 +51,14 @@ foreach(group dome fire fireshadow gem imgui lacquer outline plasma portrait pre
     )
 endforeach()
 
+set(shader_dir ${PROJECT_SOURCE_DIR}/shaders/shadow)
+mm6r_add_shaders(mm6r_render
+    GROUP shadow_opaque
+    VARIANT opaque
+    VARYING ${shader_dir}/varying.def.sc
+    SHADERS ${shader_dir}/fs_shadow.sc
+)
+
 set(shader_dir ${PROJECT_SOURCE_DIR}/shaders/finish)
 mm6r_add_shaders(mm6r_render
     GROUP finish

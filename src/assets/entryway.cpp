@@ -1,3 +1,5 @@
+#include "mm6r/assets/entryway.h"
+
 #include "mm6r/assets/surface.h"
 
 #include <glm/common.hpp>
@@ -7,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <vector>
 
 namespace mm6r::assets {
 namespace {
@@ -21,6 +24,89 @@ Vec3 tile(const core::Image& image, u32 column, u32 row, float u, float v, Vec3 
     };
     const auto p = image.at(at(image.width(), column, u), at(image.height(), row, v));
     return {p.r, p.g, p.b};
+}
+
+// Bilinear within one painted quadrant. The neighbouring tile can be a
+// completely different material, even at the very last sample of a board.
+Vec3 swatch(const core::Image& image, u32 column, u32 row, float u, float v) {
+    const float s = column * (image.width() * .5f) + 2 + u * (image.width() * .5f - 5);
+    const float t = row * (image.height() * .5f) + 2 + v * (image.height() * .5f - 5);
+    const auto x = static_cast<u32>(s), y = static_cast<u32>(t);
+    const auto sample = [&](u32 i, u32 j) {
+        const auto p = image.at(i, j);
+        return Vec3(p.r, p.g, p.b);
+    };
+    return glm::mix(glm::mix(sample(x, y), sample(x + 1, y), s - x),
+                    glm::mix(sample(x, y + 1), sample(x + 1, y + 1), s - x), t - y);
+}
+
+struct FinishSample {
+    Vec3 colour;
+    float relief, roughness;
+};
+
+float mirror(float t) {
+    return 1 - std::abs(2 * glm::fract(t) - 1);
+}
+
+FinishSample plaster(const ArchitectureArt& art, float u, float v, bool back) {
+    // A lime wash softens the dark specks. Let the trowel marks affect
+    // colour, and the smaller pores break the light on the surface.
+    const auto wash = swatch(art.street, 1, 1, back ? u : mirror(u + .12f), back ? v : mirror(v + .37f));
+    const auto fine = swatch(art.detail, 1, 1, mirror(u + .35f), mirror(v + .09f));
+    const Vec3 lime(211, 186, 150);
+    const auto rgb = lime + .45f * (wash - lime) + .26f * (fine - Vec3(222, 201, 169));
+    const float pore = std::clamp((fine.g - 201) / 65, -1.f, 1.f);
+    return {rgb * (back ? .79f : 1.f), .055f * pore, .86f - .05f * pore};
+}
+
+FinishSample wood(const ArchitectureArt& art, float along, float across, RoomFinish finish) {
+    // Cut different lengths from the same stock. Blend the last part of
+    // each strip back into its start at the repeat along the grain.
+    const bool siding = finish == RoomFinish::Oak;
+    const bool joined = siding || finish == RoomFinish::Board;
+    const float count = siding ? 14.f : 12.f;
+    const float course = across * count + .23f;
+    const float plank = joined && course < count ? std::floor(course) : 0.f;
+    const float t = glm::fract(along + plank * .381966f);
+    const float depth = joined ? .04f + glm::fract(plank * .723f) * .78f + .15f * glm::fract(course)
+                               : .06f + .88f * mirror(across + .13f);
+    const auto stock = [&](float s) { return swatch(art.quarry, 0, 1, s, depth); };
+    Vec3 rgb = stock(.91f * t);
+    if (t < .09f)
+        rgb = glm::mix(stock(.91f + t), rgb, glm::smoothstep(0.f, .09f, t));
+    const float fibre = std::clamp((rgb.g - 102) * .021f, -1.f, 1.f);
+    const float edge = std::min(glm::fract(course), 1 - glm::fract(course));
+    const float joint = joined ? 1 - glm::smoothstep(.005f, .045f, edge) : 0.f;
+    const float stain = .95f + .1f * glm::fract(plank * .53f);
+    const Vec3 tint = siding ? Vec3(.84f, .64f, .51f) : Vec3(.99f, .89f, .77f);
+    const float wear = finish == RoomFinish::Board ? .59f : .71f;
+    return {(Vec3(133, 104, 81) * .24f + rgb * .76f) * tint * stain * (1 - .52f * joint),
+            fibre * .043f - joint * .32f, wear - fibre * .048f + joint * .14f};
+}
+
+FinishSample roomSample(RoomFinish finish, const ArchitectureArt& art, float u, float v) {
+    using enum RoomFinish;
+    if (finish == Plaster)
+        return plaster(art, u, v, false);
+    if (finish == Back) {
+        const float side = std::min(u, 1 - u), rail = std::min(v, 1 - v);
+        const float edge = std::min(side, rail) - .09f;
+        const bool frame = edge < 0;
+        auto p = frame ? wood(art, rail < side ? u : v, rail < side ? v : u, Beam) : plaster(art, u, v, true);
+        p.colour *= (frame ? .71f : 1.f) * (.74f + .26f * glm::smoothstep(0.f, .012f, std::abs(edge)));
+        p.relief += .48f * (1 - glm::smoothstep(-.008f, 0.f, edge));
+        return p;
+    }
+    if (finish == End) {
+        // Cross-cut ends of the shelves and sill show arcs of growth rings.
+        const auto pores = swatch(art.quarry, 0, 1, mirror(u), mirror(v));
+        const auto radius = glm::length(Vec2(mirror(u + .17f), mirror(v + .36f) * 1.6f));
+        const float ring = std::sin(181 * radius + .018f * pores.g);
+        return {Vec3(124, 92, 65) + .27f * (pores - Vec3(132, 102, 81)) + 12 * ring, .036f * ring,
+                .78f - .045f * ring};
+    }
+    return finish == Beam ? wood(art, v, u, finish) : wood(art, u, v, finish);
 }
 
 // Twelve lancets around a gilded rosette, with a second course of small
@@ -97,7 +183,61 @@ struct Frame {
 };
 } // namespace
 
+std::optional<RoomFinish> roomFinish(std::string_view key) {
+    if (key == "#room-service")
+        return RoomFinish::Back;
+    if (key == "#room-lime" || key == "#room-wall")
+        return RoomFinish::Plaster;
+    if (key == "#room-oak")
+        return RoomFinish::Oak;
+    if (key == "#room-beam")
+        return RoomFinish::Beam;
+    if (key == "#room-board")
+        return RoomFinish::Board;
+    if (key == "#room-end")
+        return RoomFinish::End;
+    return std::nullopt;
+}
+
+RoomMaps roomMaps(RoomFinish finish, const ArchitectureArt& art) {
+    using enum RoomFinish;
+    const auto painted = [](const core::Image& im) { return std::min(im.width(), im.height()) >= 32; };
+    if ((finish != Plaster && !painted(art.quarry)) ||
+        ((finish == Plaster || finish == Back) && (!painted(art.street) || !painted(art.detail))))
+        return {};
+    const u32 side = finish == Back || finish == Board ? 768
+                     : finish == Oak                   ? 512
+                     : finish == End                   ? 256
+                                                       : 384;
+    RoomMaps maps{core::Image(side, side), core::Image(side, side)};
+    std::vector<float> height(side * side);
+    const auto byte = [](float value) { return static_cast<u8>(std::clamp(value, 0.f, 255.f) + .5f); };
+    for (u32 y = 0; y < side; ++y) {
+        for (u32 x = 0; x < side; ++x) {
+            const auto p = roomSample(finish, art, (x + .5f) / side, (y + .5f) / side);
+            maps.colour.at(x, y) = {byte(p.colour.r), byte(p.colour.g), byte(p.colour.b), 255};
+            maps.material.at(x, y) = {128, 128, byte(p.roughness * 255), 1};
+            height[y * side + x] = p.relief;
+        }
+    }
+    // Relief is in world units. Sample around the repeat and keep its
+    // physical slope when the map has more texels than the BLV texture.
+    for (u32 y = 0; y < side; ++y) {
+        const u32 above = (y ? y - 1 : side - 1) * side, below = (y + 1 == side ? 0 : y + 1) * side;
+        for (u32 x = 0; x < side; ++x) {
+            const auto left = x ? x - 1 : side - 1, right = x + 1 == side ? 0 : x + 1;
+            const auto n = glm::normalize(Vec3(height[y * side + left] - height[y * side + right],
+                                               height[above + x] - height[below + x], 512.f / side));
+            auto& m = maps.material.at(x, y);
+            m.r = byte(128 + n.x * 127);
+            m.g = byte(128 + n.y * 127);
+        }
+    }
+    return maps;
+}
+
 core::Image roomTexture(std::string_view key, const ArchitectureArt& art) {
+    key = classicRoomKey(key);
     constexpr std::array<std::string_view, 12> keys{
         "#room-floor",  "#room-wall",    "#room-ceiling", "#room-beam",  "#room-stone", "#room-door",
         "#room-window", "#room-service", "#room-oak",     "#room-vault", "#room-lime",  "#room-rose"};

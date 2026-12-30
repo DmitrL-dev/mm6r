@@ -2,6 +2,7 @@
 
 #include <doctest/doctest.h>
 #include <glm/geometric.hpp>
+#include <glm/matrix.hpp>
 
 #include <algorithm>
 #include <array>
@@ -126,6 +127,118 @@ TEST_CASE("Elementals: moving waves, reaching attacks and a continuous return to
         }
     }
 }
+// Cast from in front of the rib cage. Overlapping muscle shells can look
+// connected in profile but add two more skin crossings at the same height.
+int chestCrossings(const Actor& actor, float y, float z, const BonePalette* bones = nullptr) {
+    const auto& mesh = actor.surface;
+    const auto position = [&](u32 i) {
+        const auto b = actor.skin[i];
+        const Vec4 p(mesh.positions[i], 1);
+        const auto q = bones ? glm::mix((*bones)[b.first] * p, (*bones)[b.second] * p, b.blend) : p;
+        return Vec3(q) * (1000 / actor.rig.height);
+    };
+    int hits = 0;
+    for (std::size_t k = 0; k < mesh.indices.size(); k += 3) {
+        const auto i = mesh.indices[k];
+        const auto b = actor.skin[i];
+        if (b.first != Spine && b.first != LeftArm && b.first != RightArm)
+            continue;
+        if (b.metalness > 0 || b.roughness < .3f)
+            continue;
+        const auto p = position(i);
+        const auto u = position(mesh.indices[k + 1]) - p;
+        const auto v = position(mesh.indices[k + 2]) - p;
+        const float area = u.y * v.z - u.z * v.y;
+        if (std::abs(area) < 1e-5f)
+            continue;
+        const float s = ((y - p.y) * v.z - (z - p.z) * v.y) / area;
+        const float t = (u.y * (z - p.z) - u.z * (y - p.y)) / area;
+        if (s >= 0 && t >= 0 && s + t <= 1 && p.x + s * u.x + t * v.x > 0)
+            ++hits;
+    }
+    return hits;
+}
+
+TEST_CASE("Genies: a single layer of skin runs from the waist to both collarbones") {
+    for (u32 id = 12; id <= 14; ++id) {
+        const auto actor = elemental(id);
+        CAPTURE(id);
+        for (float y : {-64.3f, -27.6f, 35.2f, 68.7f}) {
+            CAPTURE(y);
+            for (float z = 523.7f; z < 748; z += 11) {
+                CAPTURE(z);
+                REQUIRE(chestCrossings(actor, y, z) == 1);
+            }
+        }
+    }
+}
+
+TEST_CASE("Genies: the deltoids stay joined to the chest through a strike and a cast") {
+    const auto actor = elemental(12);
+    for (const auto pose : {Pose::Standing, Pose::MeleeAttack, Pose::RangedAttack}) {
+        CAPTURE(static_cast<int>(pose));
+        auto bones = animate(actor.rig, pose, .5, 1);
+        const auto local = glm::inverse(bones[Spine]);
+        for (auto& bone : bones)
+            bone = local * bone;
+        for (float y : {-145.7f, -123.4f, -105.6f, 105.6f, 123.4f, 145.7f}) {
+            CAPTURE(y);
+            for (float z : {687.3f, 708.6f, 731.9f}) {
+                CAPTURE(z);
+                REQUIRE(chestCrossings(actor, y, z, &bones) == 1);
+            }
+        }
+    }
+}
+
+TEST_CASE("Genies: a cast opens three finger groups independently of the wrists") {
+    const auto actor = elemental(12);
+    const auto& rig = actor.rig;
+    const auto rest = animate(rig, Pose::Standing, .5, 1);
+    const auto casting = animate(rig, Pose::RangedAttack, .5, 1);
+    for (const Joint wrist : {LeftHand, RightHand}) {
+        CAPTURE(static_cast<int>(wrist));
+        std::array<bool, JointCount> opening{};
+        for (std::size_t i = 0; i < actor.skin.size(); ++i) {
+            const auto b = actor.skin[i];
+            if (b.first != wrist || b.second == wrist || b.blend < .99f)
+                continue;
+            const Vec4 tip(actor.surface.positions[i], 1);
+            const auto relativeHeight = [&](const BonePalette& pose) {
+                const auto point = glm::inverse(pose[wrist]) * (pose[b.second] * tip);
+                return (point.z - tip.z) / rig.height;
+            };
+            if (relativeHeight(casting) > relativeHeight(rest) + .007f)
+                opening[b.second] = true;
+        }
+        CHECK(std::ranges::count(opening, true) >= 3);
+    }
+}
+
+TEST_CASE("Genies: the smoke stays attached beneath the sash during a turn") {
+    for (u32 id = 12; id <= 14; ++id) {
+        const auto actor = elemental(id);
+        const auto& rig = actor.rig;
+        CAPTURE(id);
+        REQUIRE(actor.skin.size() < 65536);
+        for (const auto pose : {Pose::Standing, Pose::Walking, Pose::MeleeAttack, Pose::Hit}) {
+            const auto bones = animate(rig, pose, .48, 1);
+            const auto local = glm::inverse(bones[Pelvis]);
+            float top = 0;
+            for (std::size_t i = 0; i < actor.skin.size(); ++i) {
+                const auto b = actor.skin[i];
+                if (b.first != Tip)
+                    continue;
+                const Vec4 p(actor.surface.positions[i], 1);
+                const auto q = local * glm::mix(bones[b.first] * p, bones[b.second] * p, b.blend);
+                top = std::max(top, q.z / rig.height);
+            }
+            CHECK(top > .405f);
+            CHECK(top < .463f);
+        }
+    }
+}
+
 TEST_CASE("Air: the base of a revolving funnel remains centred as its strands turn") {
     for (u32 id = 0; id < 3; ++id) {
         CAPTURE(id);

@@ -37,6 +37,28 @@ TEST_CASE("partyBindings gives the portraits and bars of the party") {
     CHECK(get("party.0.present") == "<none>");
 }
 
+TEST_CASE("the gold hint and sparkle follow all three piles and disappear with the last coin") {
+    const auto file = std::filesystem::path(MM6R_UI_DIR) / "layouts" / "party.json";
+    std::ifstream in(file, std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    const auto layout = mm6r::ui::parseLayout(text, file.generic_string());
+    REQUIRE(layout);
+    for (const std::string pile : {"coinsm", "coinmid", "coinlg", ""}) {
+        CAPTURE(pile);
+        const mm6r::ui::Bindings show = [&](std::string_view path) {
+            return path == "hud.pile." + pile ? "1" : "";
+        };
+        int found = 0;
+        for (const auto& p : mm6r::ui::arrange(layout.value(), {0, 0}, {640, 480}, 1, show)) {
+            if (mm6r::ui::isGoldPile(*p.node)) {
+                CHECK(p.node->image == pile);
+                ++found;
+            }
+        }
+        CHECK(found == (pile.empty() ? 0 : 1));
+    }
+}
+
 TEST_CASE("alarmGem is the gem of the party's alarm at a face, clear for one not ready") {
     using mm6r::ui::alarmGem;
     CHECK(alarmGem(true, "safe") == "emerald");

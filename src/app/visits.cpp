@@ -2,6 +2,7 @@
 
 #include "mm6r/app/in_game.h"
 #include "mm6r/assets/surface.h"
+#include "mm6r/assets/waystation.h"
 #include "mm6r/core/log.h"
 #include "mm6r/game/party_motion.h"
 
@@ -18,6 +19,7 @@
 
 #include "counter_action.h"
 #include "local_weather.h"
+#include "visit_layout.h"
 
 namespace mm6r::app {
 namespace {
@@ -120,6 +122,18 @@ std::unique_ptr<render::MapViewLoad> Visits::load() {
     if (!m_invited && !m_pages.empty() && !stations.empty())
         m_guideTime = 9;
     return render::MapViewLoad::outdoor(catalog, *land, world.travelRules().edge, panels, stations, marks);
+}
+
+std::optional<Vec3> Visits::wagonExit(Vec3 feet) const {
+    // Classic saves and beacons predate the solid carriage. Saves round XYZ,
+    // so allow one unit on the roof (the steepest pitch is one in one).
+    const auto inside = feet + Vec3(0, 0, 1);
+    for (const auto& door : m_town.doors) {
+        if (door.model == kStation && door.safe &&
+            assets::insideWaystation({door.centre, door.outward, door.width, door.height}, inside))
+            return Vec3(Vec2(door.approach), feet.z);
+    }
+    return std::nullopt;
 }
 
 bool Visits::available() const {
@@ -274,10 +288,34 @@ bool Visits::open(std::size_t index, const data::House* native) {
         return false;
     resetInput();
     m_room = std::move(room);
+    m_play.silenceLoops(true);
+    doorSound(true);
     if (m_play.m_localWeather)
         m_play.m_localWeather->applyExposure(m_play, true);
     m_guideTime = 0;
     return true;
+}
+
+void Visits::doorSound(bool entering) {
+    constexpr int kDoor = 1;
+    auto* mixer = m_play.m_mixer;
+    // A native event has already queued the door and the keeper's line.
+    // Drain them at the threshold, before the world waits for the visit.
+    if (m_room->native) {
+        if (mixer)
+            mixer->stop(kDoor);
+        m_play.playTakenSounds();
+        return;
+    }
+    // The other doors have no map event. A rapid exit replaces the opening sound.
+    if (!mixer)
+        return;
+    if (!m_play.m_soundBank || mixer->soundVolume() <= 0) {
+        mixer->stop(kDoor);
+        return;
+    }
+    const auto id = rules::namedSound(m_play.m_soundRules, entering ? "enterHouse" : "leaveHouse");
+    (void)mixer->once(kDoor, m_play.m_soundBank->wave(id));
 }
 
 bool Visits::furnish(Room& room) {
@@ -289,10 +327,52 @@ bool Visits::furnish(Room& room) {
     }
     room.view = std::move(scene).value();
     room.collider = game::Collider::indoor(map.geometry, room.vertices, m_play.m_catalog->decorations(), {});
+    room.window = room.sideWindow();
     for (const auto& post : assets::furnishingObstacles(room.decor))
         room.collider.addCylinder(post.base, post.radius, post.height);
     room.clue = assets::furnishingClue(room.decor);
     return true;
+}
+
+render::RoomWindow Visits::Room::sideWindow() const {
+    const auto& map = plan.map.geometry;
+    const float depth = decor.size.y;
+    // Only the lower storey can illuminate the counter. An invisible
+    // horizontal lintel spans the aisle through a timber partition.
+    constexpr float deck = 352;
+    float partition = 0;
+    for (const auto& face : map.faces) {
+        const auto& b = face.bounds;
+        if (face.invisible() && b.minZ == b.maxZ && b.minZ > 0 && b.minZ < deck && b.minX < 0 && b.maxX > 0)
+            partition = std::max(partition, static_cast<float>(b.maxY));
+    }
+    const float top = map.sectors[1].bounds.maxZ;
+    render::RoomWindow result;
+    result.bounds = {depth, partition, top >= 2 * deck ? deck : top};
+    // Choose the largest apparent opening seen from inside the recess.
+    // Its posts leave 112 units either side of centre, 14 in front of
+    // the wall. In a wide room the nearest pane can be hidden entirely.
+    const Vec3 eye(0, depth + (keeper ? 62.f : -24.f), 150);
+    float best = 0;
+    for (const auto& face : map.faces) {
+        const auto& b = face.bounds;
+        if (face.texture != "#room-window" || b.minZ >= deck || b.minY < partition)
+            continue;
+        const float x = std::copysign(decor.size.x * .5f, static_cast<float>(b.minX));
+        const float end = keeper ? std::min<float>(b.maxY, eye.y - std::abs(x) * (76.f / 112.f)) : b.maxY;
+        if (end <= b.minY)
+            continue;
+        // Stop just inside the reveal, before the collision plane of the
+        // glass. Start past the invisible service target across the sill.
+        const Vec3 pane(x, (b.minY + end) * .5f, (b.minZ + b.maxZ) * .5f);
+        const Vec3 from = keeper ? eye + (pane - eye) * (84.f / (eye.y - pane.y)) : eye;
+        const float score = (end - b.minY) / glm::dot(pane - eye, pane - eye);
+        if (score > best && collider.clear(from, pane - Vec3(std::copysign(1.f, x), 0, 0))) {
+            best = score;
+            result.centre = pane;
+        }
+    }
+    return result;
 }
 
 bool Visits::looking() const {
@@ -338,11 +418,19 @@ void Visits::update(float seconds) {
         }
         return;
     }
+    if (m_play.m_mixer)
+        m_play.m_mixer->update();
     if (!inRoom())
         return;
     auto& room = *m_room;
     room.time += seconds;
     room.focus.seconds += seconds;
+    // Keep the transition in the room, independent of render passes and
+    // of the line clock. Staged actions have their own starting pose.
+    const bool staged =
+        m_node && (m_node->gesture != game::StoryGesture::None || m_node->look == game::StoryLook::Counter);
+    const float rate = m_node && !m_inspecting ? 1.88f : -2.78f;
+    room.focus.stance = staged ? 0.f : std::clamp(room.focus.stance + rate * seconds, 0.f, 1.f);
     if (m_play.m_localWeather)
         m_play.m_localWeather->atWindow(m_play, seconds, m_node && !m_inspecting);
     const auto& air = m_play.m_options.sky.atmosphere;
@@ -368,11 +456,33 @@ void Visits::update(float seconds) {
     auto motion = controls.motion();
     motion.fly = false;
     const auto area = game::indoorSurroundings(room.collider, movement);
-    for (int i = room.clock.advance(seconds); i > 0; --i)
+    const int steps = room.clock.advance(seconds);
+    Vec2 before(0);
+    for (int i = steps; i > 0; --i) {
+        before = Vec2(room.body.placement.position);
         (void)game::stepParty(room.body, motion, movement, room.clock.seconds(), area);
+    }
     if (room.body.placement.position.z < -movement.height) {
         room.body = {};
         room.body.placement = {room.plan.spawn, room.plan.yaw};
+        m_play.playFootsteps(std::nullopt, true);
+    } else if (m_play.m_mixer) {
+        // Test the last resolved step so reaching a wall stops the loop even
+        // on a slow frame. Between simulation ticks keep its playback position.
+        const auto& sounds = m_play.m_soundRules.steps;
+        if ((motion.forward == 0 && motion.strafe == 0) || !m_play.m_settings.walkSound ||
+            m_play.m_mixer->soundVolume() <= 0 || !(seconds > 0)) {
+            m_play.playFootsteps(std::nullopt, true);
+        } else if (steps > 0) {
+            const auto distance = glm::distance(Vec2(room.body.placement.position), before);
+            std::optional<std::uint32_t> footfall;
+            if (room.body.onGround && distance > 0 && distance >= sounds.least * room.clock.seconds() &&
+                sounds.wood) {
+                const auto run = motion.run && motion.forward > 0 ? sounds.run : 0;
+                footfall = static_cast<std::uint32_t>(static_cast<std::int64_t>(sounds.wood) + run);
+            }
+            m_play.playFootsteps(footfall, true);
+        }
     }
     camera.yaw = room.body.placement.yaw;
     camera.position = room.body.placement.position + Vec3(0, 0, movement.eyeHeight);
@@ -380,6 +490,54 @@ void Visits::update(float seconds) {
     const bool trigger = controls.takeTrigger();
     if (action || trigger)
         use(target(action ? pointed() : camera.forward()));
+}
+
+render::Camera Visits::Room::dialogueCamera(IVec2 viewport, const game::StoryNode& node,
+                                            bool inspecting) const {
+    // Keep the player's field of view and pose intact for the return.
+    auto shot = camera;
+    if (viewport.x <= 0 || viewport.y <= 0)
+        return shot;
+    const float aspect = static_cast<float>(viewport.x) / static_cast<float>(viewport.y);
+    Vec3 target;
+    float framing = .46f;
+    if (inspecting && clue) {
+        target = *clue;
+        shot.position = {0, std::clamp(target.y - 78, 74.f, decor.size.y - 89), target.z + 60};
+        shot.fieldOfView = .64f;
+        if (decor.prop == "coat") {
+            // Show the weighted hem as well as the cuff in every phase.
+            target.z = 114;
+            shot.fieldOfView = .94f;
+            framing = std::min(.54f, .84f / aspect);
+        }
+    } else if (node.gesture == game::StoryGesture::None && node.look == game::StoryLook::Counter &&
+               focus.to.mode == assets::Attention::Clue) {
+        // Pull back on narrow screens to keep both ends of the action visible.
+        target = focus.to.point;
+        shot.position = target + Vec3(7, -89, 67) * std::max(1.f, 1.60f / aspect);
+        shot.fieldOfView = .65f;
+        framing = .60f;
+    } else {
+        // Keep the same shot as the hands rise and settle. Tilt down to
+        // include the sill without moving the resident's gaze target.
+        const VisitLayout layout(viewport);
+        shot.position = portraitEye();
+        target = hostPosition() + Vec3(0, 0, 122);
+        framing = 1 - layout.cardLeft / layout.extent.x;
+        const float narrow = 1 - glm::smoothstep(1.34f, 1.65f, aspect);
+        shot.fieldOfView = .70f + narrow * .04f;
+        // Taller windows reveal more vertically while retaining the width of the hands.
+        if (layout.extent.y > VisitLayout::height) {
+            const float scale = layout.extent.y / VisitLayout::height;
+            shot.fieldOfView = 2 * std::atan(std::tan(shot.fieldOfView / 2) * scale);
+        }
+    }
+    const Vec3 delta = target - shot.position;
+    const float offset = std::atan(framing * aspect * std::tan(shot.fieldOfView / 2));
+    shot.yaw = std::atan2(delta.y, delta.x) - offset;
+    shot.pitch = std::atan2(delta.z, glm::length(Vec2(delta)));
+    return shot;
 }
 
 void Visits::paintScene(IVec2 viewport) {
@@ -391,46 +549,8 @@ void Visits::paintScene(IVec2 viewport) {
         return;
     }
     auto& room = *m_room;
-    auto camera = room.camera;
-    const float depth = room.decor.size.y;
-    const Vec3 host(0, depth + 62, 1);
-    if (m_node) {
-        // The subject is on the left side of the world view. Keep the
-        // player's actual field of view and pose intact for the return.
-        Vec3 focus = host + Vec3(0, 0, 149);
-        float framing = 0.46f;
-        camera.position = room.portraitEye();
-        camera.fieldOfView = 0.63f;
-        if (m_inspecting && room.clue) {
-            focus = *room.clue;
-            camera.position = {0, std::clamp(focus.y - 78, 74.0f, depth - 89), focus.z + 60};
-            camera.fieldOfView = 0.64f;
-            if (room.decor.prop == "coat") {
-                // Show the weighted hem as well as the cuff in every phase.
-                focus.z = 114;
-                camera.fieldOfView = .94f;
-                framing = std::min(.54f, .84f / m_play.m_aspect);
-            }
-        } else if (m_node->gesture != game::StoryGesture::None) {
-            // Hold both hands clear of the replies, including on 4:3 displays.
-            const float narrow = 1.f - glm::smoothstep(1.34f, 1.65f, m_play.m_aspect);
-            focus.z = host.z + 139;
-            camera.fieldOfView = 0.65f + narrow * 0.09f;
-            framing += narrow * 0.075f;
-        } else if (m_node->look == game::StoryLook::Counter &&
-                   room.focus.to.mode == assets::Attention::Clue) {
-            // On a narrow screen the replies take up a larger share of
-            // the picture. Pull back to keep both ends of the action visible.
-            focus = room.focus.to.point;
-            camera.position = focus + Vec3(7, -89, 67) * std::max(1.f, 1.60f / m_play.m_aspect);
-            camera.fieldOfView = 0.65f;
-            framing = 0.60f;
-        }
-        const Vec3 delta = focus - camera.position;
-        const float offset = std::atan(framing * m_play.m_aspect * std::tan(camera.fieldOfView / 2));
-        camera.yaw = std::atan2(delta.y, delta.x) - offset;
-        camera.pitch = std::atan2(delta.z, glm::length(Vec2(delta)));
-    }
+    const auto camera = m_node ? room.dialogueCamera(viewport, *m_node, m_inspecting) : room.camera;
+    const Vec3 host = room.hostPosition();
     if (room.keeper) {
         const Vec3 eye = (m_inspecting ? room.camera.position : camera.position) - host;
         const float yaw = std::clamp(std::atan2(eye.y, eye.x), -kHalfPi - 0.75f, -kHalfPi + 0.75f);
@@ -448,11 +568,14 @@ void Visits::paintScene(IVec2 viewport) {
     auto view = m_play.m_options;
     view.focus = room.focus;
     view.focus.track = &room.attention;
-    if (m_node && !m_inspecting && m_node->gesture != game::StoryGesture::None) {
-        view.focus.gestureSeconds = room.time - room.lineStart;
+    const double lineAge = room.time - room.lineStart;
+    // After a second even a drop released at head height has reached the floor.
+    const bool lowering = room.focus.lowerAfter >= 0 && lineAge < 1.;
+    if (m_node && !m_inspecting && (m_node->gesture != game::StoryGesture::None || lowering)) {
+        view.focus.gestureSeconds = lineAge;
         if (m_node->gesture == game::StoryGesture::RevealLeft)
             view.focus.feather = &room.feather;
-        else if (m_node->gesture == game::StoryGesture::WetLeft)
+        else if (m_node->gesture == game::StoryGesture::WetLeft || lowering)
             view.focus.drops = &room.drops;
     }
     view.mist = Vec4(0);
@@ -468,8 +591,9 @@ void Visits::paintScene(IVec2 viewport) {
     const float thunder = m_play.m_localWeather ? m_play.m_localWeather->thunderImpulse() : 0.f;
     view.room.clue = {room.damp, room.frost, across, std::max(thunder, pulse)};
     if (m_node && m_node->look == game::StoryLook::Counter) {
+        view.focus.stance = 0; // A new answer can be drawn before the next update.
         const auto cue = actionCue(m_node->foley);
-        const float age = static_cast<float>(room.time - room.lineStart);
+        const float age = static_cast<float>(lineAge);
         view.room.counter = counterMotion(cue, age);
         view.room.counter.w *= 1 + coinContacts(cue, age);
         if (cue == audio::Foley::Lid) {
@@ -481,6 +605,7 @@ void Visits::paintScene(IVec2 viewport) {
     }
     view.room.outside = {air.weather.x, air.weather.y, across, air.sun.z};
     view.room.glass = {room.damp, room.frost, air.events.x, room.decor.type == "Tavern" ? 1.0f : 0.0f};
+    view.room.admit(room.window, Vec2(-door.outward.y, door.outward.x), m_play.m_options.daylight, air);
     room.view->update(camera, m_play.m_aspect, hour, room.vertices, view);
     room.view->draw(camera, viewport, room.time, hour, view);
 }

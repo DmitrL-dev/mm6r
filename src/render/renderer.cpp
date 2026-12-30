@@ -420,8 +420,12 @@ void Renderer::beginFrame(u32 rgba) const {
     for (std::size_t n = 0; n < bars.size(); ++n) {
         const auto view = static_cast<bgfx::ViewId>(kFirstBarView + n);
         const auto& [x, y, w, h] = bars.at(n);
-        bgfx::setViewRect(view, static_cast<u16>(x), static_cast<u16>(y), static_cast<u16>(std::max(0, w)),
-                          static_cast<u16>(std::max(0, h)));
+        // bgfx rounds an empty view up to one pixel, clearing the first row or column.
+        if (w <= 0 || h <= 0) {
+            continue;
+        }
+        bgfx::setViewRect(view, static_cast<u16>(x), static_cast<u16>(y), static_cast<u16>(w),
+                          static_cast<u16>(h));
         bgfx::setViewClear(view, BGFX_CLEAR_COLOR, 0x000000FF, 1.0f, 0);
         bgfx::touch(view);
     }

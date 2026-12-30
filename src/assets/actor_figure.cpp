@@ -169,7 +169,11 @@ core::Image wardrobe(const core::Image& front, Vec3 skin, Vec3 hair, const Resid
                 const float u = static_cast<float>(i) / 164;
                 const float thread = fabric(1, 0, u, v);
                 const auto base = row ? hem * 0.36f + tint * 0.46f : cloth * 0.24f + tint * 0.77f;
-                const auto c = base * (0.68f + 0.28f * thread + 0.095f * grain());
+                // A close-fitting wool panel shows more of its nap than the
+                // coarse pattern in the source swatch, especially in sunlight.
+                const float dye = costume.style == Outfit::Resident ? .795f + .165f * thread + .05f * grain()
+                                                                    : .68f + .28f * thread + .095f * grain();
+                const auto c = base * dye;
                 result.at(i, 160 + row * 176 + j) = {byte(c.x), byte(c.y), byte(c.z), 255};
             }
         }
@@ -210,6 +214,11 @@ float ramp(float from, float to, float x) {
 
 float ridge(float t) {
     return 1 / (1 + t * t * (2 + t * t));
+}
+
+// One side of the fold is under tension and the other side falls away.
+float foldLip(float t) {
+    return ridge(t) - .68f * ridge(t + 1.22f);
 }
 
 // Wrist to fingertips in thousandths of standing height. The same profile
@@ -383,42 +392,43 @@ struct Figure {
             loft(material, bone, shape, sides);
     }
 
-    // Fan the base of the neck out into the shoulder line. The two
-    // sternocleidomastoids run obliquely from the sternum to behind the ear.
+    // The nape stays deep while the sides narrow between the clavicles
+    // and the angle of the jaw. Fit the clothing on this same surface.
     Vec3 neck(float t, float z) const {
-        const float r = skirt ? 0.0306f + 0.0013f * build : 0.0335f + 0.0019f * build;
-        const std::array<Section, 8> shape{{{0.784f, 0.034f, 0.052f, -0.003f},
-                                            {0.803f, 0.036f, 0.049f, -0.004f},
-                                            {0.817f, r + 0.003f, r + 0.009f, -0.003f},
-                                            {0.832f, r + 0.001f, r + 0.002f, -0.002f},
-                                            {0.848f, r - 0.0008f, r - 0.0006f, -0.001f},
-                                            {0.863f, r + 0.001f, r, 0},
-                                            {0.884f, r + 0.002f, r + 0.001f, 0.001f},
-                                            {0.904f, 0.034f, 0.031f, 0.002f}}};
+        const float r = skirt ? .0295f + .0013f * build : .0325f + .0019f * build;
+        const std::array<Section, 9> shape{{{.784f, .034f, .052f, -.003f},
+                                            {.803f, .036f, .049f, -.004f},
+                                            {.817f, r + .003f, r + .009f, -.003f},
+                                            {.827f, r + .001f, r + .0004f, -.0028f},
+                                            {.836f, r, r - .003f, -.0022f},
+                                            {.848f, r, r + .0003f, -.0007f},
+                                            {.862f, r + .001f, r + .0005f, .001f},
+                                            {.884f, r + .002f, r + .001f, .001f},
+                                            {.904f, .034f, .031f, .002f}}};
         const auto row = profile(shape, z);
         const float c = std::cos(t), s = std::sin(t);
-        const float muscle = ridge((c - 0.82f + 15 * (z - 0.82f)) / 0.19f) * ridge((z - 0.844f) / 0.044f);
         const float throat = ridge((z - 0.836f) / 0.007f) * ridge((1 - c) / 0.04f);
         const float clavicle = ridge((z - .804f - .011f * std::abs(s)) / .005f) * ramp(.04f, .81f, c);
-        const float rise = .0021f * muscle + .0018f * clavicle + (skirt ? .00064f : .0018f) * throat;
+        const float notch = ridge((z - .811f) / .009f) * ramp(.81f, 1.f, c);
+        const float rise = .0022f * clavicle - .0025f * notch + (skirt ? .0008f : .0018f) * throat;
         return {row.x + c * (row.depth + rise), s * (row.width + rise), z};
     }
 
-    // Leave the collar's fitting surface in place. Above its rim the paired
-    // tendons diverge, with a shallow hollow on the laryngeal side of each.
+    // The paired tendons diverge towards the ears. Sample the same relief
+    // under the fitted stand and inside the rolled edge of a gorget.
     Vec3 neckSkin(float t, float z) const {
         auto p = neck(t, z);
         const float c = std::cos(t), s = std::sin(t);
-        const float d = std::abs(t) - (.54f + 21 * (z - .823f));
-        const float edge = ramp(.822f, .837f, z) * ramp(.881f, .864f, z);
+        const float d = std::abs(t) - (.56f + 22 * (z - .823f));
+        const float edge = ramp(.810f, .830f, z) * ramp(.881f, .864f, z);
         const float relief =
-            .0017f * ridge(d / .24f) - .0013f * ridge((d + .29f) / .23f) - .0009f * ridge((d - .37f) / .29f);
+            .0025f * ridge(d / .30f) - .0011f * ridge((d + .37f) / .26f) - .001f * ridge((d - .43f) / .32f);
         p += Vec3(c, s, 0) * (edge * relief);
         // Tuck in above the thyroid cartilage, then turn the surface under
         // the mandible. Keep the moving chin free in front of this fold.
-        const float fold = ramp(.838f, .852f, z) * ramp(.865f, .854f, z);
-        const float reach = (skirt ? .011f : .008f) - .0016f * build;
-        p.x += ramp(.48f, .98f, c) * (reach * fold - .0017f * edge * ridge((z - .842f) / .006f));
+        const float fold = ramp(.841f, .853f, z) * ramp(.875f, .858f, z);
+        const float reach = (skirt ? .0105f : .0078f) - .001f * build;
+        p.x += ramp(.42f, .98f, c) * (reach * fold - .0016f * edge * ridge((z - .841f) / .006f));
         return p;
     }
 
@@ -427,9 +437,11 @@ struct Figure {
             const float t = kTurn * (u - 0.5f), z = 0.784f + 0.120f * v;
             // Mirrored half circumference in the first 24 skin columns.
             const Vec2 uv(1.5f + 20 * std::abs(2 * u - 1), 2.5f + 59 * v);
-            // Neck still parents Head in the rig. The fitted skin interpolates
-            // between chest and skull, freeing its palette slot for speech.
-            return Sample{neckSkin(t, z), uv / 512.f, {Spine, Head, ramp(0.797f, 0.886f, z), 0.66f, 0}};
+            // Carry the short underside of the chin with the skull through
+            // head turns. The Neck slot itself belongs to the speaking jaw.
+            const float under = ramp(.840f, .860f, z) * ramp(.16f, .95f, std::cos(t));
+            const float follow = glm::mix(ramp(.797f, .886f, z), 1.f, under);
+            return Sample{neckSkin(t, z), uv / 512.f, {Spine, Head, follow, .66f + .2f * under, 0}};
         });
         buildFace(actor, skirt, variant, skin, hair, art, tile);
         if (skirt && cut != Courier && cut != Mantle) {
@@ -508,6 +520,41 @@ struct Figure {
         });
     }
 
+    // Carry the shoulder seam over the collarbone before it falls away
+    // down the arm. Rigid shells keep the clearance of the padded cut.
+    float shoulderDrop(float y) const {
+        const float side = std::abs(y);
+        const float slope = (skirt ? .009f : .007f) * ramp(.045f, .125f, side);
+        if (style != Outfit::Resident)
+            return slope;
+        return slope - ramp(.031f, .060f, side) * (.006f - .002f * ramp(.075f, .117f, side));
+    }
+
+    float shirtFolds(float c, float s, float z) const {
+        if (style != Outfit::Resident || z < .62f || z > .81f || c <= 0)
+            return 0;
+        const float side = std::abs(s);
+        const float bias = handed * s;
+        // A pair of converging creases above the armpit. The fitted
+        // bodice takes most of the load off the linen underneath.
+        const float dart = z - .730f + .058f * (side - .80f) - .007f * bias;
+        const float pull = ramp(.22f, .71f, side) * ramp(.06f, .55f, c) *
+                           (.0047f * foldLip(dart / .011f) +
+                            .0032f * foldLip((dart - .023f + .028f * (.8f - side)) / .010f));
+        float depth = (cut == Bodice ? .42f : fullSleeve ? 1.f : .83f) * pull;
+        if (cut == Courier) {
+            // The weight of the bag presses a channel into the coat.
+            const float across = bias - std::sin(1.91f * (z - .539f) / .28f - .91f);
+            depth += .0027f * ridge((across + .21f) / .12f) - .0034f * ridge(across / .16f);
+        } else if (cut == Bodice || cut == Doublet) {
+            // Gather the central linen into the shorter collar seam.
+            const float spread = .076f + .9f * (.79f - z);
+            const float seam = side - spread + .025f * bias;
+            depth += .0032f * foldLip(seam / .091f) * ramp(.695f, .765f, z);
+        }
+        return depth * ramp(.62f, .69f, z) * ramp(.805f, .777f, z) * ramp(0, .25f, c);
+    }
+
     // Sample the same chest profile for the shirt, fitted panels and straps.
     Vec3 chest(float t, float z, float ease = 0) const {
         const float waist = (skirt ? 0.071f : 0.082f) + build * 0.012f;
@@ -543,14 +590,21 @@ struct Figure {
         const float crease = slack * (ridge((z - 0.565f) / 0.069f) * tuck + pleat + pinch);
         const float bust =
             skirt ? 0.006f * ridge((std::abs(s) - 0.46f) / 0.46f) * ridge((z - 0.713f) / 0.035f) : 0;
-        const float opening = (skirt ? 0.021f : 0.014f) * ramp(0.28f, 1.0f, c) * ramp(0.765f, 0.82f, z);
-        Vec3 p{row.x + c * (row.depth + crease) + ramp(0, 1, c) * bust, s * (row.width + crease),
-               z - opening + 0.002f * handed * s * ramp(0.70f, 0.784f, z)};
+        const float notch = cut == Bodice && c > 0 ? .005f * ridge(s / .27f) : 0;
+        const float opening =
+            ((skirt ? 0.021f : 0.014f) + notch) * ramp(0.28f, 1.0f, c) * ramp(0.765f, 0.82f, z);
+        Vec3 p{row.x + c * (row.depth + crease) + ramp(0, 1, c) * bust + shirtFolds(c, s, z),
+               s * (row.width + crease), z - opening + 0.002f * handed * s * ramp(0.70f, 0.784f, z)};
+        // Cloth stretched across the collarbones dips just below them.
+        const float clavicle = z - .774f - .014f * ramp(.01f, .072f, std::abs(p.y));
+        p.x += ramp(.1f, .65f, c) *
+               (.0024f * ridge(clavicle / .011f) - .0018f * ridge((clavicle + .014f) / .013f));
         const float neckline = ramp(0.781f, 0.820f, z);
         if (neckline > 0) {
             const auto seam = neck(t, p.z) + Vec3(c, s, 0) * 0.00145f;
             p = glm::mix(p, seam, neckline * neckline);
         }
+        p.z -= shoulderDrop(p.y) * ramp(.721f, .783f, z);
         return p + Vec3(c, s, 0) * ease;
     }
 
@@ -562,6 +616,10 @@ struct Figure {
             return (laced ? 0.14f : 0.039f) + 0.056f * v + 0.58f * std::pow(v, 5.0f);
         };
         const auto edge = [&](float u, float v, float ease) {
+            // Turn both the binding and its piping under the linen facing
+            // before they reach the top of the shirt.
+            if (laced)
+                return chest(u, .538f + v * .281f, glm::mix(ease, -.001f, ramp(.90f, .97f, v)));
             return chest(u, 0.538f + v * 0.281f, ease * (1 - ramp(0.958f, 1.0f, v)));
         };
         for (float side : {-1.0f, 1.0f}) {
@@ -577,7 +635,7 @@ struct Figure {
                 return edge(side * (gap(v) + 0.055f) + 0.105f * (u - 0.5f), v,
                             0.005f + 0.002f * std::sin(kTurn * 0.5f * u));
             });
-            panel(Brass, 2, 32, [&](float u, float v) {
+            panel(style == Outfit::Resident ? Leather : Brass, 2, 32, [&](float u, float v) {
                 return edge(side * (gap(v) + 0.096f) + 0.018f * (u - 0.5f), v, 0.007f);
             });
         }
@@ -585,7 +643,7 @@ struct Figure {
             const float start = 0.092f + 0.127f * i;
             for (float side : {-1.0f, 1.0f}) {
                 const auto p = edge(side * (gap(start) + 0.042f), start, 0.008f);
-                oval(Brass, Spine, p, {0.0033f, 0.0045f, 0.0045f}, 10);
+                oval(style == Outfit::Resident ? Dark : Brass, Spine, p, {0.0033f, 0.0045f, 0.0045f}, 10);
                 if (!laced || i == 5)
                     continue;
                 panel(Linen, 9, 4, [&](float u, float v) {
@@ -624,7 +682,8 @@ struct Figure {
             const float width = (skirt ? 0.141f : 0.151f) + 0.007f * build;
             const float w = width - (width - 0.047f) * sweep * sweep * sweep * sweep;
             const float y = std::abs(s * w);
-            const float shoulder = .007f * ridge((y - .112f) / .028f) - .008f * ridge((y - .069f) / .026f);
+            const float shoulder =
+                .003f * ridge((y - .112f) / .028f) - .005f * ridge((y - .069f) / .026f) - shoulderDrop(y);
             const float top = .821f - .014f * ramp(.17f, 1, c);
             // Keep the back inside the resting depth used by the fall animation.
             const float d = 0.101f - 0.055f * sweep * sweep - 0.015f * std::max(0.0f, -c) * (1 - v);
@@ -645,25 +704,54 @@ struct Figure {
 
     void baldric() {
         const auto strap = [&](float u, float v, float raise) {
-            const float t = handed * (1.91f * v - 0.91f) + 0.284f * (u - 0.5f);
-            return chest(t, 0.539f + 0.28f * v, raise * (1 - ramp(0.935f, 1.0f, v)));
+            // Cross the shoulder, then tuck the end into the back seam.
+            // The cross grain turns with the strap, including the buckle.
+            const float across = handed * (u - .5f);
+            const float t = handed * (1.91f * v - .91f + .284f * across);
+            const float z = .539f + .28f * v - .012f * across;
+            const auto front = chest(t, z, raise * (1 - ramp(.95f, 1, v)));
+            if (style != Outfit::Resident || v <= .69f)
+                return front;
+            const float y = handed * ((skirt ? .068f : .078f) + .008f * build + .025f * across);
+            const float arc = 2 * kTurn * std::max(0.f, v - .75f);
+            const float depth = (skirt ? .043f : .047f) + .004f * build - .021f * ramp(.93f, 1, v);
+            const Vec3 cap(-.002f + (depth + raise) * std::cos(arc), y,
+                           .759f + (.041f + raise) * std::sin(arc) - shoulderDrop(y) - .009f * across);
+            return glm::mix(front, cap, ramp(.69f, .82f, v));
         };
+        // Spend a few more of the same rows on the bend over the sleeve.
+        const auto along = [&](float v) { return style == Outfit::Resident ? v + .42f * v * (1 - v) : v; };
         panel(
             Leather, 10, 32,
-            [&](float u, float v) { return strap(u, v, 0.0035f + 0.0022f * std::sin(kTurn * 0.5f * u)); },
+            [&](float u, float v) {
+                v = along(v);
+                const float edge = ramp(.36f, .5f, std::abs(u - .5f));
+                const float keeper = .0016f * ridge((v - .57f) / .05f);
+                return strap(u, v, .005f + keeper - .0055f * edge);
+            },
             false, 8);
-        for (float line : {0.11f, 0.89f}) {
+        for (float line : {.13f, .87f}) {
             panel(Dark, 2, 32,
-                  [&](float u, float v) { return strap(line + 0.053f * (u - 0.5f), v, 0.0054f); });
+                  [&](float u, float v) { return strap(line + .037f * (u - .5f), along(v), .0054f); });
         }
-        for (float at : {0.47f, 0.57f}) {
-            panel(Brass, 9, 4, [&](float u, float v) {
-                return strap(1.13f * u - 0.065f, at + (v - 0.5f) * 0.025f,
-                             0.006f + 0.003f * std::sin(kTurn * 0.5f * v));
-            });
-        }
-        for (float at : {0.34f, 0.4f, 0.52f, 0.68f, 0.74f})
-            oval(Brass, Spine, strap(0.5f, at, 0.006f), {0.0035f, 0.004f, 0.004f}, 10);
+        // A single forged frame. Its pin reaches from the lower bar into
+        // the middle hole, with a spare setting on either side of it.
+        panel(
+            Steel, 24, 5,
+            [&](float u, float v) {
+                const float c = std::cos(kTurn * u), s = std::sin(kTurn * u);
+                const float r = .002f * std::cos(kTurn * v);
+                return strap(.5f + c * (.55f + .19f * s * s + 40 * r),
+                             .535f + s * (.041f + .014f * c * c + 3 * r),
+                             .007f + .0021f * std::sin(kTurn * v));
+            },
+            false, 1, 1, true);
+        panel(Steel, 4, 5, [&](float u, float v) {
+            return strap(.5f + .12f * (u - .5f), .493f + .044f * v,
+                         .0072f + .002f * std::sin(.5f * kTurn * u) - .002f * v * v);
+        });
+        for (float at : {.455f, .535f, .615f})
+            oval(Dark, Spine, strap(.5f, at, .0056f), {.0009f, .0018f, .0018f}, 6);
     }
 
     void limb(float s) {
@@ -885,9 +973,24 @@ struct Figure {
             const float slope = ramp(0.583f, 0.485f, z) * c * row.depth * 0.38f;
             // Thin the padding where it slides inside the shoulder shell.
             const float padding = covered ? 1 - 0.64f * ramp(0.721f, 0.777f, z) : 1;
-            return Vec3(row.x + c * (row.depth + folds) * padding,
-                        side * row.y + s * (row.width + folds) * padding,
-                        z + slope + side * handed * 0.002f * ramp(0.68f, 0.756f, z));
+            const float y = side * row.y + s * (row.width + folds) * padding;
+            const float cap = side * handed * .002f - shoulderDrop(y);
+            Vec3 p(row.x + c * (row.depth + folds) * padding, y, z + slope + cap * ramp(.721f, .783f, z));
+            if (style == Outfit::Resident && z > .65f) {
+                // Ease the cap over the armhole. A short gathered seam runs
+                // into two slanted compression folds below the deltoid.
+                const float across = side * s;
+                const float fullness = ridge((z - .767f) / .029f);
+                const float seam = across + .35f - 5.f * (z - .75f);
+                const float pinch = z - .736f + .026f * across + .004f * handed * side;
+                const float pleats =
+                    (.004f * foldLip(seam / .30f) + .0028f * foldLip((seam - .56f) / .34f)) * fullness;
+                const float tuck = .0037f * foldLip(pinch / .011f) +
+                                   .0027f * foldLip((pinch + .024f - .008f * across) / .013f);
+                p.x += c * (pleats + tuck + .0035f * fullness);
+                p.z += .0026f * ramp(.721f, .767f, z) * ramp(.045f, .073f, std::abs(y));
+            }
+            return p;
         };
         patch(28, 48, true, [&](float u, float v) {
             const float z = 0.479f + (covered ? 0.299f : 0.32f) * v;
@@ -928,30 +1031,36 @@ struct Figure {
     // and behind the neck at the top. The edges roll out at the slit.
     void collar() {
         const bool linen = cut == Bodice || cut == Mantle;
-        const auto cloth = linen ? Linen : cut == Doublet ? Hem : Leather;
-        const float rise = cut == Doublet ? 0.022f : cut == Mantle ? 0.024f : 0.014f;
+        const bool shirt = style == Outfit::Resident && cut == Bodice;
+        const auto cloth = linen ? Linen : cut == Doublet || style == Outfit::Resident ? Hem : Leather;
+        const float rise = cut == Doublet || cut == Mantle ? .024f : .020f;
         for (float side : {-1.0f, 1.0f}) {
             const auto fold = [&](float u, float v, float lift) {
                 const float span = side > 0 ? u : 1 - u;
-                const float gap = (cut == Doublet ? 0.19f : 0.53f) * v * v;
+                const float gap = (cut == Doublet ? .19f : shirt ? .64f : .43f) * v * v;
                 const float t = side * (0.5f * kTurn * span + (1 - span) * gap);
                 const float c = std::cos(t), s = std::sin(t);
                 const float throat = ramp(0.25f, 1.0f, c);
-                const float base = 0.810f - (linen ? 0.017f : 0.028f) * throat;
+                const float point = shirt ? .018f * ridge((span - .08f) / .105f) : 0;
+                const float base = .810f - (linen ? .017f : .028f) * throat - point;
                 const float top = ramp(0.36f, 1.0f, v);
-                const auto line = chest(t, base + (0.82f - base) * std::min(1.0f, v * 2));
-                const float z = line.z + rise * top * (1 - 0.59f * throat);
+                const auto line = chest(t, base + (.82f - base) * v * (2 - v));
+                const float z = line.z + rise * top * (1 - .42f * throat);
                 const float turn = ramp(0.82f, 1.0f, v);
-                const auto shoulder = glm::mix(line, neck(t, z), top);
+                const auto shoulder = glm::mix(line, neckSkin(t, z), top);
                 const float gather = 0.00084f * std::cos(9 * t + v) + 0.00056f * std::sin(6 * t - 5 * v);
-                const float roll = 0.0022f * std::sin(kTurn * 0.5f * v) + 0.002f * ridge(span * 18);
+                const float roll =
+                    (.0022f + .23f * point) * std::sin(kTurn * .5f * v) + .002f * ridge(span * 18);
+                const float facing = shirt ? .0065f * ramp(.29f, .65f, std::abs(s)) * ramp(.83f, .18f, v) : 0;
                 const float ease =
-                    0.0026f + roll + gather + lift - 0.006f * turn - 0.0035f * ramp(0.12f, 0, v);
+                    .003f + facing + roll + gather + lift - .005f * turn - .004f * ramp(.12f, 0, v);
                 return Vec3(shoulder.x + c * ease, shoulder.y + s * ease, z + 0.62f * gather - 0.001f * turn);
             };
             panel(cloth, 30, 14, [&](float u, float v) { return fold(u, v, 0); }, false, 0.68f, 2);
-            panel(linen ? Linen : Dark, 30, 2,
-                  [&](float u, float v) { return fold(u, 0.70f + 0.052f * v, 0.00062f); });
+            panel(linen ? Linen : Dark, 30, 2, [&](float u, float v) {
+                return fold(u, (shirt ? .14f : .70f) + .052f * v,
+                            .00062f + .0006f * std::sin(kTurn * .5f * v));
+            });
         }
         if (!linen)
             oval(Brass, Spine, chest(0, 0.803f, 0.0065f), {0.0025f, 0.0036f, 0.0036f}, 10);

@@ -6,9 +6,11 @@
 #include <array>
 #include <functional>
 #include <map>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace mm6r::assets {
@@ -57,8 +59,15 @@ void addDoorPanels(WorldMesh& mesh, std::span<const DoorPanel> doors);
 // Group whole terrain cells near entrances at the end of the index buffer.
 // Returns the number of paving indices. Zero leaves the original order intact.
 [[nodiscard]] u32 partitionPaving(const WorldMesh& mesh, const MeshBatch& batch, std::vector<u32>& indices);
+struct PavedGround {
+    std::set<std::pair<float, float>> cells; // northwest corners of the flat cells
+    [[nodiscard]] bool contains(Vec2 at) const;
+};
+
 // Mark exposed sides and corners on the upload copy of complete terrain cells.
-void markPavingEdges(std::span<WorldVertex> upload, std::span<const u32> paved);
+// Optionally retain the same cells for queries after the upload.
+void markPavingEdges(std::span<WorldVertex> upload, std::span<const u32> paved,
+                     PavedGround* ground = nullptr);
 // Mixed terrain keeps its original colour. Alpha carries the dirt coverage.
 [[nodiscard]] core::Image vergeSurfaceMap(const core::Image& base, const core::Image& dirt);
 
@@ -78,4 +87,16 @@ std::size_t addArchitecture(WorldMesh& mesh, std::span<const data::DlvDoor> door
                             const std::function<bool(std::string_view)>& window = {},
                             std::vector<std::array<Vec3, 3>>* solids = nullptr,
                             std::vector<std::array<Vec3, 3>>* shelters = nullptr);
+
+// Only walls drawn with StreetFinish::Timber have the matching painted joints.
+// Added entrance panels have yet to be drawn when the trim is built.
+struct TimberWalls {
+    std::function<bool(std::string_view)> matches;
+    std::span<const DoorPanel> entrances{};
+    std::span<const u8> heights{};
+};
+std::size_t addArchitecture(WorldMesh& mesh, std::span<const data::DlvDoor> doors,
+                            const std::function<bool(std::string_view)>& window,
+                            std::vector<std::array<Vec3, 3>>* solids,
+                            std::vector<std::array<Vec3, 3>>* shelters, const TimberWalls& timber);
 } // namespace mm6r::assets

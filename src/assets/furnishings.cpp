@@ -327,7 +327,7 @@ class Interior {
         turned(Linen, p + Vec3(-1, -2.6f, h - 7), {{0, .3f}, {1, .9f}, {6, .7f}}, 6);
         rod(Coal, p + up * (h - 1), p + up * (h + 2), .45f);
     }
-    void bottle(Vec3 p, Finish m, float h) {
+    void bottle(Vec3 p, Finish m, float h, int sides = 16) {
         const auto mark = static_cast<u32>(std::abs(7 * p.x + 13 * p.y + 5 * p.z + 11 * h)) + room.seed;
         const float offset = noise(mark, 73);
         const bool jug = mark % 4 == 1, tall = mark % 4 == 2;
@@ -348,7 +348,7 @@ class Interior {
                 {h - 1.2f, neck + .7f},
                 {h, neck + .7f},
                 {h, 0}},
-               16);
+               sides);
         rod(Chestnut, p + up * h, p + up * (h + 1.6f), neck * .92f);
         if (mark % 3 == 0) {
             turned(mark % 2 == 0 ? Wine : Walnut, p,
@@ -833,92 +833,167 @@ class Interior {
             Skep,
             Crock,
             Weights,
-            Scrolls
+            Scrolls,
+            Washboard,
+            Ink,
+            Brushes,
+            Sandglass,
+            Rope,
+            Sack,
+            Loaf,
+            Apples
         };
         using Shelves = std::array<Goods, 4>;
         const auto supplies = [&]() -> Shelves {
             switch (use) {
             case Use::Inn:
-                return {Keg, Mug, Flask, Crock};
+                return {Keg, Mug, Loaf, Crock};
             case Use::Forge:
             case Use::Armoury:
                 return {Weights, Coffer, Mug, Tub};
             case Use::Treasury:
-                return {Coffer, Weights, Books, Scrolls};
+                return {Weights, Coffer, Ink, Books};
             case Use::Chapel:
             case Use::Archive:
-                return {Books, Flask, Scrolls, Books};
+                return {Books, Flask, Sandglass, Scrolls};
             case Use::School:
                 return {Drum, Mug, Books, Scrolls};
             case Use::Stable:
-                return {Tub, Keg, Towels, Mug};
+                return {Tub, Keg, Rope, Sack};
             case Use::Dock:
                 return {Floats, Keg, Mug, Scrolls};
             case Use::Shop:
-                return {Crock, Weights, Flask, Coffer};
+                return {Crock, Weights, Sack, Coffer};
             default:
-                if (noise(room.seed, 25) > 0)
+                switch (room.seed % 4) {
+                case 0:
                     return {Thread, Flask, Books, Coffer};
-                return {Towels, Mug, Crock, Books};
+                case 1:
+                    return {Loaf, Mug, Crock, Books};
+                case 2:
+                    return {Coffer, Sack, Apples, Flask};
+                default:
+                    return {Towels, Tub, Thread, Mug};
+                }
             }
         }();
         const auto& id = room.specimen;
         auto goods = supplies;
-        if (id == "thaw.switch" || id == "last_post.watch")
+        if (id == "thaw.switch")
             goods = {Shutter, Scrolls, Reflector, Books};
         else if (id == "thaw.kiln")
-            goods = {Glass, Mug, Flask, Glass};
+            goods = {Glass, Mug, Flask, Crock};
         else if (id == "last_post.washer")
-            goods = {Tub, Towels, Towels, Thread};
-        else if (id == "thaw.pilot" || id == "neighbours.chart" || id == "neighbours.lasso")
-            goods = {Floats, Scrolls, Keg, Floats};
+            goods = {Tub, Towels, Washboard, Thread};
+        else if (id == "thaw.pilot" || id == "neighbours.lasso")
+            goods = {Floats, Scrolls, Rope, Keg};
+        else if (id == "last_post.watch" || id == "last_post.bell")
+            goods = {Rope, Flask, Shutter, Mug};
+        else if (id == "last_post.grain" || id == "neighbours.spice")
+            goods = {Sack, Crock, Weights, Mug};
+        else if (id == "last_post.sand" || id == "neighbours.hour")
+            goods = {Sandglass, Scrolls, Flask, Coffer};
+        else if (id == "last_post.orchard")
+            goods = {Apples, Crock, Tub, Sack};
+        else if (id == "last_post.oven" || id == "neighbours.crumb")
+            goods = {Loaf, Mug, Sack, Eggs};
+        else if (id == "neighbours.paint")
+            goods = {Brushes, Crock, Reflector, Flask};
         else if (id == "neighbours.luck")
             goods = {Eggs, Thread, Mug, Coffer};
         else if (id == "neighbours.mirror" || id == "last_post.stitch" || id == "neighbours.moth")
-            goods = {Reflector, Thread, Thread, Towels};
+            goods = {Reflector, Coffer, Thread, Towels};
         else if (id == "neighbours.drum")
-            goods = {Drum, Tub, Mug, Drum};
+            goods = {Drum, Tub, Mug, Rope};
         else if (id == "neighbours.swarm")
-            goods = {Skep, Crock, Books, Crock};
-        else if (id == "neighbours.storm" || id == "neighbours.spice")
-            goods = {Crock, Towels, Flask, Crock};
+            goods = {Skep, Crock, Books, Mug};
+        else if (id == "neighbours.storm")
+            goods = {Crock, Towels, Flask, Mug};
         else if (id == "last_post.glass" || id == "thaw.echo")
             goods = {Reflector, Scrolls, Books, Glass};
-        else if (id == "neighbours.chalk" || id == "last_post.runner")
-            goods = {Scrolls, Books, Flask, Scrolls};
+        else if (id == "neighbours.chalk" || id == "last_post.runner" || id == "neighbours.chart")
+            goods = {Ink, Books, Scrolls, Coffer};
 
         const auto placeGoods = [&](Goods piece, Vec3 p, u32 key) {
             const auto trim = noise(room.seed, key) < 0 ? Wine : Teal;
             switch (piece) {
             case Books:
-                for (int j = 0; j < 3; ++j)
-                    book(p + Vec3(j == 1 ? 2 : 0, 0, j * 8.f), j == 1 ? Leather : trim);
+                for (int j = -1; j <= 1; ++j) {
+                    const auto binding = j == 0 ? Leather : j < 0 ? trim : Walnut;
+                    const float h = 31 - j * 5 + 5 * noise(room.seed, key + j);
+                    const auto q = p + Vec3(9 * j, -10 + j * j, 0);
+                    block(Label, q + Vec3(0, 11, h / 2), {6, 20, h - 2});
+                    for (float x : {-3.5f, 3.5f})
+                        block(binding, q + Vec3(x, 11, h / 2), {1, 22, h});
+                    rod(binding, q, q + up * h, 4, 8);
+                    for (float z : {4.f, h - 6})
+                        turned(Brass, q, {{z, 4.25f}, {z + 1.3f, 4.25f}}, 8);
+                }
                 break;
             case Flask:
-                bottle(p, Glaze, 34 + 9 * noise(key, room.seed));
+                bottle(p, Glaze, 34 + 9 * noise(key, room.seed), 10);
                 break;
             case Mug:
                 cup(p);
                 break;
             case Keg:
-                barrel(p, 12);
+                turned(Chestnut, p, {{0, 11}, {14, 13}, {28, 11}, {29, 10}, {29, 0}}, 10);
+                for (float z : {3.f, 23.f})
+                    turned(Iron, p, {{z, 11}, {z, 12}, {z + 2, 12}, {z + 2, 11}}, 10);
+                rod(Oak, p + Vec3(0, -11, 9), p + Vec3(0, -15, 9), 2.5f, 7);
+                rod(Brass, p + Vec3(0, -14, 10), p + Vec3(0, -14, 14), 1, 6);
                 break;
-            case Coffer:
-                block(Chestnut, p + up * 12.f, {26, 24, 24});
-                beam(Oak, p + Vec3(-14, 0, 25), p + Vec3(14, 0, 25), 26, 3);
-                block(Brass, p + Vec3(0, -12.5f, 20), {5, 1.5f, 8});
-                break;
-            case Towels:
-                for (int j = 0; j < 4; ++j) {
-                    const auto q = p + Vec3(j % 2, 0, 3 + j * 6);
-                    beam(j == 1 ? trim : Linen, q - Vec3(13, 0, 0), q + Vec3(13, 0, 0), 23, 6);
-                    block(j == 1 ? Linen : trim, q + Vec3(-7, -11.6f, 0), {2, .4f, 4});
+            case Coffer: {
+                beam(Chestnut, p + Vec3(-13, 0, 9), p + Vec3(13, 0, 9), 22, 18);
+                const auto lid = p + up * 14.f;
+                turned(Oak, lid, {{-14, 0}, {-14, 10}, {-13, 11.5f}, {13, 11.5f}, {14, 10}, {14, 0}}, 12,
+                       {1, 0, 0});
+                for (float x : {-9.f, 9.f}) {
+                    block(Iron, p + Vec3(x, -11, 8), {2.5f, 1, 16});
+                    turned(Iron, lid, {{x - 1.25f, 12}, {x + 1.25f, 12}}, 12, {1, 0, 0});
                 }
+                block(Brass, p + Vec3(0, -11.8f, 13), {6, 1.4f, 9});
+                rod(Coal, p + Vec3(0, -12, 14), p + Vec3(0, -13, 14), 1.2f, 6);
+                break;
+            }
+            case Towels:
+                roll(p + Vec3(-7, -13, 7), Linen, trim, 7, 26);
+                roll(p + Vec3(7, -11, 7), trim, Linen, 7, 25);
+                roll(p + Vec3(0, -14, 18), Linen, trim, 6, 26);
                 break;
             case Tub:
                 turned(Oak, p, {{0, 10}, {18, 14}, {18, 12}, {2, 9}, {2, 0}});
                 for (float h : {4.f, 15.f})
                     turned(Iron, p, {{h - 1, 10.5f + h * .22f}, {h + 1, 11 + h * .22f}});
+                if (id == "last_post.washer") {
+                    // The cloth passes over the rim and falls towards the viewer.
+                    const auto drape = [&](float u, float v) {
+                        const float x = (u - .5f) * 13;
+                        const float fold = std::sin(15 * u + v);
+                        const float r =
+                            std::clamp(std::min(12 + 13 * v, 15.3f - 30 * (v - .5f)), 8.6f, 15.3f);
+                        return p + Vec3(x, -std::sqrt(r * r - x * x) + .45f * fold,
+                                        5 + 15 * std::sin(v * kTurn * .5f) + .8f * fold);
+                    };
+                    sheet(Linen, 8, 8, drape);
+                    sheet(trim, 8, 1,
+                          [&](float u, float v) { return drape(u, .045f + .05f * v) + front * .25f; });
+                }
+                break;
+            case Washboard:
+                // Sloping copper ribs, two stiles, an open grip and a cake of soap.
+                for (float s : {-1.f, 1.f})
+                    beam(Oak, p + Vec3(11 * s, -6, .65f), p + Vec3(11 * s, 6, 41), 4, 4);
+                for (int i = 0; i < 8; ++i) {
+                    const auto q = p + Vec3(0, -5 + i, 5 + 3.4f * i);
+                    rod(Copper, q - Vec3(10, 0, 0), q + Vec3(10, 0, 0), 1.85f, 6);
+                }
+                for (float z : {2.f, 31.f, 39.f})
+                    beam(Chestnut, p + Vec3(-11, .3f * z - 6, z), p + Vec3(11, .3f * z - 6, z), 4.4f, 4);
+                // Brace the tilted board against a rear foot below the grip.
+                beam(Walnut, p + Vec3(-9, 12, 1.5f), p + Vec3(9, 12, 1.5f), 4, 3);
+                beam(Walnut, p + Vec3(0, 12, 2), p + Vec3(0, 4, 31), 3, 3);
+                beam(Linen, p + Vec3(-12, -12, 2.25f), p + Vec3(1, -12, 2.25f), 7, 4.5f);
                 break;
             case Thread:
                 for (float s : {-1.f, 1.f}) {
@@ -1009,43 +1084,127 @@ class Interior {
             case Scrolls:
                 for (float s : {-1.f, 1.f}) {
                     const auto q = p + Vec3(6 * s, 1, 0);
-                    rod(Linen, q, q + up * (30 + 5 * s), 5);
-                    rod(trim, q + up * 11.f, q + up * 15.f, 5.3f);
+                    const float h = 30 + 5 * s;
+                    turned(Linen, q, {{0, 5}, {h, 5}, {h, 4}, {h - 5, 4}, {h - 5, 0}}, 9);
+                    turned(trim, q, {{11, 5.25f}, {15, 5.25f}}, 9);
+                    rod(Wine, q + Vec3(0, -5, 13), q + Vec3(0, -6, 13), 2.8f, 7);
+                }
+                break;
+            case Ink: {
+                const auto q = p + Vec3(-4, 0, 0);
+                turned(Glaze, q, {{0, 8}, {3, 9}, {9, 8}, {12, 4}, {14, 4}, {15, 5}, {15, 0}}, 10);
+                turned(Brass, q, {{12, 4.5f}, {14, 4.5f}}, 10);
+                const auto feather = [&](float t, float w = 0) {
+                    return q + Vec3(2 + 14 * t * t + w, -.4f * std::abs(w), 17 + 25 * t - w * .5f);
+                };
+                rod(Oak, q + up * 14.f, feather(.55f), .7f, 6);
+                rod(Oak, feather(.55f), feather(1), .45f, 6);
+                for (float s : {-1.f, 1.f}) {
+                    for (int i = 0; i < 5; ++i) {
+                        const float t = i * .16f, w = s * (5 - std::abs(i - 2));
+                        const auto a = feather(t), b = feather(t + .1f, w);
+                        const auto c = feather(t + .31f, w * .9f), d = feather(t + .16f);
+                        if (s < 0)
+                            quad(Linen, d, c, b, a);
+                        else
+                            quad(Label, a, b, c, d);
+                    }
+                }
+                break;
+            }
+            case Brushes:
+                turned(Copper, p, {{0, 7}, {3, 8}, {17, 9}, {18, 10}, {19, 9}, {19, 8}, {4, 7}, {4, 0}}, 10);
+                for (int j = -1; j <= 1; ++j) {
+                    const auto q = p + Vec3(0, 3 * j, 6);
+                    const auto d = glm::normalize(Vec3(.32f * j, 0, 1));
+                    const float h = 27 - 7 * j * j;
+                    rod(Oak, q, q + d * h, 1.1f, 6);
+                    turned(Brass, q, {{h - 1, 1.3f}, {h + 3, 2.7f}}, 6, d);
+                    turned(j < 0   ? Wine
+                           : j > 0 ? Teal
+                                   : Linen,
+                           q, {{h + 3, 2.7f}, {h + 6, 3.2f}, {h + 10, 0}}, 7, d);
+                }
+                break;
+            case Sandglass:
+                for (float z : {0.f, 35.f})
+                    turned(Walnut, p + up * z, {{0, 0}, {0, 13}, {3, 13}, {4, 11}, {4, 0}}, 10);
+                for (float x : {-11.f, 11.f})
+                    rod(Brass, p + Vec3(x, 0, 3), p + Vec3(x, 0, 36), 1.25f, 6);
+                turned(Ice, p, {{4, 6}, {7, 9}, {11, 8}, {19, 1.4f}, {21, 1.4f}, {28, 8}, {32, 9}, {35, 6}},
+                       10);
+                turned(Label, p, {{4, 6.3f}, {7, 9.25f}, {10, 8.5f}}, 10);
+                turned(Brass, p, {{18, 2.6f}, {22, 2.6f}}, 8);
+                break;
+            case Rope: {
+                // A hank hanging from its own table peg, lashed at the crown.
+                beam(Walnut, p + Vec3(-13, 0, 2), p + Vec3(13, 0, 2), 17, 4);
+                block(Oak, p + Vec3(0, 5, 19), {5, 4, 30});
+                rod(Oak, p + Vec3(0, 4, 25), p + Vec3(0, -8, 25), 1.7f, 6);
+                const auto q = p + up * 18.f;
+                for (float r : {7.8f, 12.f})
+                    turned(Label, q, {{-2, r - 2}, {-2, r + 2}, {3, r + 2}, {5, r}, {3, r - 2}, {-2, r - 2}},
+                           14, front);
+                block(trim, q + Vec3(0, -1.5f, 10), {4, 8, 9});
+                stringOf(Label, {q + Vec3(3, -4, 11), q + Vec3(9, -7, -7), p + Vec3(14, -8, 1.2f)}, 1);
+                break;
+            }
+            case Sack:
+                turned(Label, p, {{0, 9}, {4, 12}, {14, 13}, {24, 11}, {30, 5}, {37, 10}, {38, 8}, {33, 0}},
+                       11);
+                turned(trim, p, {{27, 8.5f}, {29, 7}, {31, 6.5f}}, 10);
+                stringOf(trim, {p + Vec3(-3, -11, 19), p + Vec3(0, -7, 29), p + Vec3(7, -10, 22)}, .95f);
+                break;
+            case Loaf:
+                turned(Oak, p, {{0, 11}, {3, 14}, {4, 12}, {3, 0}}, 10);
+                turned(Label, p, {{3, 9}, {7, 13}, {12, 12}, {17, 9}, {19, 6}, {20, 0}}, 12);
+                for (float x : {-6.f, 0.f, 6.f})
+                    rod(Linen, p + Vec3(x - 2, -10 + .07f * x * x, 14),
+                        p + Vec3(x + 1, -5, 19 - .05f * x * x), .85f, 5);
+                break;
+            case Apples:
+                turned(Glaze, p, {{0, 7}, {3, 9}, {9, 14}, {11, 14}, {11, 13}, {4, 8}, {4, 0}}, 10);
+                for (Vec3 d : {Vec3(-6, -3, 6), Vec3(6, -3, 6), Vec3(0, 6, 6), Vec3(0, 0, 15)}) {
+                    const auto q = p + d;
+                    turned(d.x > 0 ? Copper : Wine, q, {{0, 2}, {5, 5.7f}, {9, 5}, {11, 3}, {10, 0}}, 8);
+                    rod(Chestnut, q + up * 10.f, q + Vec3(1, 0, 14), .65f, 5);
                 }
                 break;
             }
         };
+        // Don't mirror a full set of tools in a room with no named resident.
+        const auto reserve = goods != supplies                    ? supplies
+                             : room.style == InteriorStyle::Wagon ? Shelves{Scrolls, Coffer, Sack, Books}
+                             : room.seed & 1                      ? Shelves{Tub, Towels, Crock, Mug}
+                                                                  : Shelves{Loaf, Sack, Apples, Keg};
         for (int side : {-1, 1}) {
+            shelfJoinery(side);
+            const auto& display = side > 0 ? goods : reserve;
             // Each centre can move one unit across. A piece reaches at most 15
             // sideways and the deepest books reach 15.5 on a 36-deep shelf.
             for (u32 i = 0; i < 4; ++i) {
                 const auto key = side > 0 ? i : i + 4;
                 const float x = side * 89 + (i % 2 ? 16 : -16) + 2 * noise(room.seed, key);
                 const Vec3 p(x, room.size.y + 118 + 3 * noise(key, room.seed), 106 + 51 * (i / 2));
-                placeGoods(side > 0 ? goods[i] : supplies[(i + 1 + room.seed % 3) % 4], p, key);
+                placeGoods(display[side > 0 ? i : (i + 1 + room.seed % 3) % 4], p, key);
             }
             // Fourteen units of headroom under the soffit.
             const Vec3 top(side * 89, room.size.y + 118, 208);
-            const auto first = side > 0 ? goods[0] : supplies[0];
+            const auto first = display[0];
             if (first == Glass || first == Eggs || first == Skep || first == Crock) {
                 for (float x : {-16.f, 16.f})
                     for (int j = 0; j < (x > 0 ? 2 : 3); ++j)
                         turned(first == Glass ? Ice : Glaze, top + Vec3(x, 0, 3 * j),
                                {{0, 8}, {5, 14}, {5, 12}, {2, 8}, {2, 0}}, 9);
             } else if (first == Tub || first == Thread || first == Reflector || first == Floats) {
-                for (int j = 0; j < 2; ++j)
-                    beam(j ? Linen : Teal, top + Vec3(-28, 0, 3 + 6 * j), top + Vec3(24, 0, 3 + 6 * j), 27,
-                         6);
-                for (float x : {-19.f, 15.f})
-                    block(Leather, top + Vec3(x, 0, 6.4f), {3, 28, 12.8f});
+                for (float x : {-22.f, 18.f})
+                    roll(top + Vec3(x, -12, 6), x < 0 ? Teal : Linen, Leather, 6, 26);
+                parcel(top + Vec3(-2, 0, 0), {25, 22, 11});
             } else {
                 const float sign = noise(room.seed, 13) < 0 ? 1.f : -1.f;
                 book(top + Vec3(-17 * sign, 0, 0), side > 0 ? Wine : Teal);
-                for (float x : {9.f, 22.f}) {
-                    const auto q = top + Vec3(x * sign, 0, 5.3f);
-                    rod(Linen, q - Vec3(0, 14, 0), q + Vec3(0, 13, 0), 5);
-                    rod(Leather, q - Vec3(0, 3, 0), q + Vec3(0, 1, 0), 5.3f);
-                }
+                for (float x : {9.f, 22.f})
+                    roll(top + Vec3(x * sign, -14, 5), Linen, Leather, 5, 27);
             }
         }
     }

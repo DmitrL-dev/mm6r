@@ -35,6 +35,20 @@ TEST_CASE("Waystation: fitted to the entrance, with ground contact and unobstruc
         const Vec3 foot(17280, -14640, 624);
         const auto across = glm::cross(up, outward);
         const DoorPanel panel{foot + up * 151.f, outward, 116, 218};
+        const Vec3 middle = foot - outward * 256.f;
+        CHECK(insideWaystation(panel, middle));
+        CHECK(insideWaystation(panel, middle + up * 363.f));
+        CHECK_FALSE(insideWaystation(panel, middle + up * 364.f));
+        CHECK_FALSE(insideWaystation(panel, middle - up));
+        CHECK_FALSE(insideWaystation(panel, foot));
+        CHECK_FALSE(insideWaystation(panel, foot + outward * 48.f + up * 26.f));
+        CHECK_FALSE(insideWaystation(panel, foot - outward * 509.f));
+        for (const float side : {-1.f, 1.f}) {
+            CHECK_FALSE(insideWaystation(panel, middle + across * (side * 137.f)));
+            const Vec3 slope = middle + across * (side * 118.f);
+            CHECK(insideWaystation(panel, slope + up * 311.f));
+            CHECK_FALSE(insideWaystation(panel, slope + up * 312.f));
+        }
         auto triangles = addWaystations(mesh, std::array{panel});
         REQUIRE_FALSE(triangles.empty());
         REQUIRE_FALSE(mesh.batches.empty());

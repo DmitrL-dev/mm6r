@@ -27,7 +27,13 @@
 
 Skinned meshes use separate vertex shaders with a palette of joint matrices for the world, sun shadows and fire shadows. The position and normal share the same linear blend. Reflections reuse that pose. Static surfaces get a generated tangent normal and roughness map. The lighting model uses a GGX microfacet distribution with Smith masking, Schlick Fresnel and a metalness workflow in linear light. Material properties inferred from colour are estimates. Water keeps its separate reflection and wave model.
 
+By day and at twilight, [`outdoorFill`](../../shaders/world/fs_world.sc) uses the sky’s [scattering model](../../shaders/common/sky.sh) to colour the diffuse light outdoors. At sunset a wall facing the sun gets warmer light than one facing away. The renderer also estimates how much sunlight the ground reflects onto the underside of an eave or a chin. Clouds and wet ground weaken this light. On a clear day there is less haze looking uphill. The map keeps its own fog profile.
+
 The main and mirrored cameras test each sprite against their own frustum without changing the list used for interaction. Sun shadows test the light's orthographic squares separately. A caster behind the eye or far along a grazing ray can still shade a visible surface. All passes use the same actor detail selected by projected rest height. Reduced meshes keep the bind skeleton, UV seams and joint weights.
+
+[`shadowCoverage`](../../src/render/shadow_cascades.cpp) skips a caster in the next coarser cascade if its bounding sphere fits inside the finer one with room for the shadow bias and filter. Casters near the edge can still appear in both.
+
+At map load, [`opaqueBitmap`](../../src/render/opaque_bitmap.h) checks all four texture levels from `BITMAPS.LOD`. For fully opaque terrain and building faces, the sun and moon shadow shader skips the texture lookup. Sprites, animations, colour-keyed textures and art pack replacements keep the alpha test.
 
 Architectural details attach to eligible static wall and roof edges at load time. Small trim inherits its face's sector and stays out of physics, door updates and event targeting. On outdoor maps, large rooftop additions supply a simple closed profile for flight and landing. The active view supplies those surfaces when modern graphics are enabled. The map's original faces and saved data remain unchanged.
 
@@ -73,6 +79,18 @@ Torches and campfires shed glowing embers into a rising plume. Drag slows each s
 
 One outdoor texture can cover an entire roof. For the `eaves` finish, `partitionRoof` assigns slate to slopes with `0.22 < normal.z < 0.96`, limestone to tall flared supports and timber to the remaining faces. [`IndoorScene`](../../src/render/indoor_scene.cpp) groups the triangles for the modern colour pass. Wireframe and depth passes keep the original indices. If `quarry.png` is unavailable, the renderer uses beams, roofing and masonry from the other atlases.
 
+On outdoor maps [`frameTimber`](../../src/assets/surface.cpp) aligns posts and braces with complete repeats of the `timber` finish on vertical walls. Mirrored UVs reverse the brace direction. Adjacent bays share a post. To fit the stone plinth to the terrain, the renderer samples ground height at both ends and the centre of the bay. It skips bays that would cover a recognised window, an original door or an added entrance.
+
+On a suitable triangular roof slope, `hipEave` joins the segments of the lower edge into a continuous eave. The rafter tails and brackets bear on the outer timber bays. A missing support or a break in the lower edge keeps the ordinary trim on each segment. The frame and eave share the `#architecture` mesh. They add no collision or rain shelter surfaces.
+
+On stable walls with a low sloping soffit the upper bearing plate stops below the soffit. [`openShutter`](../../src/assets/surface.cpp) builds a four-board shutter with two hinges at each side of a complete window where there is a matching timber post. It checks the space for the open leaf, reserving half the adjoining bay for the next window. The boards and straps share the trim mesh. They leave doorways, movement and shelter unchanged.
+
+### BLV interiors and room furnishings
+
+In the original BLV interiors the renderer adds trim to static faces and skips moving door faces. For a visit to a house or wagon, [`buildingRoom`](../../src/game/building.cpp) creates a BLV room in memory. In modern rendering [`roomMaps`](../../src/assets/entryway.cpp) builds matching colour and material maps while preserving the original UVs. Grain runs along the shelf boards, with growth rings on the cut ends. Classic rendering uses the `#room-beam` texture for both surfaces.
+
+Behind the counter [`addFurnishings`](../../src/assets/furnishings.cpp) fits the shelves with a retaining lip, mouldings and brackets. The type of establishment and the resident’s trade determine the stock. The washer keeps a tub on the lower shelf and a cake of soap in front of the washboard on the shelf above. Small variations in placement depend on the room’s `seed` and persist across visits. The stock leaves the aisles and the clue’s interaction point unchanged.
+
 ### Windows and light
 
 The material texture stores tangent-space normal X and Y in red and green, roughness in blue and usually metalness in alpha. For exterior windows, alpha records glass coverage. The opening's shape and the colour of the glass exclude the frame, mullion and lead strips. Coverage starts at byte value 1 so mip generation retains the normals and roughness even where the glass is absent.
@@ -81,15 +99,21 @@ With outdoor lighting active, [`windows.sh`](../../shaders/common/windows.sh) ad
 
 Inside a building during a visit, [`room_window.sh`](../../shaders/common/room_window.sh) shades the windows and rose window after room lighting. Sun elevation and lightning affect the brightness of the glass. Wind drives rain against exposed panes, water runs down them and condensation and frost cling to their edges. The room can retain moisture or frost after the weather clears.
 
+In a generated room [`sideWindow`](../../src/app/visits.cpp) looks for a ground-floor side window visible from the counter. If it finds one, [`RoomWeather::admit`](../../src/render/include/mm6r/render/indoor_scene.h) uses the orientation of the entrance to work out how much sun or moonlight reaches the pane. Rain, snow and frost on the glass reduce the incoming light. In [`roomLight`](../../shaders/world/fs_world.sc) the counter and lintel partly screen the recess. A flash of lightning brightens the side of the speaker’s face nearest the window. The lamps keep their own light.
+
 ### Roads and paving
 
 Tiles marked `paving` use gravel away from buildings. [`partitionPaving`](../../src/assets/surface.cpp) selects flat cells in front of at least two entrance panels for stone paving. Each threshold must lie within three cells of the centre and the two thresholds must be at least one cell apart. [`ground.sh`](../../shaders/common/ground.sh) uses all eight neighbouring cells to wear away the exposed sides and round the inner corners. The original road markings still determine which sides of a junction connect.
+
+With modern graphics, [footsteps](../../src/app/in_game.cpp) sound like stone across each paved cell, right up to its worn edges. The game uses `walkstone` and `runstone` from the player’s `audio.snd`. On a roof above the paving you still hear steps on wood. In Classic, or if a recording is missing, the original footstep sound plays.
 
 Mixed tiles retain their landscape colours. Comparing each texel with the corresponding dirt texel gives a gravel mask in the material's alpha channel. Shared corners identify contact with a dirt cell even when its neighbour uses a different palette. The shader blends colour, normals and roughness together. In rain, smoother patches between stones and in ruts give narrower highlights. Without a matching dirt texture or the gravel atlas, the mixed tile keeps its original surface treatment.
 
 ### World shader variants
 
 The [render build](../../src/render/CMakeLists.txt) compiles [`fs_world.sc`](../../shaders/world/fs_world.sc) three ways. The base program handles regular surfaces and still indoor pools. With outdoor lighting enabled, water faces use `MM6R_WAVES=1` and sprites marked as falling water use `MM6R_FOUNTAIN=1`. All three share the same vertex outputs and lighting uniforms. Separating wave reflections from the surface lighting calculation reduced the program sizes. On an Apple A18 Pro, Metal successfully created the render pipelines for all three variants.
+
+With `ModernGraphics` and `Models3D` on, a [carved fountain](../../src/assets/water_sprites.cpp) over a matching pool has four jets. Only the sculpture casts a shadow. [`water.sh`](../../shaders/common/water.sh) takes the centre of each patch of foam and ripples from the landing point of its jet. The sprite keeps the single ring of splashes.
 
 ## Debugging
 

@@ -212,6 +212,20 @@ TEST_CASE("Facade: paving wears only on exposed sides including re-entrant corne
         indices.insert(indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
     };
     cell(0, 0);
+    SUBCASE("Ground queries retain all batches and respect cell boundaries") {
+        PavedGround paving;
+        markPavingEdges(vertices, indices, &paving);
+        CHECK(paving.contains({0, 0}));
+        CHECK(paving.contains({size - 1, 1 - size}));
+        CHECK_FALSE(paving.contains({-1, 0}));
+        CHECK_FALSE(paving.contains({0, 1}));
+        CHECK_FALSE(paving.contains({size, 0}));
+        CHECK_FALSE(paving.contains({0, -size}));
+        cell(-size, -size);
+        markPavingEdges(vertices, std::span(indices).last(6), &paving);
+        CHECK(paving.contains({-1, -size}));
+        CHECK(paving.contains({0, 0}));
+    }
     SUBCASE("isolated") {
         vertices.push_back({.darkness = 21});
         markPavingEdges(vertices, indices);
@@ -235,7 +249,9 @@ TEST_CASE("Facade: paving wears only on exposed sides including re-entrant corne
     }
     SUBCASE("malformed upload") {
         indices.back() = 40;
-        markPavingEdges(vertices, indices);
+        PavedGround paving;
+        markPavingEdges(vertices, indices, &paving);
+        CHECK_FALSE(paving.contains({0, 0}));
         CHECK(vertices[0].darkness == 0);
     }
 }

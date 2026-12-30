@@ -168,6 +168,32 @@ std::array<StoryFlags, 3> crossIce(const Story& thaw) {
     return {locks.flags, kilns.flags, party.flags};
 }
 
+TEST_CASE("Stories: turning the cuffs lasts only for that inspection of the coat") {
+    const auto post = loadStory("last_post.json");
+    Play party{post, {}};
+    const auto& meret = party.resident("washer");
+    const auto& start = party.inspect("washer");
+    auto direct = party;
+    const auto& seam = direct.inspect("washer", {"wax"});
+    CHECK(post.appearance(meret, direct.flags, &seam).empty());
+
+    const auto& cuffs = party.inspect("washer", {"short"});
+    const auto turned = post.appearance(meret, party.flags, &cuffs);
+    REQUIRE(turned == "turned_cuffs");
+    CHECK(party.flags == direct.flags);
+    CHECK(post.appearance(meret, party.flags, nullptr, turned).empty());
+    CHECK(post.appearance(meret, party.flags, &start, turned).empty());
+    CHECK(post.appearance(party.resident("bell"), party.flags, &cuffs, turned).empty());
+    const auto* wax = post.choose(meret, *meret.clue, cuffs, 0, party.flags);
+    REQUIRE(wax == &seam);
+    CHECK(post.appearance(meret, party.flags, wax, turned) == turned);
+    CHECK(post.appearance(meret, party.flags).empty());
+    const auto* fitted = post.choose(meret, *meret.clue, *wax, 0, party.flags);
+    REQUIRE(fitted != nullptr);
+    CHECK(post.appearance(meret, party.flags, fitted, turned) == "coat");
+    CHECK(post.appearance(meret, party.flags) == "coat");
+}
+
 TEST_CASE("Stories: Tann opens his left fist only for the noisy choice") {
     const auto town = loadStory("neighbours.json");
     Play local{town, {}};
@@ -189,6 +215,54 @@ TEST_CASE("Stories: Tann opens his left fist only for the noisy choice") {
     CHECK(again.gesture == StoryGesture::None);
     CHECK(again.foley.empty());
     CHECK(local.talk("drum").gesture == StoryGesture::Palms);
+}
+
+TEST_CASE("Stories: Tann's offer changes the next greeting but never the two investigations") {
+    const auto town = loadStory("neighbours.json");
+    const auto post = loadStory("last_post.json");
+    const auto thaw = loadStory("thaw.json");
+    struct Visit {
+        std::string_view reply, meret, runa, tann;
+    };
+    constexpr std::array routes = {Visit{"honk", "buckle", "cold", "whole"},
+                                   Visit{"half", "wet", "halves", "share"},
+                                   Visit{"road", "wet", "pockets", "refuse"}};
+    for (std::size_t i = 0; i < routes.size(); ++i) {
+        const auto& route = routes[i];
+        CAPTURE(route.reply);
+        Play local{town, {}};
+        const auto& tann = local.resident("luck");
+        const auto* reply = town.choose(tann, tann.talk, local.talk("luck"), i, local.flags);
+        REQUIRE(reply != nullptr);
+        CHECK(reply->id == route.reply);
+
+        Play mail{post, local.flags};
+        const auto& meret = mail.talk("washer");
+        CHECK(meret.id == route.meret);
+        CHECK(meret.foley.empty());
+        CHECK(mail.flags == local.flags);
+        mail.talk("washer", {"hint"});
+        mail.inspect("washer", {"short", "wax", "fit"});
+        CHECK(mail.talk("washer").id == "seen");
+
+        Play ice{thaw, mail.flags};
+        const auto& runa = ice.talk("pilot");
+        CHECK(runa.id == route.runa);
+        CHECK(runa.gesture == StoryGesture::WetLeft);
+        CHECK(runa.foley.empty());
+        CHECK(ice.flags == mail.flags);
+        ice.talk("pilot", {"lesson"});
+        const auto& pilot = ice.resident("pilot");
+        const auto& moved = ice.inspect("pilot", {"move"});
+        CHECK(moved.foley == "hinge");
+        const auto* palm = thaw.choose(pilot, *pilot.clue, moved, 0, ice.flags);
+        REQUIRE(palm != nullptr);
+        CHECK(palm->foley == "thaw");
+        CHECK(ice.talk("pilot").id == "light");
+
+        Play back{town, ice.flags};
+        CHECK(back.talk("luck").id == route.tann);
+    }
 }
 
 TEST_CASE("Stories: play both investigations and hear all nine endings of the Snow Bell") {

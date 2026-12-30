@@ -269,6 +269,38 @@
           "text": {"en": "Take my bearing, Ors’s key from the north and Ivna’s lamp from the south to Nel at the fork. If you hold the beam steady, a shadow will span one channel. That road can carry one whole island, carts and all.", "ru": "Нель на развилке ждёт мой расчёт, ключ Орса с севера и фонарь Ивны с юга. Если закрепить луч, тень ляжет поперёк одного рукава. По этой дороге выведете людей с одного острова вместе с телегами."}
         },
         {
+          "id": "halves",
+          "look": "player",
+          "gesture": "wet_left",
+          "when": ["@neighbours.luck_half"],
+          "text": {"en": "You tell Runa how Tann split a feather. “Here's how I share out water. Equal shares, mind.” She holds out both hands. Water drips from her left palm. Her right is dry. “Which hand did I put in the fire?”", "ru": "Вы рассказываете Руне, как Танн поделил пёрышко. «А я вот как воду делю. Поровну, заметьте». Она протягивает обе ладони. С левой капает вода. Правая сухая. «Какую руку я сунула в огонь?»"},
+          "weather": {
+            "rain": {"en": "Half the roof for you, half for me. Guess whose side the rain runs off.", "ru": "Вам полкрыши, мне полкрыши. Угадайте, на чью сторону вода стекает."},
+            "thunder": {"en": "I’ll take the thunder. You get the echo. Shake on it?", "ru": "Мне гром, вам эхо. По рукам?"}
+          },
+          "choices": [
+            {"say": {"en": "The wet one.", "ru": "Мокрую."}, "next": "wet"},
+            {"say": {"en": "The dry one.", "ru": "Сухую."}, "next": "dry"},
+            {"say": {"en": "Show us the fire.", "ru": "Покажите огонь."}, "next": "lesson"}
+          ]
+        },
+        {
+          "id": "pockets",
+          "look": "player",
+          "gesture": "wet_left",
+          "when": ["@neighbours.luck_none"],
+          "text": {"en": "“So Tann put both hands in his pockets? I'd have to hang my trousers out to dry.” Runa holds out both hands. Water drips from her left palm. Her right is dry. “Which hand did I put in the fire?”", "ru": "«Танн, говорите, обе руки в карманы спрятал? Мне бы потом штаны сушить пришлось». Руна протягивает ладони. С левой капает вода. Правая сухая. «Какую руку я сунула в огонь?»"},
+          "weather": {
+            "rain": {"en": "Rain got into my charts. There’s a new channel all the way down my sleeve.", "ru": "Дождь размыл мне карты. Теперь по рукаву идёт новая протока."},
+            "thunder": {"en": "One more clap and I'll have to cover my ears. That'll be one wet ear.", "ru": "Ещё раз громыхнёт — зажму уши руками. Одно потом придётся вытирать."}
+          },
+          "choices": [
+            {"say": {"en": "The wet one.", "ru": "Мокрую."}, "next": "wet"},
+            {"say": {"en": "The dry one.", "ru": "Сухую."}, "next": "dry"},
+            {"say": {"en": "Show us the fire.", "ru": "Покажите огонь."}, "next": "lesson"}
+          ]
+        },
+        {
           "id": "cold",
           "look": "player",
           "gesture": "wet_left",

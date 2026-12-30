@@ -18,6 +18,62 @@ Vec4 texel(const FrameData& data, std::size_t at) {
 
 } // namespace
 
+TEST_CASE("render: only a Modern visit admits the outdoor light through its own window") {
+    using mm6r::Vec2;
+    IndoorLighting lighting;
+    lighting.modern = true;
+    auto& room = lighting.room;
+    room.active = true;
+    CHECK_FALSE(lighting.hasRoomWindow());
+    const Vec2 side(0, 1);
+    mm6r::assets::Atmosphere air;
+    air.active = true;
+    air.exposure = 0;
+    const auto day = mm6r::assets::modernDaylight({0, .8f, .6f}, {0, 0, -1}, 0, 0);
+    const auto night = mm6r::assets::modernDaylight({0, 0, -1}, {0, 0, 1}, 0, 0);
+    const mm6r::render::RoomWindow wagon{{192, 408, 191}, {544, 0, 282}};
+    room.admit(wagon, side, day, air);
+    REQUIRE(lighting.hasRoomWindow());
+    const auto clear = room.incident;
+    room.admit(wagon, -side, day, air);
+    CHECK(room.incident.r < clear.r);
+    air.cover = 1;
+    air.weather.x = .8f;
+    room.admit(wagon, side, day, air);
+    CHECK(room.incident.r < clear.r);
+    const auto overcast = room.incident;
+    room.admit(wagon, side, night, air);
+    CHECK(room.incident.g < overcast.g);
+    const auto dark = room.incident;
+    air.events.x = 1;
+    room.admit(wagon, side, night, air);
+    CHECK(room.incident.b > dark.b);
+    air.events.x = 0;
+    room.admit(wagon, side, night, air);
+    CHECK(room.incident == dark);
+
+    lighting.modern = false;
+    CHECK_FALSE(lighting.hasRoomWindow());
+    lighting.modern = true;
+    lighting.uniformDarkness = 0; // exterior with a glazed carriage
+    CHECK_FALSE(lighting.hasRoomWindow());
+    lighting.uniformDarkness = -1;
+    room.active = false; // ordinary indoor map
+    CHECK_FALSE(lighting.hasRoomWindow());
+    room.active = true;
+    room.admit({}, side, day, air);
+    CHECK_FALSE(lighting.hasRoomWindow());
+    CHECK(room.incident == Vec3(0));
+    const mm6r::render::RoomWindow tower{{-512, 730, 191}, {1024, 0, 352}};
+    room.admit(tower, side, day, air);
+    CHECK(lighting.hasRoomWindow());
+    CHECK(room.window.centre == tower.centre);
+    CHECK(room.window.bounds == tower.bounds);
+    air.active = false;
+    room.admit(tower, side, day, air);
+    CHECK_FALSE(lighting.hasRoomWindow());
+}
+
 TEST_CASE("render: frameData puts each array of the frame where frame_data.sh reads it") {
     const std::array<mm6r::assets::PointLight, 2> lights{{
         {.position = Vec3(1.0f, 2.0f, 3.0f),

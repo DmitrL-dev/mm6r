@@ -1,4 +1,6 @@
+#include "mm6r/app/clock_dial.h"
 #include "mm6r/app/in_game.h"
+#include "mm6r/app/minimap.h"
 #include "mm6r/assets/asset_catalog.h"
 #include "mm6r/game/map_source.h"
 #include "mm6r/render/renderer.h"
@@ -493,6 +495,74 @@ struct InGameCheck {
         }
         REQUIRE(world().goneMonsters().contains(index) == gone);
     }
+    void telekinesisUnderHud(bool modern) {
+        game->m_options.modernGraphics = modern;
+        game->m_options.models3D = false; // use the same sprite target in both modes
+        game->m_combat.bodyStays = 0;     // a searched body always disappears
+        constexpr int spell = 66;         // Telekinesis
+        ready(spell, rules::Mastery::Master);
+        REQUIRE(cost > 0);
+        std::optional<std::size_t> target;
+        for (int i = 0; i < 8 && !target; ++i) {
+            const auto seen = face(false, 500.0f);
+            REQUIRE(seen);
+            leavesDead(*seen, false);
+            if (lookAtBody(*seen)) {
+                target = seen;
+            }
+        }
+        REQUIRE(target);
+        act();
+        REQUIRE(game->castSpell(spell, std::nullopt));
+        REQUIRE(game->m_pick);
+        REQUIRE(game->m_pick->far);
+        REQUIRE(game->m_minimap);
+        REQUIRE(game->m_clockDial);
+        using Type = platform::Event::Type;
+        const Vec2 point(320, 240);
+        (void)game->handleEvent({.type = Type::MouseMoved, .position = point});
+        // The same body, camera, cursor and live pick throughout. Move the
+        // real HUD over the body for a frame instead of mocking its hit test.
+        const auto click = [&](bool map, float offset) {
+            game->draw({640, 480});
+            const Vec2 centre = point + Vec2(offset, 0);
+            if (map) {
+                const auto& party = world().party();
+                game->m_minimap->draw(*game->m_canvas, world().mapFile(), party.position, party.yaw, centre,
+                                      modern ? 52.f : 56.f, 1.f);
+            } else {
+                game->m_clockDial->draw(*game->m_canvas, {.month = "Jan"}, centre, 48.f);
+            }
+            render::Renderer::endFrame();
+            REQUIRE(game->handleEvent(
+                {.type = Type::MouseDown, .position = point, .button = platform::MouseButton::Left}));
+            (void)game->handleEvent(
+                {.type = Type::MouseUp, .position = point, .button = platform::MouseButton::Left});
+        };
+        const auto stillPicking = [&] {
+            REQUIRE(game->m_pick);
+            CHECK(game->m_pick->spell == spell);
+            CHECK(game->m_pick->far);
+            CHECK_FALSE(game->m_bookOpen);
+            CHECK(who(kCaster).spellPoints == kPoints);
+            CHECK_FALSE(world().goneMonsters().contains(*target));
+        };
+        stillPicking();
+        if (modern) {
+            click(false, 0);
+            stillPicking();
+            click(true, 51.5f);
+            stillPicking();
+            click(true, 52.5f); // one pixel further, just outside the circle
+        } else {
+            click(true, 0); // Classic still accepts a target through the map
+        }
+        CHECK_FALSE(game->m_pick);
+        CHECK_FALSE(game->m_bookOpen);
+        CHECK(who(kCaster).spellPoints == kPoints - cost);
+        CHECK(world().goneMonsters().contains(*target));
+    }
+
     // The party `away` from monster `index`, on the side `yaw` turns to,
     // the pointer in the middle of the view turned `aside` off its middle;
     // a frame drawn, then the monster aimed at; nullopt in a house.
@@ -992,6 +1062,31 @@ TEST_CASE("game: the monsters gone from a map are not shown for a moment as the 
     CHECK(world.monsterActs()[2].woken);
     check.step();
     CHECK(check.shownMonsters().at(2) == shown.at(2)); // the dead lay from the first, too
+}
+
+TEST_CASE("game: Telekinesis waits for a target clear of the Modern HUD, Classic keeps its pick" *
+          doctest::skip(!mm6r::test::hasData())) {
+    const auto dir = *mm6r::test::dataPath();
+    const auto rules = mm6r::rules::loadRuleset(std::filesystem::path(MM6R_RULES_DIR), "mm6");
+    REQUIRE(rules.ok());
+    auto catalog = mm6r::assets::AssetCatalog::open(dir);
+    REQUIRE(catalog.ok());
+    catalog.value().setOwnImages(std::filesystem::path(MM6R_UI_DIR) / "images");
+    const auto maps = mm6r::game::LodMapSource::open(dir);
+    REQUIRE(maps.ok());
+    const auto renderer = mm6r::render::Renderer::createWithoutWindow({640, 480});
+    REQUIRE(renderer.ok());
+    const auto& r = rules.value();
+    for (bool modern : {true, false}) {
+        CAPTURE(modern);
+        auto game = InGame::start(catalog.value(), maps.value(), r, r.newGame, InGame::Opening::Create);
+        REQUIRE(game.ok());
+        game.value()->setInvulnerable(true);
+        InGameCheck::play(*game.value());
+        InGameCheck check{.rules = r, .game = std::move(game).value(), .met = {}};
+        check.telekinesisUnderHud(modern);
+        mm6r::render::Renderer::endFrame();
+    }
 }
 
 TEST_CASE("game: the attack key aims at the monster near the pointer, outlined and named; none too far" *

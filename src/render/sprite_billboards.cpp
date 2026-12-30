@@ -106,6 +106,7 @@ struct MovingFingers {
 struct Volume {
     bgfx::VertexBufferHandle vertices = BGFX_INVALID_HANDLE;
     std::unique_ptr<MovingFingers> fingers;
+    std::unique_ptr<Volume> streams;
     bgfx::IndexBufferHandle indices = BGFX_INVALID_HANDLE;
     Texture texture;
     std::size_t bytes = 0;
@@ -149,6 +150,13 @@ struct Volume {
             const auto n = mesh.normals[i];
             const auto uv = mesh.uvs[i];
             v[i] = {p.x, p.y, p.z, uv.x, uv.y, 0, n.x, n.y, n.z};
+            // A rigid local mesh passes a_texcoord3 straight to v_range.
+            // Its last pair carries the same finish as on an actor.
+            if (streams) {
+                const bool copper = uv.x > .5f;
+                v[i].uMax = copper ? .34f : .83f;
+                v[i].vMax = copper ? .73f : 0.f;
+            }
             if (!skin.empty()) {
                 const auto b = skin[i];
                 v[i].darkness = static_cast<float>(b.first);
@@ -419,9 +427,12 @@ struct SpriteBillboards::State {
             }
             const bool speaker =
                 sprite.kind == assets::SpritePlacement::Kind::Monster && sprite.monster == focus.monster;
+            // Lower the hands into the moving stance of the next reply.
+            if (speaker && focus.stance > 0 && (focus.gestureSeconds < 0 || focus.lowerAfter >= 0))
+                assets::settle(palette, *model.rig, sprite.pose, time, focus.stance);
             if (speaker && focus.gestureSeconds >= 0) {
                 if (focus.hands == ActorFocus::Hands::Palms) {
-                    assets::offerPalms(palette, *model.rig, focus.gestureSeconds);
+                    assets::offerPalms(palette, *model.rig, focus.gestureSeconds, focus.lowerAfter);
                 } else if (model.fingers) {
                     assets::offerFists(palette, *model.rig, focus.gestureSeconds,
                                        focus.hands == ActorFocus::Hands::RevealLeft, focus.offeredFor);
@@ -440,7 +451,8 @@ struct SpriteBillboards::State {
                 matrix = world * matrix;
             }
             if (speaker && focus.drops && focus.gestureSeconds >= 0) {
-                const auto beads = focus.drops->sample(palette, *model.rig, focus.gestureSeconds);
+                const auto beads =
+                    focus.drops->sample(palette, *model.rig, focus.gestureSeconds, focus.lowerAfter);
                 for (std::size_t i = 0; i < beads.size(); ++i) {
                     const auto& bead = beads[i];
                     drops[i] = {.kind = PrecipitationKind::Bead,
@@ -511,6 +523,8 @@ struct SpriteBillboards::State {
     u64 frameNumber = 0;
     std::size_t volumeBytes = 0;
     std::unordered_map<u64, Volume> volumes;
+    std::span<const Vec4> splashes;
+    std::map<std::pair<float, float>, Volume> sculptures;
     assets::GroundCover ground;
     std::optional<IVec2> groundAt;
     std::map<std::pair<int, int>, GroundPatch> patches;
@@ -546,8 +560,7 @@ struct SpriteBillboards::State {
     const Volume* volume(const assets::SpritePlacement& sprite, const data::SpriteFrameTable& frames,
                          double seconds, const Picture& picture) {
         using Kind = assets::SpritePlacement::Kind;
-        if (!models3D || sprite.modelled || sprite.kind == Kind::Mark || sprite.size <= 0 ||
-            picture.fallingWater) {
+        if (!models3D || sprite.modelled || sprite.kind == Kind::Mark || sprite.size <= 0) {
             return nullptr;
         }
         const Vec3 separation = sprite.position - eye;
@@ -569,6 +582,29 @@ struct SpriteBillboards::State {
             static_cast<i64>(std::floor(sprite.seconds.value_or(seconds) * assets::kFrameTimeUnitsPerSecond));
         const auto pose = actor ? 0 : data::frameAt(group, units);
         const auto& frame = group[pose];
+        if (picture.fallingWater) {
+            // Pictures are shared across the map. Only a placement over
+            // its own pool gets the carving, in all views and light passes.
+            if (sprite.kind != Kind::Decoration || picture.replacement || frame.scale <= 0)
+                return nullptr;
+            const auto pool = std::ranges::find_if(splashes, [&](Vec4 p) {
+                return p.x == sprite.position.x && p.y == sprite.position.y &&
+                       std::abs(p.w - sprite.position.z) < 1.f && p.z > 0;
+            });
+            if (pool == splashes.end())
+                return nullptr;
+            const float scale = static_cast<float>(frame.scale) / 65536.f * sprite.size;
+            const float radius = pool->z / scale;
+            auto [slot, fresh] = sculptures.try_emplace(std::pair{picture.drawn.y, radius});
+            auto& model = slot->second;
+            if (fresh) {
+                const auto parts = assets::fountainVolume(picture.drawn.y, radius);
+                model.streams = std::make_unique<Volume>();
+                model.upload(parts.sculpture, layout, true);
+                model.streams->upload(parts.streams, layout, true);
+            }
+            return model.valid() && model.streams->valid() ? &model : nullptr;
+        }
         const bool effect = frame.luminous() || sprite.lightRadius > 0 ||
                             (sprite.kind == Kind::Decoration && frame.singleImage() && group.size() > 1);
         if ((!actor && effect && !picture.fixture) || frame.scale <= 0 ||
@@ -774,7 +810,8 @@ void SpriteBillboards::addGround(const assets::MeshBatch& batch, const core::Ima
 }
 
 void SpriteBillboards::beginFrame(const Camera& camera, IVec2 viewport, bool models3D, bool culling,
-                                  const assets::Atmosphere& air, const ActorFocus& focus) {
+                                  const assets::Atmosphere& air, const ActorFocus& focus,
+                                  std::span<const Vec4> splashes) {
     auto& state = *m_state;
     state.air = air;
     // A replacement view starts with the same speaker's existing history.
@@ -789,6 +826,7 @@ void SpriteBillboards::beginFrame(const Camera& camera, IVec2 viewport, bool mod
     state.focus.track->expire(focus.to.mode, focus.seconds);
     state.eye = camera.position;
     state.models3D = models3D;
+    state.splashes = splashes;
     state.culling = culling;
     ++state.frameNumber;
     state.transforms.clear();
@@ -810,6 +848,38 @@ void SpriteBillboards::beginFrame(const Camera& camera, IVec2 viewport, bool mod
             state.volumeBytes -= model.bytes;
             return true;
         });
+    }
+}
+
+void SpriteBillboards::fountainSplashes(IndoorLighting& lighting,
+                                        std::span<const assets::SpritePlacement> sprites,
+                                        const data::SpriteFrameTable& frames, double seconds) {
+    static_assert(4 * kMaxSplashes <= kMaxDrops);
+    if (!m_state->models3D || !lighting.modern || lighting.stillWater)
+        return;
+    for (std::size_t i = 0; i < lighting.splashes.size(); ++i) {
+        auto& pool = lighting.splashes[i];
+        if (pool.z <= 0)
+            continue;
+        for (const auto& sprite : sprites) {
+            if (sprite.kind != assets::SpritePlacement::Kind::Decoration || sprite.position.x != pool.x ||
+                sprite.position.y != pool.y || std::abs(sprite.position.z - pool.w) >= 1.f)
+                continue;
+            const int view = assets::spriteView(sprite.position, sprite.yaw, m_state->eye);
+            const auto image =
+                assets::spriteImage(frames, sprite.firstFrame, sprite.seconds.value_or(seconds), view);
+            if (image.sprite.empty())
+                continue;
+            const auto& picture = m_state->picture(image.sprite, image.paletteId);
+            // No independent approximation of the LOD, replacement or upload checks.
+            if (!picture.fallingWater || !picture.texture.valid() ||
+                !m_state->volume(sprite, frames, seconds, picture))
+                continue;
+            const auto hits = assets::fountainImpacts(Vec2(pool), sprite.yaw, pool.z);
+            std::ranges::copy(hits, lighting.drops.begin() + 4 * i);
+            pool.z = -pool.z;
+            break;
+        }
     }
 }
 
@@ -929,10 +999,24 @@ void SpriteBillboards::draw(const Camera& camera, std::span<const assets::Sprite
                                   sprite.monster == m_state->focus.monster;
                 submitMesh(*model,
                            {sprite.darkness, sector, host ? -1.0f : 0.0f,
-                            model->rig     ? -0.75f
-                            : model->plant ? -1.25f
-                                           : -1.0f},
+                            model->rig || model->streams ? -0.75f
+                            : model->plant               ? -1.25f
+                                                         : -1.0f},
                            kState);
+                if (model->streams) {
+                    // Use the existing animated water program on the arcs
+                    // only. The sculpture alone goes into the depth maps.
+                    const auto& arcs = *model->streams;
+                    arcs.bind(base, sprite.yaw, image.scale * sprite.size);
+                    bgfx::setTexture(0, m_state->sampler, bgfx::TextureHandle{arcs.texture.handle()});
+                    m_state->modelLighting.set(lighting, false, false, true);
+                    const Vec4 daylight(assets::daylit(lighting.daylight, Vec3(0)), 1);
+                    const Vec4 params(sprite.darkness, sector, 0, -1);
+                    bgfx::setUniform(m_state->color, &daylight.x);
+                    bgfx::setUniform(m_state->uvOffset, &params.x);
+                    bgfx::setState(kState);
+                    render::submit(reflection ? kReflectionView : kWorldView, m_state->fountain);
+                }
             } else {
                 const auto phase = std::sin(static_cast<float>(std::fmod(seconds, 3600.0)) * 2.7f +
                                             static_cast<float>(sprite.monster) * 1.7f);
@@ -1166,8 +1250,9 @@ void SpriteBillboards::drawShadows(const ShadowMap& shadows,
         const auto centre = model ? base : base + up * (0.5f * height);
         const float radius =
             model ? model->reach(image.scale, sprite.size) : 0.5f * glm::length(Vec2(width, height));
+        const auto coverage = shadowCoverage(cascades, centre, radius);
         for (std::size_t cascade = 0; cascade < kShadowCascades; ++cascade) {
-            if (!cascades[cascade].intersects(centre, radius)) {
+            if (!coverage[cascade]) {
                 continue;
             }
             if (model) {

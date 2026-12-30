@@ -78,6 +78,8 @@ const game::StoryText* Visits::weatherNote() const {
 }
 
 void Visits::resetInput() {
+    // The journal can open and close on the street before the next world tick.
+    m_play.playFootsteps(std::nullopt, m_room != nullptr);
     auto& controls = m_play.m_controls;
     controls.setKeys(controls.keys());
     (void)controls.takeAction();
@@ -98,8 +100,11 @@ void Visits::leave(bool toService) {
     m_node = nullptr;
     m_weatherNote = nullptr;
     m_inspecting = false;
-    if (m_room && m_room->native && !toService)
-        m_play.m_world.leaveHouse();
+    if (m_room && !toService) {
+        if (m_room->native)
+            m_play.m_world.leaveHouse();
+        doorSound(false);
+    }
     m_room.reset();
     if (m_play.m_localWeather)
         m_play.m_localWeather->applyExposure(m_play, false);
@@ -127,8 +132,31 @@ void Visits::use(Target at) {
     beginLine();
 }
 
-void Visits::beginLine() {
+void Visits::beginLine(bool fromWetPalms) {
     auto& room = *m_room;
+    // Closing an inspection (including Escape) also comes through here.
+    // Only carry a temporary pose between replies of this inspection.
+    const auto& flags = m_play.m_world.storyFlags();
+    const auto state = story().state(resident(), flags);
+    const auto phase =
+        story().appearance(resident(), flags, m_inspecting ? m_node : nullptr, room.decor.phase);
+    if (state != room.decor.state || phase != room.decor.phase) {
+        const bool sameState = room.decor.state == state;
+        const bool pulse = room.decor.phase != phase && !phase.empty();
+        room.decor.state = state;
+        room.decor.phase = phase;
+        const bool posed = sameState && room.view->refreshClue(room.decor);
+        if (!posed && !furnish(room)) {
+            // The choice is already recorded. A fresh visit will rebuild from
+            // those flags without replaying the action or a temporary pose.
+            if (m_play.m_mixer)
+                m_play.m_mixer->stop(kActionSound);
+            leave(false);
+            return;
+        }
+        if (pulse)
+            room.shock = room.time;
+    }
     using Hands = render::ActorFocus::Hands;
     const bool offering = room.focus.hands == Hands::Fists;
     room.focus.offeredFor = offering ? room.time - room.lineStart : 1.;
@@ -139,16 +167,19 @@ void Visits::beginLine() {
         else if (m_node->gesture == game::StoryGesture::RevealLeft)
             room.focus.hands = Hands::RevealLeft;
     }
+    const bool lower = fromWetPalms && m_node && m_node->gesture == game::StoryGesture::None &&
+                       m_node->look != game::StoryLook::Counter;
+    room.focus.lowerAfter = lower ? room.time - room.lineStart : -1.;
     room.lineStart = room.time;
-    room.drops = {};
+    if (!lower)
+        room.drops = {};
     room.feather = {};
     if (m_play.m_mixer)
         soundOfAction(*m_play.m_mixer, m_play.m_sceneSounds.get(), m_node);
     // The speaker is still holding out both hands. Restarting the chest
     // motion halfway through a spoken phrase displaces both wrists.
-    const float spoken = offering && room.focus.hands == Hands::RevealLeft && room.speaking > 0
-                             ? room.speechLength - room.speaking
-                             : 0.f;
+    const bool carry = lower || (offering && room.focus.hands == Hands::RevealLeft);
+    const float spoken = carry && room.speaking > 0 ? room.speechLength - room.speaking : 0.f;
     room.speaking = room.speechLength = 0;
     // Remember the observation in both languages. A flash or a language
     // switch can happen before the player has finished reading this line.
@@ -203,28 +234,19 @@ void Visits::answer(std::size_t choice) {
     if (!m_node || !m_room || !m_talk)
         return;
     auto& flags = m_play.m_world.storyFlags();
+    const bool fromWetPalms = m_node->gesture == game::StoryGesture::WetLeft;
     const auto options = story().options(*m_node, flags);
     if (choice < options.size()) {
         m_node = story().choose(resident(), *m_talk, *m_node, choice, flags);
-        const auto state = story().state(resident(), flags);
-        const auto phase = story().appearance(resident(), flags);
-        if (state != m_room->decor.state || phase != m_room->decor.phase) {
-            const auto previous = m_room->decor;
-            m_room->decor.state = state;
-            m_room->decor.phase = phase;
-            if (previous.phase != phase)
-                m_room->shock = m_room->time;
-            const bool posed = previous.state == state && m_room->view->refreshClue(m_room->decor);
-            if (!posed && !furnish(*m_room))
-                m_room->decor = previous;
-        }
     } else if (!options.empty()) {
         return;
     } else {
         m_node = nullptr;
     }
     m_answer = 0;
-    beginLine();
+    beginLine(fromWetPalms);
+    if (!m_room)
+        return;
     if (!m_node) {
         m_talk = nullptr;
         m_inspecting = false;
@@ -271,6 +293,8 @@ void Visits::select(int action) {
             m_node = nullptr;
             m_talk = nullptr;
             beginLine();
+            if (!m_room)
+                return;
             m_inspecting = false;
             resetInput();
         } else if (m_room)

@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <optional>
 
 namespace mm6r::app {
 class InGame;
@@ -22,6 +23,7 @@ class Visits {
 public:
     Visits(InGame& play, const std::filesystem::path& directory);
     [[nodiscard]] std::unique_ptr<render::MapViewLoad> load();
+    [[nodiscard]] std::optional<Vec3> wagonExit(Vec3 feet) const;
     [[nodiscard]] bool active() const { return m_room || m_journal; }
     [[nodiscard]] bool inRoom() const { return m_room && !m_journal; }
     [[nodiscard]] bool looking() const;
@@ -41,6 +43,8 @@ private:
         std::string name;
         game::BuildingRoom plan;
         assets::FurnishingRoom decor;
+        render::RoomWindow window;
+        [[nodiscard]] render::RoomWindow sideWindow() const;
         std::vector<Vec3> vertices;
         game::Collider collider;
         assets::AttentionTrack attention; // survives replacing the view when the room changes
@@ -55,6 +59,9 @@ private:
         bool keeper = false;
         double time = 0, guideUntil = 5, lineStart = 0;
         render::ActorFocus focus;
+        [[nodiscard]] Vec3 hostPosition() const { return {0, decor.size.y + 62, 1}; }
+        [[nodiscard]] render::Camera dialogueCamera(IVec2 viewport, const game::StoryNode& node,
+                                                    bool inspecting) const;
         [[nodiscard]] Vec3 portraitEye() const {
             // Keep the line of sight to the player on the opposite side
             // of the face from the object, even in a very long room.
@@ -106,9 +113,10 @@ private:
     [[nodiscard]] bool furnish(Room& room);
     void resetInput();
     void leave(bool toService);
+    void doorSound(bool entering);
     void use(Target at);
     void answer(std::size_t choice);
-    void beginLine();
+    void beginLine(bool fromWetPalms = false);
     void journal(bool open);
     void nextPage(int step);
     void select(int action);

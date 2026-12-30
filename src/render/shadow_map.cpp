@@ -2,6 +2,7 @@
 
 #include "mm6r/core/log.h"
 #include "mm6r/shaders/shadow.h"
+#include "mm6r/shaders/shadow_opaque.h"
 #include "mm6r/shaders/skin.h"
 
 #include <bgfx/bgfx.h>
@@ -34,6 +35,7 @@ bgfx::TextureFormat::Enum depthFormat() {
 
 struct ShadowMap::State {
     bgfx::ProgramHandle program = BGFX_INVALID_HANDLE;
+    bgfx::ProgramHandle opaque = BGFX_INVALID_HANDLE;
     bgfx::ProgramHandle skin = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle sampler = BGFX_INVALID_HANDLE;
     std::array<bgfx::TextureHandle, kShadowCascades> textures{};
@@ -64,6 +66,13 @@ core::Result<std::unique_ptr<ShadowMap>> ShadowMap::create() {
                                      skin.error().context);
     }
     state->program = program.value();
+    auto opaque = loadProgram(shaders::kShader_vs_shadow, shaders::kShader_fs_shadow_opaque);
+    if (opaque) {
+        state->opaque = opaque.value();
+    } else {
+        core::logger("render")->warn("Using alpha test for opaque shadows: {} ({})", opaque.error().message,
+                                     opaque.error().context);
+    }
     state->sampler = bgfx::createUniform("s_texture", bgfx::UniformType::Sampler);
     constexpr u64 kFlags = BGFX_TEXTURE_RT | BGFX_SAMPLER_COMPARE_LEQUAL | BGFX_SAMPLER_U_CLAMP |
                            BGFX_SAMPLER_V_CLAMP | BGFX_SAMPLER_W_CLAMP;
@@ -84,6 +93,8 @@ ShadowMap::~ShadowMap() {
     bgfx::destroy(m_state->sampler);
     if (bgfx::isValid(m_state->skin))
         bgfx::destroy(m_state->skin);
+    if (bgfx::isValid(m_state->opaque))
+        bgfx::destroy(m_state->opaque);
     bgfx::destroy(m_state->program);
 }
 
@@ -127,6 +138,15 @@ void ShadowMap::submit(std::size_t cascade, u16 texture, bool skinned) const {
     bgfx::setState(BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS);
     render::submit(static_cast<bgfx::ViewId>(kFirstShadowView + cascade),
                    skinned ? m_state->skin : m_state->program);
+}
+
+void ShadowMap::submitOpaque(std::size_t cascade, u16 texture) const {
+    if (!bgfx::isValid(m_state->opaque)) {
+        submit(cascade, texture);
+        return;
+    }
+    bgfx::setState(BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS);
+    render::submit(static_cast<bgfx::ViewId>(kFirstShadowView + cascade), m_state->opaque);
 }
 
 ShadowLook ShadowMap::look() const {

@@ -7,7 +7,8 @@
 namespace mm6r::assets {
 // Raise both hands after speech and before attention. Keep the palms open
 // while the player reads, using the elapsed time since the line began.
-void offerPalms(BonePalette& pose, const Rig& rig, double seconds);
+// On the next reply pass the previous line's duration as lowerAfter.
+void offerPalms(BonePalette& pose, const Rig& rig, double seconds, double lowerAfter = -1);
 
 // The left palm turns up after the choice. Continue the lift if the
 // player answered while the speaker was still raising the hands.
@@ -43,7 +44,9 @@ public:
         float speed = 0;  // downwards in world units per second
         bool operator==(const Bead&) const = default;
     };
-    [[nodiscard]] std::array<Bead, 2> sample(const BonePalette& worldPose, const Rig& rig, double seconds);
+    // During withdrawal only droplets already in flight can be visible.
+    [[nodiscard]] std::array<Bead, 2> sample(const BonePalette& worldPose, const Rig& rig, double seconds,
+                                             double lowerAfter = -1);
 
 private:
     struct Finger {

@@ -16,6 +16,10 @@ Residents use a twenty-bit face code derived from their place in the map and the
 
 For each human face, the renderer fits one of the eight skin textures from `ui/images/resident_faces.png` to facial landmarks. It builds the eyes, eyelids and lower jaw as movable geometry. The face code sets the blink timing. During conversation the [speech animation](../../src/assets/actor_speech.cpp) moves the jaw, head and hands.
 
+The eyelids follow the curve of each cornea. The neck follows the head under the chin and widens toward the collarbones. The garment, shoulder strap, cuffs and fingers use the posed body as their reference. In conversation a hand can turn over, catch a drop and lower again without resetting the wrist between replies.
+
+For genies, [the mesh builder](../../src/assets/actor_elemental.cpp) fits both shoulders into openings in the chest. Edge positions, normals and joint weights agree along the seam. Three groups of fingers open during a cast. The smoke under the sash follows the waist during a turn.
+
 For residents, spiders and rats the gait follows distance at the game's current speed and scale. A stop, a slow spell or a size change preserves the phase of the planted foot. The pose clock remains available to the original sprites. If a particular action has no frame group, the rig keeps the action and uses the standing group as a fallback.
 
 The catalogue assigns clothing independently of the face code. Within each of its 17 outfit groups, the list position selects one of three variants. The renderer fits clothing, armour and equipment to the figure and binds them to its skeleton. `ui/images/resident_fabrics.png` supplies hair, leather, linen and brocade detail.

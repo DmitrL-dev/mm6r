@@ -11,6 +11,7 @@ using mm6r::render::kShadowCascades;
 using mm6r::render::kShadowReach;
 using mm6r::render::ShadowCascade;
 using mm6r::render::shadowCascades;
+using mm6r::render::shadowCoverage;
 
 namespace {
 
@@ -99,4 +100,50 @@ TEST_CASE("shadowCascades: a light straight above does not break the view") {
     CHECK(std::isfinite(p.x));
     CHECK(std::isfinite(p.y));
     CHECK(inside(cascades[0], Vec3(10.0f, 600.0f, 0.0f), false));
+}
+
+TEST_CASE("shadowCoverage: casters in the core of a square need only that depth map") {
+    for (const bool homogeneous : {false, true}) {
+        for (const auto light : {Vec3(0, 0, 1), glm::normalize(Vec3(1, 0, 0.07f))}) {
+            const auto maps =
+                shadowCascades({1600, -339, 97}, {0, 1, 0}, light, kLow, kHigh, kResolution, homogeneous);
+            const Vec3 side(0, 1, 0);
+            for (std::size_t i = 0; i < kShadowCascades; ++i) {
+                // Above or beyond the camera along the light, still the same shadow.
+                const Vec3 at = maps[i].centre + (side * (0.3f * kShadowReach[i])) + light * 6000.0f;
+                const auto mask = shadowCoverage(maps, at, 80.0f);
+                for (std::size_t j = 0; j < kShadowCascades; ++j)
+                    CHECK(mask[j] == (j == i));
+            }
+            const auto outside = shadowCoverage(maps, maps.back().centre + side * 38000.0f, 100);
+            for (const auto visible : outside)
+                CHECK_FALSE(visible);
+        }
+    }
+}
+
+TEST_CASE("shadowCoverage: keep both maps at a join including receiver bias and the filter footprint") {
+    for (const int resolution : {512, 2048}) {
+        const auto maps = shadowCascades({0, 0, 100}, {0, 1, 0}, {0, 0, 1}, kLow, kHigh, resolution, false);
+        for (std::size_t i = 0; i + 1 < kShadowCascades; ++i) {
+            const float radius = 70.0f;
+            const float reach = kShadowReach[i];
+            const float filter = maps[i + 1].texel;
+            for (float sign : {-1.0f, 1.0f}) {
+                const auto maskAt = [&](float x) {
+                    return shadowCoverage(maps, maps[i].centre + Vec3(sign * x, 0, 0), radius);
+                };
+                for (const float x : {reach + radius, reach - radius, 0.98f * reach - radius - 3 * filter}) {
+                    const auto mask = maskAt(x);
+                    CHECK(mask[i]);
+                    CHECK(mask[i + 1]);
+                }
+                CHECK_FALSE(maskAt(0.98f * reach - radius - 5 * filter)[i + 1]);
+                CHECK_FALSE(maskAt(reach + radius + 2 * maps[i].texel)[i]);
+            }
+        }
+        const auto wholeWorld = shadowCoverage(maps, Vec3(0), 60000);
+        for (const auto visible : wholeWorld)
+            CHECK(visible);
+    }
 }

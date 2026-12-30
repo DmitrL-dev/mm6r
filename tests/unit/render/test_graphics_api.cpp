@@ -1,10 +1,14 @@
+#include "mm6r/core/png.h"
 #include "mm6r/render/camera.h"
 #include "mm6r/render/renderer.h"
 
 #include <bgfx/bgfx.h>
 #include <doctest/doctest.h>
 
+#include <fstream>
+
 #include "support/data_path.h"
+#include "support/temp_dir.h"
 
 using mm6r::render::cardInUse;
 using mm6r::render::cardNumbered;
@@ -42,6 +46,37 @@ TEST_CASE("Metal: render and read back a frame" *
     CHECK(image->height() == static_cast<mm6r::u32>(size.y));
     const mm6r::core::Rgba8 expected{0x24, 0x68, 0xac, 0xff};
     CHECK(image->at(image->width() / 2, image->height() / 2) == expected);
+
+    // Check the final window too. Empty bars must leave the whole image alone,
+    // including when the previous frame did have bars.
+    for (const auto inset : {mm6r::IVec2{1, 0}, mm6r::IVec2{0, 1}, mm6r::IVec2{0, 0}}) {
+        const mm6r::test::TempDir temp;
+        const auto path = temp.path() / "window.png";
+        renderer.value()->setGameRect(inset, size - 2 * inset);
+        renderer.value()->beginFrame(0x2468acff);
+        Renderer::captureFrame(path);
+        Renderer::endFrame();
+        for (int i = 0; i < 12 && !Renderer::frameCaptured(); ++i) {
+            renderer.value()->clearFrame(0x2468acff);
+        }
+        REQUIRE(Renderer::frameCaptured());
+        mm6r::core::Image reference(image->width(), image->height());
+        for (mm6r::u32 y = 0; y < reference.height(); ++y) {
+            for (mm6r::u32 x = 0; x < reference.width(); ++x) {
+                const bool side = inset.x && (x == 0 || x + 1 == reference.width());
+                const bool end = inset.y && (y == 0 || y + 1 == reference.height());
+                reference.at(x, y) = side || end ? mm6r::core::Rgba8{0, 0, 0, 255} : expected;
+            }
+        }
+        const auto png = mm6r::core::encodePng(reference);
+        std::ifstream file(path, std::ios::binary);
+        REQUIRE(file.is_open());
+        std::vector<std::byte> bytes(png.size());
+        file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        REQUIRE(file.good());
+        CHECK(file.peek() == std::char_traits<char>::eof());
+        CHECK(bytes == png);
+    }
 
     // The world pass goes into the image seen by the UI. Exercise two
     // target sizes and a plain frame afterwards without a map.

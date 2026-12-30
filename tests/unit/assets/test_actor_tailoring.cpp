@@ -13,11 +13,11 @@ namespace {
 using namespace mm6r;
 using namespace mm6r::assets;
 
-Actor tailored(Body body, u32 variant) {
+Actor tailored(Body body, u32 variant, Outfit style = Outfit::Resident) {
     SpriteViews views;
     views.front() = core::Image(40, 120);
     std::ranges::fill(views.front().pixels(), core::Rgba8{164, 121, 73, 255});
-    return bindActor(views, body, variant);
+    return bindActor(views, body, variant, nullptr, {style, 0});
 }
 
 TEST_CASE("Actor: sleeve heads stay within adult shoulder proportions across cuts") {
@@ -27,6 +27,7 @@ TEST_CASE("Actor: sleeve heads stay within adult shoulder proportions across cut
             CAPTURE(static_cast<int>(body));
             const auto actor = tailored(body, id);
             float reach = 0;
+            std::array<float, 2> inner{}, outer{};
             for (std::size_t i = 0; i < actor.skin.size(); ++i) {
                 const auto bone = actor.skin[i].first;
                 if (bone != LeftArm && bone != RightArm)
@@ -34,9 +35,160 @@ TEST_CASE("Actor: sleeve heads stay within adult shoulder proportions across cut
                 const auto p = actor.surface.positions[i] / actor.rig.height;
                 if (p.z > 0.73f)
                     reach = std::max(reach, std::abs(p.y));
+                if (actor.skin[i].second != Spine)
+                    continue;
+                const auto side = bone == LeftArm ? 0u : 1u;
+                if (std::abs(p.y) <= .079f)
+                    inner[side] = std::max(inner[side], p.z);
+                if (std::abs(p.y) >= .106f)
+                    outer[side] = std::max(outer[side], p.z);
             }
             CHECK(reach > 0.115f);
             CHECK(reach < (body == Body::Skirt ? 0.139f : 0.15f));
+            for (auto side : {0u, 1u}) {
+                CHECK(outer[side] > .76f);
+                CHECK(inner[side] > .802f);
+                CHECK(inner[side] - outer[side] > (body == Body::Skirt ? .020f : .011f));
+            }
+        }
+    }
+}
+
+TEST_CASE("Actor: the neck narrows above the collar and turns with the underside of the jaw") {
+    for (auto body : {Body::Human, Body::Skirt}) {
+        for (u32 id : {0u, 1u, 2u, 3u, 11u, 17u}) {
+            CAPTURE(id);
+            CAPTURE(static_cast<int>(body));
+            const auto actor = tailored(body, id);
+            float root = 0, throat = 0, jaw = 0, follow = 0;
+            for (std::size_t i = 0; i < actor.skin.size(); ++i) {
+                const auto b = actor.skin[i];
+                const auto uv = actor.surface.uvs[i] * 512.f;
+                if (b.first != Spine || b.second != Head || uv.x >= 24 || uv.y >= 64)
+                    continue;
+                const auto p = actor.surface.positions[i] / actor.rig.height;
+                if (std::abs(p.z - .818f) < .002f)
+                    root = std::max(root, std::abs(p.y));
+                if (std::abs(p.z - .837f) < .002f)
+                    throat = std::max(throat, std::abs(p.y));
+                if (std::abs(p.z - .848f) < .002f) {
+                    jaw = std::max(jaw, std::abs(p.y));
+                    if (p.x > .025f && std::abs(p.y) < .001f)
+                        follow = b.blend;
+                }
+            }
+            CHECK(throat > .025f);
+            CHECK(throat < (body == Body::Skirt ? .029f : .0325f));
+            CHECK(root > throat + .008f);
+            CHECK(jaw > throat + .0015f);
+            CHECK(follow > .7f);
+        }
+    }
+}
+
+TEST_CASE("Actor: the gorget folds back to the throat across the top of the metal") {
+    for (auto body : {Body::Human, Body::Skirt}) {
+        const auto actor = tailored(body, 1, Outfit::Knight);
+        float throat = 0, inside = 1, outside = 0;
+        for (std::size_t i = 0; i < actor.skin.size(); ++i) {
+            const auto b = actor.skin[i];
+            if (b.first != Spine || b.second != Head)
+                continue;
+            const auto p = actor.surface.positions[i] / actor.rig.height;
+            if (std::abs(p.y) > .0001f || p.x < 0 || std::abs(p.z - .822f) > .001f)
+                continue;
+            const auto uv = actor.surface.uvs[i] * 512.f;
+            if (uv.x < 24 && uv.y < 64)
+                throat = p.x;
+            else {
+                inside = std::min(inside, p.x);
+                outside = std::max(outside, p.x);
+            }
+        }
+        REQUIRE(throat > .025f);
+        CHECK(inside < throat);
+        CHECK(inside > throat - .002f);
+        CHECK(outside > throat + .004f);
+    }
+}
+
+TEST_CASE("Actor: the folded linen clears both bound edges of the bodice") {
+    for (auto body : {Body::Human, Body::Skirt}) {
+        for (u32 id : {2u, 17u}) {
+            const auto actor = tailored(body, id);
+            const auto& mesh = actor.surface;
+            // Project along the front view. Compare the actual triangles
+            // since the collar and binding have different row spacings.
+            for (float y : {-.046f, .046f}) {
+                for (float z : {.795f, .803f}) {
+                    float linen = 0, vest = 0;
+                    for (std::size_t i = 0; i < mesh.indices.size(); i += 3) {
+                        const auto k = mesh.indices[i];
+                        const auto joint = actor.skin[k].first;
+                        if (joint != Spine && joint != Pelvis)
+                            continue;
+                        const auto a = mesh.positions[k] / actor.rig.height;
+                        if (std::abs(a.z - z) > .025f || std::abs(a.y - y) > .025f)
+                            continue;
+                        const auto b = mesh.positions[mesh.indices[i + 1]] / actor.rig.height - a;
+                        const auto c = mesh.positions[mesh.indices[i + 2]] / actor.rig.height - a;
+                        const float d = b.y * c.z - c.y * b.z;
+                        if (std::abs(d) < 1.e-10f)
+                            continue;
+                        const float u = ((y - a.y) * c.z - (z - a.z) * c.y) / d;
+                        const float v = ((z - a.z) * b.y - (y - a.y) * b.z) / d;
+                        if (u < 0 || v < 0 || u + v > 1)
+                            continue;
+                        const float depth = a.x + u * b.x + v * c.x;
+                        const auto uv = mesh.uvs[k] * 512.f;
+                        if (uv.x > 128 && uv.x < 320 && uv.y < 64)
+                            linen = std::max(linen, depth);
+                        if ((uv.x > 320 && uv.x < 448 && uv.y < 64) || uv.y > 340)
+                            vest = std::max(vest, depth);
+                    }
+                    CHECK(vest > .01f);
+                    CHECK(linen > vest + .001f);
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("Actor: the courier strap crosses the shoulder and the buckle has two rails and a pin") {
+    for (auto body : {Body::Human, Body::Skirt}) {
+        for (u32 id : {3u, 11u}) {
+            CAPTURE(id);
+            CAPTURE(static_cast<int>(body));
+            const auto actor = tailored(body, id);
+            const float side = id == 3 ? 1.f : -1.f;
+            bool shoulder = false, inner = false, outer = false, pin = false;
+            float strap = 0, sleeve = 0;
+            for (std::size_t i = 0; i < actor.skin.size(); ++i) {
+                const auto b = actor.skin[i];
+                if (b.second != Spine && b.second != Head)
+                    continue;
+                const auto p = actor.surface.positions[i] / actor.rig.height;
+                const auto uv = actor.surface.uvs[i] * 512.f;
+                const float across = side * p.y;
+                if (b.first == (side > 0 ? LeftArm : RightArm) && b.second == Spine)
+                    sleeve = std::max(sleeve, p.z);
+                if (uv.x > 320 && uv.x < 448 && uv.y < 64 && p.z > .774f) {
+                    shoulder |= p.x < -.015f && across > .050f;
+                    if (across > .05f)
+                        strap = std::max(strap, p.z);
+                }
+                if (b.metalness > .7f && p.x > .060f && std::abs(p.z - .687f) < .009f) {
+                    inner |= across < 0;
+                    outer |= across > .019f;
+                    pin |= across > .005f && across < .014f;
+                }
+            }
+            CHECK(shoulder);
+            CHECK(strap > sleeve - .002f);
+            CHECK(strap < sleeve + .006f);
+            CHECK(inner);
+            CHECK(outer);
+            CHECK(pin);
         }
     }
 }

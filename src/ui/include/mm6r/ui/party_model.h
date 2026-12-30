@@ -22,6 +22,12 @@ struct PartyCreationRules;
 
 namespace mm6r::ui {
 
+// Only the largest pile in party.json has an id. The sparkle and the hint
+// both belong to whichever pile the party's current balance puts on screen.
+[[nodiscard]] inline bool isGoldPile(const Node& node) {
+    return node.image == "coinlg" || node.image == "coinmid" || node.image == "coinsm";
+}
+
 // The bindings of the party on the main screen (06):
 //   party.<i>.face              the icon of character i's face (its set's first picture)
 //   party.<i>.hp, party.<i>.sp  current over full, 0 to 1

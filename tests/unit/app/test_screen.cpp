@@ -4,12 +4,15 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <ostream>
 #include <string>
 #include <vector>
+
+#include "../../../src/app/hud_layout.h"
 
 using mm6r::IVec2;
 using mm6r::app::fitAspect;
@@ -75,6 +78,71 @@ bool overlap(const mm6r::ui::Placed& a, const mm6r::ui::Placed& b) {
 }
 
 } // namespace
+
+TEST_CASE("the Modern HUD leaves whole corner buttons clickable and lines up the counters") {
+    using mm6r::Vec2;
+    const auto file = std::filesystem::path(MM6R_UI_DIR) / "layouts" / "party.json";
+    std::ifstream in(file, std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    const auto layout = mm6r::ui::parseLayout(text, file.generic_string());
+    REQUIRE(layout);
+    const auto classic = mm6r::app::hudDials(false);
+    CHECK(classic.centre == 62);
+    CHECK(classic.clockRadius == 56);
+    CHECK(classic.mapRadius == 56);
+    const auto dials = mm6r::app::hudDials(true);
+    CHECK(dials.clockRadius >= 48);
+    CHECK(dials.mapRadius >= 52);
+    const mm6r::ui::Bindings all = [](std::string_view) { return std::optional<std::string>("1"); };
+    for (const auto screen : {Vec2(640, 480), Vec2(1280, 720), Vec2(1280, 800), Vec2(2592, 1080)}) {
+        CAPTURE(screen.x);
+        const float scale = screen.y / 480;
+        auto party = mm6r::ui::arrange(layout.value(), {0, 0}, screen, scale, all);
+        const auto original = party;
+        mm6r::app::placeModernHud(party, screen, scale);
+        const auto byId = [&](std::string_view id) -> const mm6r::ui::Placed& {
+            const auto it = std::ranges::find_if(party, [&](const auto& p) { return p.node->id == id; });
+            REQUIRE(it != party.end());
+            return *it;
+        };
+        const float inset = dials.centre * scale;
+        const auto clear = [&](const auto& p, Vec2 centre, float radius) {
+            const Vec2 end = p.position + p.size;
+            const float dx = centre.x - std::clamp(centre.x, p.position.x, end.x);
+            const float dy = centre.y - std::clamp(centre.y, p.position.y, end.y);
+            CHECK(dx * dx + dy * dy > radius * radius);
+        };
+        clear(byId("hud.rest"), Vec2(inset), dials.clockRadius * scale);
+        clear(byId("hud.options"), {screen.x - inset, inset}, dials.mapRadius * scale);
+        CHECK(inset + dials.mapRadius * scale < byId("hud.hireling.0").position.y);
+        for (const auto* id : {"hud.rest", "hud.options"}) {
+            const auto& p = byId(id);
+            CHECK(p.size.x >= 28 * scale);
+            CHECK(mm6r::ui::buttonAt(party, p.position + p.size * .5f) == &p);
+        }
+        const auto& food = byId("hud.food");
+        const auto& gold = byId("hud.gold");
+        CHECK(food.position.y == gold.position.y);
+        CHECK_FALSE(overlap(food, byId("hud.buff.fire")));
+        CHECK_FALSE(overlap(gold, byId("hud.hireling.3")));
+        int pictures = 0;
+        for (std::size_t i = 0; i < party.size(); ++i) {
+            const auto& p = party[i];
+            if (p.node->command.starts_with("party.")) {
+                CHECK(p.position == original[i].position);
+                CHECK(p.size == original[i].size);
+            }
+            const auto& image = p.node->image;
+            if (image == "apple" || image == "coinlg" || image == "coinmid" || image == "coinsm") {
+                const auto& label = image == "apple" ? food : gold;
+                CHECK(label.position.y + label.size.y < p.position.y);
+                CHECK(p.position.x + p.size.x / 2 == doctest::Approx(label.position.x + label.size.x / 2));
+                ++pictures;
+            }
+        }
+        CHECK(pictures == 4);
+    }
+}
 
 TEST_CASE("the party's screen: what stands in the corners runs into nothing at the limits") {
     const auto file = std::filesystem::path(MM6R_UI_DIR) / "layouts" / "party.json";

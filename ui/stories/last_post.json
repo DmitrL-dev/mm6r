@@ -37,7 +37,7 @@
     {
       "id": "washer",
       "map": "oute3.odm",
-      "note": {"en": "A clothes peg marks Meret’s wagon. Feel the seam on the coat’s shoulder.", "ru": "У Мерет на косяке прищепка. В фургоне прощупаем плечевой шов кафтана."},
+      "note": {"en": "A clothes peg marks Meret’s wagon. The coat’s left shoulder seam is stiff.", "ru": "Фургон Мерет выдаёт прищепка на косяке. У кафтана жёсткий шов на левом плече."},
       "name": {"en": "Meret Wick", "ru": "Мерет Свечка"},
       "weather": {
         "rain": {"en": "In this fine rain my sheets come off the line heavier than out of the tub.", "ru": "В такую морось простыни с верёвки снимаю тяжелее, чем из корыта."},
@@ -131,6 +131,7 @@
           },
           {
             "id": "short",
+            "pose": "turned_cuffs",
             "text": {
               "en": "A second row of buttonholes comes into view. A red thread runs from them towards the stiff shoulder.",
               "ru": "Открывается второй ряд петель. От него к жёсткому плечу уходит красная нитка."
@@ -281,6 +282,20 @@
           ]
         },
         {
+          "id": "buckle",
+          "look": "player",
+          "when": ["!coat", "@neighbours.luck_keep"],
+          "text": {"en": "Tann says no shiny things? Cover that buckle. It'll scratch my board. I wash here till the court rules on my house. Turn back the cuffs on that wet post coat. My brother Lenn's. Came in yesterday. I sewed him into his shroud six months ago.", "ru": "Танн велел блестящего не носить? Прикройте пряжку, а то доску поцарапаете. Пока за дом идёт тяжба, стираю тут. Отогните обшлага на мокром кафтане гонца. Кафтан брата моего, Ленна. Вчера принесли. А Ленна я полгода назад в саван зашила."},
+          "weather": {
+            "rain": {"en": "My whole yard shines in the rain. Am I to put a sheet over it?", "ru": "В дождь у меня весь двор блестит. Мне что, простынёй его накрыть?"},
+            "thunder": {"en": "Ask Tann how I’m to cover up the lightning. Has he got a cuff big enough for the sky?", "ru": "Спросите Танна, чем мне молнию прикрыть. Есть у него обшлаг на всё небо?"}
+          },
+          "choices": [
+            {"say": {"en": "What should we look for?", "ru": "Что искать?"}, "next": "hint"},
+            {"say": {"en": "Who brought it back?", "ru": "Кто его принёс?"}, "next": "carrier"}
+          ]
+        },
+        {
           "id": "wet",
           "look": "player",
           "when": ["!coat"],
@@ -308,7 +323,7 @@
         {
           "id": "cuffs",
           "look": "clue",
-          "text": {"en": "Meret slips a finger through the hole. “He was fishing a plum out of the kettle. Burnt his sleeve and his tongue. Never could wait for the pot to cool.”", "ru": "Палец Мерет выглядывает из дырочки. «Он из котла сливы тянул. Рукав прожёг, язык обварил. Никогда не мог дождаться, пока остынут»."},
+          "text": {"en": "I was stewing plums. Lenn fished one out of the pot with his fingers. Burnt his sleeve, scalded his tongue. He used a spoon for the second one.", "ru": "Варила я сливы. Ленн одну из котла пальцами выудил. Рукав прожёг, язык обварил. А за второй уже с ложкой полез."},
           "choices": [
             {"say": {"en": "What does the notice say?", "ru": "Что там в бумаге?"}, "next": "debt"}
           ]

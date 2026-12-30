@@ -1,7 +1,9 @@
 #include "mm6r/assets/asset_catalog.h"
+#include "mm6r/assets/sprite_volume.h"
 #include "mm6r/assets/surface.h"
 #include "mm6r/game/building.h"
 #include "mm6r/game/map_source.h"
+#include "mm6r/render/frame_data.h"
 #include "mm6r/render/map_view.h"
 #include "mm6r/render/renderer.h"
 #include "mm6r/rules/street.h"
@@ -9,15 +11,137 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <fstream>
 #include <iostream>
 #include <iterator>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
+#include "../../../src/render/opaque_bitmap.h"
 #include "support/data_path.h"
+
+TEST_CASE("opaqueBitmap: skip the shadow alpha test only for complete opaque original textures") {
+    using namespace mm6r;
+    assets::MeshBatch batch;
+    batch.texture = "RHCTR";
+    const auto solid = [](u32 w, u32 h) {
+        core::Image image(w, h);
+        for (auto& pixel : image.pixels())
+            pixel.a = 255;
+        return image;
+    };
+    std::array levels{solid(8, 16), solid(4, 8), solid(2, 4), solid(1, 2)};
+    const auto opaque = [&] { return render::opaqueBitmap(batch, levels); };
+    REQUIRE(opaque());
+    for (auto& level : levels) {
+        CAPTURE(level.width());
+        auto& alpha = level.pixels().back().a;
+        alpha = 254;
+        CHECK_FALSE(opaque());
+        alpha = 127;
+        CHECK_FALSE(opaque());
+        alpha = 0;
+        CHECK_FALSE(opaque());
+        alpha = 255;
+    }
+    CHECK_FALSE(render::opaqueBitmap(batch, std::span(levels).first(1))); // replacement texture
+    CHECK_FALSE(render::opaqueBitmap(batch, std::span(levels).first(3)));
+    levels[2] = solid(3, 4);
+    CHECK_FALSE(opaque());
+    levels[2] = solid(2, 3);
+    CHECK_FALSE(opaque());
+
+    // An 8x8 model texture has exactly four levels after downsampling.
+    levels = {solid(8, 8), solid(4, 4), solid(2, 2), solid(1, 1)};
+    batch.terrain = true;
+    REQUIRE(opaque());
+    batch.colorKey = true;
+    CHECK_FALSE(opaque());
+    batch.colorKey = false;
+    batch.water = true;
+    CHECK_FALSE(opaque());
+    batch.water = false;
+    batch.terrain = false;
+    batch.animation.emplace_back();
+    CHECK_FALSE(opaque());
+    batch.animation.clear();
+    REQUIRE(opaque());
+    batch.texture = "art:decor/tree/7#0";
+    CHECK_FALSE(opaque());
+    batch.texture = "#room-window";
+    CHECK_FALSE(opaque());
+}
+
+TEST_CASE("Fountain: only a visible sculpture uses the outdoor frame's four jet contacts" *
+          doctest::skip(!mm6r::test::hasData() || mm6r::test::environment("MM6R_TEST_WORLD_3D") != "1")) {
+    using namespace mm6r;
+    auto platform = platform::Platform::create();
+    REQUIRE(platform.ok());
+    auto window = platform::Window::create({.title = "mm6r", .size = {320, 180}, .hidden = true});
+    REQUIRE(window.ok());
+    auto renderer = render::Renderer::create(*window.value());
+    REQUIRE(renderer.ok());
+    auto catalog = assets::AssetCatalog::open(*test::dataPath());
+    auto maps = game::LodMapSource::open(*test::dataPath());
+    REQUIRE(catalog.ok());
+    REQUIRE(maps.ok());
+    auto map = maps.value().outdoor("oute3");
+    REQUIRE(map.ok());
+    const auto& frames = catalog.value().frames();
+    const auto sprites =
+        assets::buildOutdoorSprites(map.value().geometry, &map.value().state, catalog.value().decorations(),
+                                    catalog.value().monsters(), frames);
+    const auto found =
+        std::ranges::find(sprites, Vec3(-9728, -7168, 192), &assets::SpritePlacement::position);
+    REQUIRE(found != sprites.end());
+    auto sprite = *found;
+    const Vec4 pool(sprite.position.x, sprite.position.y, 76, sprite.position.z);
+    const auto first = assets::spriteImage(frames, sprite.firstFrame, 0, 0);
+    // Only the first frame is original. Later pictures stand for an art pack.
+    auto boards = render::SpriteBillboards::create([&](std::string_view name, int) {
+        return render::SpriteBillboards::SpritePicture{.image = core::Image(16, 266),
+                                                       .size =
+                                                           name == first.sprite ? IVec2(0) : IVec2(16, 266),
+                                                       .fallingWater = true};
+    });
+    REQUIRE(boards.ok());
+    render::Camera camera;
+    camera.position = sprite.position + Vec3(0, -420, 190);
+    camera.yaw = 1.5707963f;
+    const auto sample = [&](bool modern, bool models, double seconds) {
+        render::IndoorLighting light;
+        light.modern = modern;
+        light.splashes.back() = pool;
+        boards.value()->beginFrame(camera, {320, 180}, models, true, {}, {}, std::span(&pool, 1));
+        boards.value()->fountainSplashes(light, std::span(&sprite, 1), frames, seconds);
+        return light;
+    };
+    CHECK(sample(false, true, 0).splashes.back() == pool);
+    CHECK(sample(true, false, 0).splashes.back() == pool);
+    const auto light = sample(true, true, 0);
+    REQUIRE(light.splashes.back().z == -pool.z);
+    const auto data = render::frameData(light);
+    REQUIRE(data.has_value());
+    const auto hits = assets::fountainImpacts(Vec2(pool), sprite.yaw, pool.z);
+    for (std::size_t i = 0; i < hits.size(); ++i) {
+        const auto texel = render::kFrameDropsAt + render::kMaxDrops - hits.size() + i;
+        for (int c = 0; c < 4; ++c)
+            CHECK(data->at(texel * 4 + c) == hits[i][c]);
+    }
+    const auto group = frames.group(sprite.firstFrame);
+    REQUIRE(group.size() > 1);
+    CHECK(sample(true, true, group.front().time / assets::kFrameTimeUnitsPerSecond).splashes.back() == pool);
+    CHECK(sample(true, true, 0).splashes.back().z == -pool.z);
+    sprite.modelled = true;
+    CHECK(sample(true, true, 0).splashes.back() == pool);
+    sprite.modelled = false;
+    camera.position.y -= 7000;
+    CHECK(sample(true, true, 0).splashes.back() == pool);
+}
 
 TEST_CASE("World 3D: rendering and picking across the map catalogue" *
           doctest::skip(!mm6r::test::hasData() || mm6r::test::environment("MM6R_TEST_WORLD_3D") != "1")) {
@@ -83,7 +207,10 @@ TEST_CASE("World 3D: rendering and picking across the map catalogue" *
             return signature;
         };
         const auto original = coat();
-        for (const std::string phase : {"coat", ""}) {
+        auto previous = original;
+        // Back out after turning the cuffs, then follow the thread on a second inspection.
+        for (const std::string phase : {"turned_cuffs", "", "turned_cuffs", "coat", ""}) {
+            CAPTURE(phase);
             interior.phase = phase;
             renderer.value()->beginFrame(0x000000ff);
             REQUIRE(view.refreshClue(interior));
@@ -93,7 +220,10 @@ TEST_CASE("World 3D: rendering and picking across the map catalogue" *
             CHECK(batches.size() == count);
             CHECK(view.lightCount() == lights);
             CHECK(view.drawnTriangles() == view.triangleCount());
-            CHECK((coat() == original) == phase.empty());
+            const auto shape = coat();
+            CHECK(shape != previous);
+            CHECK((shape == original) == phase.empty());
+            previous = shape;
         }
         CHECK(view.triangleCount() == before);
     }

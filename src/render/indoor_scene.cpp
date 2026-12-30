@@ -1,5 +1,7 @@
 #include "mm6r/render/indoor_scene.h"
 
+#include "mm6r/assets/entryway.h"
+#include "mm6r/assets/furnishings.h"
 #include "mm6r/assets/surface.h"
 #include "mm6r/render/portal_visibility.h"
 #include "mm6r/render/texture.h"
@@ -26,6 +28,7 @@
 #include <vector>
 
 #include "draw_series.h"
+#include "opaque_bitmap.h"
 #include "shader_program.h"
 #include "views.h"
 #include "world_lighting.h"
@@ -49,7 +52,34 @@ struct Finish {
 };
 
 using SharedFinish = std::shared_ptr<const Finish>;
+
+// The outdoor scene stays live while the party visits different houses.
+// Share the uploaded finishes with it, without keeping the maps or their
+// GPU handles alive beyond the last scene using this set of paintings.
+struct RoomFinishes {
+    std::array<const core::Rgba8*, 3> paintings;
+    std::map<assets::RoomFinish, SharedFinish> surfaces;
+    // Street marks and indoor furniture use the same two textures. A map
+    // without marks need not keep them resident between visits.
+    std::weak_ptr<const Finish> furnishings;
+};
+
+std::shared_ptr<RoomFinishes> roomFinishes(const assets::ArchitectureArt& art) {
+    if (art.detail.empty() && art.street.empty() && art.quarry.empty())
+        return {};
+    static thread_local std::weak_ptr<RoomFinishes> recent;
+    const std::array paintings{art.detail.pixels().data(), art.street.pixels().data(),
+                               art.quarry.pixels().data()};
+    if (auto live = recent.lock(); live && live->paintings == paintings)
+        return live;
+    auto fresh = std::make_shared<RoomFinishes>();
+    fresh->paintings = paintings;
+    recent = fresh;
+    return fresh;
+}
+
 struct FinishCache {
+    RoomFinishes* rooms = nullptr;
     std::map<std::tuple<assets::StreetFinish, u32, u32>, SharedFinish> swatches;
     std::optional<core::Image> dirt;
     SharedFinish gravel;
@@ -60,6 +90,11 @@ struct BatchFrame {
     Texture material;
     SharedFinish base, footing, alternate, verge;
     std::array<float, 4> tint = kWhite;
+    bool opaqueShadow = false;
+
+    // The furnishing atlas uses the same picture in both modes and in
+    // shadows. Its shared base owns both textures, with no separate copy.
+    const Texture& picture() const { return !colour.valid() && base ? base->facade : colour; }
 };
 
 struct GpuBatch {
@@ -67,6 +102,8 @@ struct GpuBatch {
     bgfx::DynamicVertexBufferHandle vertices = BGFX_INVALID_HANDLE;
     std::size_t source = 0; // the batch of the mesh it was made from
     std::size_t vertexCount = 0;
+    Vec3 centre{0};
+    float radius = 0;
     bgfx::IndexBufferHandle indices = BGFX_INVALID_HANDLE;
     bgfx::IndexBufferHandle finishIndices = BGFX_INVALID_HANDLE;
     bgfx::IndexBufferHandle lines = BGFX_INVALID_HANDLE;
@@ -87,6 +124,17 @@ struct GpuBatch {
     std::optional<assets::StreetFinish> finish;
     Texture bottom; // still water's bottom (assets::MeshBatch::bottom); none: invalid
 
+    void bound(std::span<const assets::WorldVertex> points) {
+        Vec3 low(std::numeric_limits<float>::max()), high(std::numeric_limits<float>::lowest());
+        for (const auto& v : points) {
+            const Vec3 p(v.x, v.y, v.z);
+            low = glm::min(low, p);
+            high = glm::max(high, p);
+        }
+        centre = (low + high) * 0.5f;
+        radius = glm::length(high - centre);
+    }
+
     using FrameKey = std::tuple<std::string, bool, bool, bool, bool, bool,
                                 std::optional<assets::StreetFinish>, bool, bool>;
     FrameKey key(const std::string& name) const {
@@ -101,19 +149,47 @@ struct GpuBatch {
 BatchFrame loadBatchFrame(const IndoorScene::TextureLoader& loadTexture, std::string_view name,
                           const GpuBatch& batch, const assets::MeshBatch& source,
                           const assets::ArchitectureArt& architecture, FinishCache& cache) {
+    BatchFrame frame;
+    const bool shareAtlas = cache.rooms && name == assets::kFurnishingsTexture && !batch.water &&
+                            !batch.terrain && !batch.colorKey && batch.animation.empty();
+    if (shareAtlas) {
+        frame.base = cache.rooms->furnishings.lock();
+        if (frame.base)
+            return frame;
+    }
     std::vector<core::Image> levels;
     if (batch.trim) {
         levels.push_back(assets::trimAtlas());
     } else {
         levels = loadTexture(name, batch.colorKey);
     }
-    BatchFrame frame;
     frame.colour = Texture(levels, Texture::Filter::Linear, Texture::Wrap::Repeat);
     if (!batch.water && frame.colour.valid()) {
+        frame.opaqueShadow = opaqueBitmap(source, levels);
         using enum assets::StreetFinish;
         const auto upload = [](const core::Image& image) {
             return Texture(std::span(&image, 1), Texture::Filter::Linear, Texture::Wrap::Repeat);
         };
+        // Exterior frames also use #room-beam. Preserve their street finish
+        // and keep the ordinary colour picture available to the classic pass.
+        if (cache.rooms && !batch.modernOnly && name.starts_with("#room-")) {
+            if (const auto finish = assets::roomFinish(name)) {
+                auto [it, fresh] = cache.rooms->surfaces.try_emplace(*finish);
+                if (fresh) {
+                    const auto maps = assets::roomMaps(*finish, architecture);
+                    if (!maps.colour.empty()) {
+                        auto layer = std::make_shared<Finish>(upload(maps.colour), upload(maps.material));
+                        if (layer->facade.valid() && layer->material.valid())
+                            it->second = std::move(layer);
+                    }
+                }
+                frame.base = it->second;
+                if (name == "#room-wall")
+                    frame.tint = {.91f, .89f, .86f, 1};
+                else if (name == "#room-lime")
+                    frame.tint = {1.04f, 1.08f, 1.12f, 1};
+            }
+        }
         // Leave single-level replacement art and animated or keyed faces alone.
         if (levels.size() > 1 && !name.starts_with('#') && !batch.colorKey && batch.animation.empty()) {
             const auto& base = levels.front();
@@ -194,6 +270,11 @@ BatchFrame loadBatchFrame(const IndoorScene::TextureLoader& loadTexture, std::st
         if (!frame.base && !frame.verge)
             frame.material = upload(assets::surfaceMap(levels.front(), batch.terrain, batch.trim));
     }
+    if (shareAtlas && frame.colour.valid() && frame.material.valid()) {
+        frame.base = std::make_shared<Finish>(std::move(frame.colour), std::move(frame.material),
+                                              batch.materialSurface);
+        cache.rooms->furnishings = frame.base;
+    }
     return frame;
 }
 
@@ -216,7 +297,9 @@ struct IndoorScene::State {
     bgfx::UniformHandle material = BGFX_INVALID_HANDLE;
     LightingUniforms lighting;
     Texture white; // for lines
+    std::shared_ptr<RoomFinishes> rooms;
     std::vector<GpuBatch> batches;
+    assets::PavedGround paving;
     bgfx::VertexBufferHandle portals = BGFX_INVALID_HANDLE;
     u32 portalVertices = 0;
     bgfx::VertexBufferHandle invisible = BGFX_INVALID_HANDLE;
@@ -307,6 +390,8 @@ void IndoorScene::makeBatches(State& state, const assets::WorldMesh& mesh, const
     }
 
     FinishCache cache;
+    state.rooms = roomFinishes(architecture);
+    cache.rooms = state.rooms.get();
     for (std::size_t b = 0; b < mesh.batches.size(); ++b) {
         const auto& batch = mesh.batches[b];
         if (batch.indices.empty()) {
@@ -319,13 +404,14 @@ void IndoorScene::makeBatches(State& state, const assets::WorldMesh& mesh, const
         gpu.water = batch.water;
         gpu.terrain = batch.terrain;
         gpu.trim = batch.texture == assets::kTrimTexture;
-        if (batch.texture == "#furnishings")
+        if (batch.texture == assets::kFurnishingsTexture)
             gpu.roomSurface = LightingUniforms::kClueSurface;
         else if (batch.texture == "#room-window" || batch.texture == "#room-rose")
             gpu.roomSurface = LightingUniforms::kRoomGlass;
-        gpu.modernOnly = gpu.trim || batch.texture == "#waystation" ||
-                         ((batch.texture.starts_with("#room-") || batch.texture == "#furnishings") &&
-                          !batch.sectors.empty() && batch.sectors.front().sector == 0);
+        gpu.modernOnly =
+            gpu.trim || batch.texture == "#waystation" ||
+            ((batch.texture.starts_with("#room-") || batch.texture == assets::kFurnishingsTexture) &&
+             !batch.sectors.empty() && batch.sectors.front().sector == 0);
         // The same joinery textures occur in indoor rooms. Only the
         // exterior panels added in sector zero get the street finishes.
         if (gpu.trim)
@@ -366,19 +452,20 @@ void IndoorScene::makeBatches(State& state, const assets::WorldMesh& mesh, const
                 gpu.frames.push_back(loadBatchFrame(loadTexture, name, gpu, batch, architecture, cache));
             }
         }
-        if (!std::ranges::all_of(gpu.frames, &Texture::valid, &BatchFrame::colour)) {
+        if (!std::ranges::all_of(gpu.frames, &Texture::valid, &BatchFrame::picture)) {
             continue;
         }
         std::vector<assets::WorldVertex> ground;
         if (gpu.terrain && gpu.alternate && gpu.frames.front().base && gpu.frames.front().alternate) {
             ground = batch.vertices;
-            assets::markPavingEdges(ground, std::span(partition).last(gpu.alternate));
+            assets::markPavingEdges(ground, std::span(partition).last(gpu.alternate), &state.paving);
         } else if (gpu.frames.front().verge && !gravelCorners.empty()) {
             ground = batch.vertices;
             for (auto& v : ground)
                 v.darkness = gravelCorners.contains({v.x, v.y}) ? -1.0f : 0.0f;
         }
         const auto& vertices = ground.empty() ? batch.vertices : ground;
+        gpu.bound(vertices);
         gpu.vertices = bgfx::createDynamicVertexBuffer(
             bgfx::copy(vertices.data(), static_cast<u32>(vertices.size() * sizeof(assets::WorldVertex))),
             layout);
@@ -434,6 +521,7 @@ void IndoorScene::destroyBatches(State& state) {
         bgfx::destroy(batch.lines);
     }
     state.batches.clear();
+    state.paving.cells.clear();
     if (bgfx::isValid(state.portals)) {
         bgfx::destroy(state.portals);
         state.portals = BGFX_INVALID_HANDLE;
@@ -452,7 +540,7 @@ void IndoorScene::remake(const assets::WorldMesh& mesh, const TextureLoader& loa
 }
 
 void IndoorScene::updateVertices(const assets::WorldMesh& mesh, std::span<const std::size_t> batches) {
-    for (const auto& gpu : m_state->batches) {
+    for (auto& gpu : m_state->batches) {
         if (gpu.source >= mesh.batches.size() || std::ranges::find(batches, gpu.source) == batches.end()) {
             continue;
         }
@@ -460,6 +548,7 @@ void IndoorScene::updateVertices(const assets::WorldMesh& mesh, std::span<const 
         if (vertices.size() != gpu.vertexCount) {
             continue;
         }
+        gpu.bound(vertices);
         bgfx::update(
             gpu.vertices, 0,
             bgfx::copy(vertices.data(), static_cast<u32>(vertices.size() * sizeof(assets::WorldVertex))));
@@ -580,7 +669,7 @@ void IndoorScene::draw(const Camera& camera, IVec2 viewport, const IndoorDrawOpt
                     bgfx::setTexture(kMaterialStage, m_state->material, bgfx::TextureHandle{map.handle()});
                 }
                 submit(kFaces, authored && layer == frame.base ? frame.tint : kWhite,
-                       authored ? layer->facade : frame.colour, faceOffset, batch.water, batch.terrain,
+                       authored ? layer->facade : frame.picture(), faceOffset, batch.water, batch.terrain,
                        gravel);
                 m_state->drawnTriangles += count / 3;
             };
@@ -622,17 +711,26 @@ void IndoorScene::draw(const Camera& camera, IVec2 viewport, const IndoorDrawOpt
     }
 }
 
-void IndoorScene::drawShadows(const ShadowMap& shadows, double seconds, bool modern) const {
+void IndoorScene::drawShadows(const ShadowMap& shadows,
+                              const std::array<ShadowCascade, kShadowCascades>& cascades, double seconds,
+                              bool modern) const {
     for (const auto& batch : m_state->batches) {
         // The sea and the rivers lie flat at the bottom: nothing below to shade.
         if (batch.water || (batch.modernOnly && !modern)) {
             continue;
         }
-        const Texture& texture = batch.frameAt(seconds).colour;
+        const auto& frame = batch.frameAt(seconds);
+        const u16 texture = frame.picture().handle();
+        const auto coverage = shadowCoverage(cascades, batch.centre, batch.radius);
         for (std::size_t cascade = 0; cascade < kShadowCascades; ++cascade) {
+            if (!coverage[cascade])
+                continue;
             bgfx::setVertexBuffer(0, batch.vertices);
             bgfx::setIndexBuffer(batch.indices);
-            shadows.submit(cascade, texture.handle());
+            if (frame.opaqueShadow)
+                shadows.submitOpaque(cascade, texture);
+            else
+                shadows.submit(cascade, texture);
         }
     }
 }
@@ -643,7 +741,7 @@ void IndoorScene::drawFireShadows(const FireShadows& shadows, double seconds,
         if (batch.water || (batch.modernOnly && !modern)) {
             continue;
         }
-        const Texture& texture = batch.frameAt(seconds).colour;
+        const Texture& texture = batch.frameAt(seconds).picture();
         for (std::size_t fire = 0; fire < std::min(shadows.count(), near.size()); ++fire) {
             const auto runs = visibleRuns(batch.sectors, near[fire], false);
             for (std::size_t side = 0; side < kFireShadowSides; ++side) {
@@ -718,7 +816,7 @@ void IndoorScene::drawFireReach(const FireShadows& shadows, double seconds,
             if (batch.modernOnly && !modern) {
                 continue;
             }
-            const Texture& texture = batch.frameAt(seconds).colour;
+            const Texture& texture = batch.frameAt(seconds).picture();
             for (std::size_t side = 0; side < kFireShadowSides; ++side) {
                 bgfx::setVertexBuffer(0, batch.vertices);
                 bgfx::setIndexBuffer(part.indices);
@@ -726,6 +824,10 @@ void IndoorScene::drawFireReach(const FireShadows& shadows, double seconds,
             }
         }
     }
+}
+
+bool IndoorScene::paved(Vec2 at) const {
+    return m_state->paving.contains(at);
 }
 
 std::size_t IndoorScene::batchCount() const {

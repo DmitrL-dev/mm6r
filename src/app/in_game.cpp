@@ -44,6 +44,7 @@
 #include <utility>
 #include <vector>
 
+#include "hud_layout.h"
 #include "local_weather.h"
 #include "visits.h"
 
@@ -77,6 +78,7 @@ constexpr auto kLoadShare = std::chrono::milliseconds(20);
 constexpr Vec2 kCreationMessageAt{170.0f, 140.0f};
 // The keys of the sounds the mixer plays over and over.
 constexpr int kFootstepsLoop = 0;
+constexpr int kRoomFootstepsLoop = 2;
 constexpr int kFirstDoorLoop = 1000;
 // The speakers (the exe's channels): the keepers and guards one, each
 // character its own, down from the first.
@@ -436,7 +438,11 @@ core::Result<void> InGame::goTo(const Destination& destination) {
         return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
     });
     if (here) {
-        placeParty(destination.at, destination.yaw);
+        auto at = destination.at;
+        if (m_options.wantsModern() && m_view && m_view->outdoorEnhancements() && m_visits &&
+            m_shownLoads == m_world.mapLoads())
+            at = m_visits->wagonExit(at).value_or(at);
+        placeParty(at, destination.yaw);
         return {};
     }
     return m_world.travel(destination.map, 0,
@@ -1093,8 +1099,7 @@ void InGame::drawGlimmers(IVec2 viewport) {
     for (const auto& placed : m_partyPlaced) {
         const auto& image = placed.node->image;
         const bool apple = placed.node->id == "hud.apple";
-        const bool coins = image == "coinlg" || image == "coinmid" || image == "coinsm";
-        if (!apple && !coins) {
+        if (!apple && !ui::isGoldPile(*placed.node)) {
             continue;
         }
         auto found = m_glimmerMiddles.find(image);
@@ -1182,6 +1187,32 @@ bool InGame::windowOverWorld() const {
     return m_characterOpen || m_bookOpen || m_rest != Rest::Closed || m_quickReferenceOpen || m_menu ||
            m_settingsOpen || m_loadOpen || m_world.openedChest() != nullptr;
 }
+
+namespace {
+
+// A single soft contact shadow for the original pictures. The edges fade
+// to nothing on a bright sky; a night view needs no artificial light rim.
+void hudShadow(render::Canvas& canvas, render::Texture& texture, Vec2 centre, Vec2 size, float scale) {
+    if (!texture.valid()) {
+        constexpr u32 kSide = 96;
+        core::Image shade(kSide, kSide);
+        for (u32 y = 0; y < kSide; ++y) {
+            for (u32 x = 0; x < kSide; ++x) {
+                const Vec2 p = (Vec2(x, y) + .5f) * (2.f / kSide) - 1.f;
+                const float falloff = std::clamp((1.f - glm::dot(p, p)) * 1.75f, 0.f, 1.f);
+                const float alpha = falloff * falloff * (3.f - 2.f * falloff);
+                shade.at(x, y) = {4, 7, 11, static_cast<u8>(alpha * 156)};
+            }
+        }
+        texture = render::Texture(shade, render::Texture::Filter::Linear);
+    }
+    size += Vec2(16 * scale);
+    const std::array<render::Canvas::Quad, 1> quad{
+        {{.position = centre + Vec2(0, 2 * scale) - size * .5f, .size = size}}};
+    canvas.draw(texture, quad);
+}
+
+} // namespace
 
 void InGame::drawParty(IVec2 viewport) {
     if (!m_partyLayout || !m_partyPainter || !m_characterWindow) {
@@ -1394,6 +1425,19 @@ void InGame::drawParty(IVec2 viewport) {
         return party(path);
     };
     m_partyPlaced = ui::arrange(*m_partyLayout, position, size, scale, bindings);
+    if (m_options.modernGraphics) {
+        placeModernHud(m_partyPlaced, screen, scale);
+        for (const auto& p : m_partyPlaced) {
+            const auto& node = *p.node;
+            const bool face = node.command.starts_with("party.select.");
+            if (face || node.id == "hud.apple" || node.visibleIf.starts_with("{hud.pile.") ||
+                node.id == "hud.rest" || node.id == "hud.options") {
+                // Include the glass arcs round a portrait, never its neighbours.
+                const Vec2 size = face ? p.size + Vec2(18 * scale) : p.size;
+                hudShadow(*m_canvas, m_hudShadow, p.position + p.size * .5f, size, scale);
+            }
+        }
+    }
     // The spellbook's button: the selected character's book as it opens, none
     // for one with no school (the user's design); made only when it changes.
     std::string cover;
@@ -2085,6 +2129,12 @@ std::string InGame::decorationHint(std::uint32_t event) const {
 }
 
 std::string InGame::pointedHint() const {
+    // Indoor outlines have no building labels. Don't name a target behind
+    // the map when it is the map that a click would open.
+    if (m_options.modernGraphics && !relativeMouse() && !m_world.house() && m_world.indoor() && m_minimap &&
+        m_minimap->contains(m_pointer)) {
+        return {};
+    }
     // The world: a face, a decoration or an item it meets first, unless a
     // sprite drawn nearer (a decoration or a monster, as the original: "tree",
     // "Peasant") hides it.
@@ -2228,7 +2278,7 @@ std::string InGame::pointedHint() const {
         if (placed.node->id == "hud.apple") {
             return ui::filledPattern(text.at(kFoodText), {std::format("{}", party.food)});
         }
-        if (placed.node->id == "hud.coins") {
+        if (ui::isGoldPile(*placed.node)) {
             std::string pattern(text.at(kGoldText));
             std::erase(pattern, '"');
             return ui::filledPattern(pattern,
@@ -4423,12 +4473,43 @@ void InGame::playSound(std::uint32_t id, std::optional<Vec3> at, float pitch) {
     }
 }
 
+audio::Wave InGame::footstepWave(std::uint32_t sound, bool inRoom) const {
+    if (!m_soundBank)
+        return {};
+    // The world already chose the surface under the party, including wood
+    // on roofs over the plaza. Only the two dirt sounds can become stone.
+    const auto& steps = m_soundRules.steps;
+    if (!inRoom && m_options.modernGraphics && m_view && m_world.outdoor() && steps.dirt) {
+        const auto running = static_cast<std::int64_t>(steps.dirt) + steps.run;
+        const char* name = sound == steps.dirt ? "walkstone" : sound == running ? "runstone" : nullptr;
+        if (name && m_view->paved(Vec2(m_world.party().position))) {
+            if (auto wave = m_soundBank->waveNamed(name))
+                return wave;
+        }
+    }
+    return m_soundBank->wave(sound);
+}
+
+void InGame::playFootsteps(std::optional<std::uint32_t> sound, bool inRoom) {
+    if (!m_mixer)
+        return;
+    const int key = inRoom ? kRoomFootstepsLoop : kFootstepsLoop;
+    const auto wave = sound && m_settings.walkSound ? footstepWave(*sound, inRoom) : nullptr;
+    if (wave)
+        m_mixer->loop(key, wave, inRoom ? .55f : 1.f);
+    else
+        m_mixer->stop(key);
+}
+
 void InGame::silenceLoops(bool keepWeather) {
     if (m_mixer == nullptr) {
         return;
     }
-    if (!keepWeather && m_localWeather)
-        m_localWeather->silence(*m_mixer);
+    if (!keepWeather) {
+        m_mixer->stop(kRoomFootstepsLoop);
+        if (m_localWeather)
+            m_localWeather->silence(*m_mixer);
+    }
     m_mixer->stop(kFootstepsLoop);
     for (const auto door : m_doorLoops) {
         m_mixer->stop(kFirstDoorLoop + static_cast<int>(door));
@@ -4479,15 +4560,10 @@ void InGame::playWorldSounds() {
     if (m_mixer != nullptr) {
         m_mixer->listen(m_camera.position, m_camera.forward());
         m_mixer->update();
-        // The party's footsteps, one sound over and over (read from the exe).
-        constexpr int kFootsteps = kFootstepsLoop;
-        const auto steps = m_world.paused() || !m_settings.walkSound ? std::nullopt : m_world.footsteps();
-        const auto wave = steps && m_soundBank != nullptr ? m_soundBank->wave(*steps) : nullptr;
-        if (wave) {
-            m_mixer->loop(kFootsteps, wave);
-        } else {
-            m_mixer->stop(kFootsteps);
-        }
+        // On the frame of a return from a visit, the last world step can
+        // still be the one taken outside before entering the room.
+        if (m_world.paused() || !m_settings.walkSound || m_lastSteps > 0)
+            playFootsteps(m_world.paused() ? std::nullopt : m_world.footsteps(), false);
         // The doors moving, each over and over from where it is (read from
         // the exe); the ones that stopped fall silent.
         constexpr int kFirstDoor = kFirstDoorLoop;
@@ -4680,9 +4756,13 @@ void InGame::drawClock(IVec2 viewport) {
     if (!m_clockDial) {
         return;
     }
-    constexpr float kRadius = 56.0f;
-    constexpr float kMargin = 6.0f;
+    const auto dials = hudDials(m_options.modernGraphics);
     const float scale = static_cast<float>(viewport.y) / kFrameHeight;
+    const Vec2 centre(dials.centre * scale);
+    const float radius = dials.clockRadius * scale;
+    if (m_options.modernGraphics) {
+        hudShadow(*m_canvas, m_hudShadow, centre, Vec2(2 * radius), scale);
+    }
     const auto date = m_world.clock().date();
     const auto* moon = rules::moonOn(m_world.clock().pace(), date.day);
     m_clockDial->draw(
@@ -4693,7 +4773,7 @@ void InGame::drawClock(IVec2 viewport) {
          .month = std::string(m_maps->text().at(kFirstMonthText + static_cast<std::size_t>(date.month))),
          .year = date.year,
          .moon = moon != nullptr ? moon->picture : std::string()},
-        Vec2((kRadius + kMargin) * scale), kRadius * scale);
+        centre, radius);
 }
 
 void InGame::leaveRoom() {
@@ -6230,6 +6310,15 @@ bool InGame::handlePick(const platform::Event& event) {
                 castOnItem(m_character, *cell);
             }
         }
+        m_controls.release(event);
+        return true;
+    }
+    // Picks precede the book buttons in handleEvent. A click on a dial
+    // must neither open the book nor cast at something hidden behind it.
+    if (m_options.modernGraphics && (m_pick->far || m_pick->monster) && event.type == Type::MouseDown &&
+        event.button == platform::MouseButton::Left && !windowOverWorld() && !m_world.house() &&
+        ((m_clockDial && m_clockDial->contains(m_pointer)) ||
+         (m_minimap && m_minimap->contains(m_pointer)))) {
         m_controls.release(event);
         return true;
     }
@@ -11359,8 +11448,7 @@ void InGame::updateSky() {
             static_cast<double>(game::GameClock::kTicksPerMinute * game::GameClock::kMinutesPerDay);
         const double days = static_cast<double>(m_world.clock().ticks()) / kTicksPerDay;
         auto& sky = m_options.sky;
-        const bool modernSky = m_localWeather && m_options.modernGraphics && m_options.lighting &&
-                               m_options.textured && !m_options.wireframe && m_world.outdoor();
+        const bool modernSky = m_localWeather && m_options.wantsModern() && m_world.outdoor();
         sky.sun = rules::sunDirection(m_skyRules, m_world.clock().hour());
         sky.moon =
             modernSky ? rules::modernMoonDirection(m_skyRules, days) : rules::moonDirection(m_skyRules, days);
@@ -11685,10 +11773,19 @@ void InGame::draw(IVec2 viewport, IVec2 origin) {
     // The way out of a dungeon and a hireling's talk are over the view of it.
     // Once a frame: drawn again, its sky would cover the sprites drawn first.
     const auto drawMap = [&] {
-        m_view->draw(m_camera, viewport, m_mapSeconds, m_world.clock().hour(), m_options);
+        std::optional<Vec3> landing, eye;
+        if (m_options.wantsModern() && !m_view->outdoorEnhancements() && m_visits && m_world.outdoor() &&
+            m_shownLoads == m_world.mapLoads()) {
+            landing = m_visits->wagonExit(m_world.party().position);
+            if (landing)
+                eye = Vec3(Vec2(*landing), m_camera.position.z);
+        }
+        m_view->draw(m_camera, viewport, m_mapSeconds, m_world.clock().hour(), m_options, eye);
         // A device falling back to the original pass must never leave
         // invisible walls. The departing view above belongs to the old map.
         m_world.setRoofs(m_view->roofs());
+        if (landing && m_view->outdoorEnhancements())
+            placeParty(*landing, m_world.party().yaw);
         drawWeather(viewport);
         drawDarkness(viewport);
         if (m_visits && !windowOverWorld() && !overWorld())
@@ -11718,11 +11815,13 @@ void InGame::draw(IVec2 viewport, IVec2 origin) {
         // The map at the top right, under the gold; outdoors and in.
         if (m_minimap && !windowOverWorld() &&
             (m_world.outdoor() != nullptr || m_world.indoor() != nullptr)) {
-            constexpr float kRadius = 56.0f;
-            constexpr float kMargin = 6.0f;
+            const auto dials = hudDials(m_options.modernGraphics);
             const float scale = static_cast<float>(viewport.y) / kFrameHeight;
-            const Vec2 centre(static_cast<float>(viewport.x) - ((kRadius + kMargin) * scale),
-                              (kRadius + kMargin) * scale);
+            const Vec2 centre(static_cast<float>(viewport.x) - dials.centre * scale, dials.centre * scale);
+            const float radius = dials.mapRadius * scale;
+            if (m_options.modernGraphics) {
+                hudShadow(*m_canvas, m_hudShadow, centre, Vec2(2 * radius), scale);
+            }
             const auto& party = m_world.party();
             // Wizard Eye on the party: its marks by its mastery (read from
             // the exe), outdoors and in.
@@ -11739,14 +11838,14 @@ void InGame::draw(IVec2 viewport, IVec2 origin) {
                     m_world.doors() != nullptr ? m_world.doors()->vertices() : std::span<const Vec3>{};
                 m_minimap->drawIndoor(*m_canvas, map->geometry, vertices,
                                       m_world.seenOutlines(m_world.mapFile()), party.position, party.yaw,
-                                      centre, kRadius * scale, arrowPixels(kArrowScale, scale), marks,
+                                      centre, radius, arrowPixels(kArrowScale, scale), marks,
                                       buffRules.wizardEyeEvents > 0 && sight >= buffRules.wizardEyeEvents);
             } else {
-                m_minimap->draw(*m_canvas, m_world.mapFile(), party.position, party.yaw, centre,
-                                kRadius * scale, arrowPixels(kArrowScale, scale), marks);
+                m_minimap->draw(*m_canvas, m_world.mapFile(), party.position, party.yaw, centre, radius,
+                                arrowPixels(kArrowScale, scale), marks);
             }
         }
-        // The clock at the top left, as large as the map; outdoors and in;
+        // The clock at the top left, outdoors and in;
         // over the rest window too, its hands running as the time passes.
         if (!windowOverWorld() ||
             (m_rest != Rest::Closed && !m_characterOpen && !m_bookOpen && !m_quickReferenceOpen && !m_menu &&

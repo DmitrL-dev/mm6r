@@ -68,7 +68,11 @@ With modern graphics, watch the four hero portraits on the outdoor HUD when ligh
 
 The portraits respond even with `Models3D` off. A [passer-by’s eyelids](../../src/assets/actor_speech.cpp) move on the 3D model itself. During a visit the outdoor interface gives way to the speaker in the room. Eik turns an ear towards a noise. Rupp looks for the speaker’s lips.
 
-The 11 residents with clues have **80 weather lines in 41 greetings**. Including general observations by residents, the three collections have 246 bilingual weather lines. All 34 greetings after an ending distinguish rain from thunder. Flags select the greeting first. The [visit controls](../../src/app/visit_controls.cpp) then check conditions in priority order. For each condition the greeting’s line takes precedence over the resident’s general one. When rain and thunder coincide, `thunder` comes before `rain`.
+With `Models3D` on, visit the same speaker by day and at night in a room where you can see a side window from the counter. Watch the cheek nearest the window when lightning strikes. As the speaker turns, follow the glint of the window in the eyes.
+
+The 11 residents with clues have **86 weather lines in 44 greetings**. Including general observations by residents, the three collections have 252 bilingual weather lines. All 34 greetings after an ending distinguish rain from thunder. Flags select the greeting first. The [visit controls](../../src/app/visit_controls.cpp) then check conditions in priority order. For each condition the greeting’s line takes precedence over the resident’s general one. When rain and thunder coincide, `thunder` comes before `rain`.
+
+Save outside before meeting Tann or inspecting any clues. Use that save to compare all three answers in rain without thunder. Split the feather (`2`) and Runa offers to split the roof (`halves`). Leave Tann the luck (`3`) and Runa wonders where to dry her trousers (`pockets`). Her gesture stays the same. If you take the noisy luck (`1`), visit Meret. In `buckle` she wonders how to cover her entire rain-slick yard with a sheet.
 
 In the rain Meret recalls a key on a shelf, a letter by a sleeve or ink on a rota. In a storm the same outcomes bring back her old shutters, a worry about the letter or the day everyone picked her to carry the mail. Watch where she looks in conversation and inspect the objects afterwards. She describes reaching for the shutters in words. At Nel’s, once both banks are safe, the broken handle is visible. Nel tells you about reaching for it in fog and catching thin air.
 
@@ -80,16 +84,16 @@ For example, in [Through the Wall](../../ui/stories/neighbours.json), Old Wirt k
 
 Across the two investigations, 87 lines of dialogue and 14 inspection lines use `look`. The host turns to the party (`player`), an object (`clue`) or aside (`away`). The host may be out of frame during inspection. Eight more nodes in the neighbourhood stories use `counter` to frame the work surface. The next reply can bring the speaker back into view.
 
-In `pilot.cold`, `wet_left` places two drops on Runa’s left hand, one by her middle finger and one by her little finger. They fall at different intervals and keep falling straight down once they leave her hand. Perrin recalls losing his drumsticks (`drum.loud`), Nelda asks how to price missing cloth (`moth.copy`) and Orma recalls a request for half a loaf with crust all round (`oven.shares`). All three show their empty hands with `palms`, without drops. The table below gives the reason for each glance. Some of the work described in dialogue remains in the text.
+In `pilot.cold`, `pilot.halves` and `pilot.pockets`, `wet_left` places two drops on Runa’s left hand, one by her middle finger and one by her little finger. They fall at different intervals and keep falling straight down once they leave her hand. Perrin recalls losing his drumsticks (`drum.loud`), Nelda asks how to price missing cloth (`moth.copy`) and Orma recalls a request for half a loaf with crust all round (`oven.shares`). All three show their empty hands with `palms`, without drops. The table below gives the reason for each glance. Some of the work described in dialogue remains in the text.
 
 | Host | First occasion | What the decision changes |
 | --- | --- | --- |
-| Meret | In `wet` she wants the sword moved. In `hint` she indicates the coat’s shoulder. | In `filed` she watches the salvaged sleeve. In `paid` she looks aside as she slips off the little key. In `signed` she seeks a witness’s eye. |
+| Meret | In `wet` she asks you to mind the board. In `buckle` she tells you to cover the buckle. In `hint` she looks towards the coat. | In `filed` she watches the salvaged sleeve. In `paid` she looks aside as she slips off the little key. In `signed` she seeks a witness’s eye. |
 | Rupp | His head stays down in `spoon`. Only in `stamp` does he feel the footfall and turn to the speaker’s lips. | In `tug` he checks the tension in the cord. In `two` he turns aside as he gives his daughter the dawn watch. With `attention` set to `lips`, aim below the eyes only when attending to the player. |
 | Tessa | Her glance in `office` gives away the blotting paper. | In `found` she avoids your gaze when she admits silencing the apprentice. In `answer` she looks straight at you and takes on the accounts herself. |
 | Lynne | In `work` she shows where to knock. | In `caught` she watches your reaction to the bill. She turns aside at the memory of the fire in `why` and finds a place for her signature in `baker`. |
 | Tiva | In `sight` she checks that the visitor has both eyes open. | In `send` she looks to the scope. In `wait` she looks away, leaving the pass unanswered. |
-| Runa | In `cold` she waits for you to choose a hand. In `palm` she catches your reaction to the melting flame. | In `north` she waits for shadows by the wall. In `south` she returns to the marks on the sooty glass. In `cross` she shares a joke with the rescuers. |
+| Runa | In `cold` she waits for you to choose a hand. In `palm` she catches your reaction to the melting flame. | In `north` she waits for shadows by the wall. In `south` she looks at the lamp and recalls the notches on her boat’s rail. In `cross` she shares a joke with the rescuers. |
 | Ors | In `key` his look asks for quiet. In `notch` he notices a foreign mark. | In `give` he turns aside at the mention of his son. In `lost` he seeks someone to take his key. Only in `hand` can he let himself look away. |
 | Ivna | In `entry` she indicates the twin lights. In `split` she waits for you to steady the handle. | In `lost` she looks at the broken socket. In `cross` a blow of the axe draws her attention away. |
 | Eik | In `entry` he hears footsteps. In `heard` he leans towards the cup of ice. With `attention` set to `sound`, turn his ear to the source. | In `south` he listens to the chain at the lock. In `both` he hears whispering under the stove. His eyes should never track a hidden object. |
@@ -98,15 +102,15 @@ In `pilot.cold`, `wet_left` places two drops on Runa’s left hand, one by her m
 
 ## 3. Eleven objects that carry a memory
 
-In [The Last Post](../../ui/stories/last_post.json) and [The Thawing Shadow](../../ui/stories/thaw.json) the first matching row of `clue.appearance` determines how an object looks. The tables list all 31 phases in order. `specimen` combines the story and resident IDs. `prop` supplies the type. Until a row matches, `phase` is empty. Weather can affect an exposed surface in any phase.
+The 11 clues in [The Last Post](../../ui/stories/last_post.json) and [The Thawing Shadow](../../ui/stories/thaw.json) have 31 phases selected by saved flags. The tables list them in the order checked in `clue.appearance`. The first match takes precedence over any temporary `pose` during inspection. With neither, the object keeps its original appearance. `specimen` combines the story and resident IDs. `prop` supplies the type. Weather can affect an exposed surface in any phase.
 
-The choice sets flags immediately. Even if the player leaves halfway through a gesture, the [object model](../../src/assets/furnishing_clues.inc) shows the result on the next visit. When Ors hands over his key, the cup of ice stays at the inspection point. Check that the imprint is visible in low light and that the player can examine the cup again from the same side.
+The choice sets flags immediately. The [object model](../../src/assets/furnishing_clues.inc) shows the saved result on the next visit. For example, when Ors hands over his key, the cup of ice stays at the inspection point. Check that the imprint is visible in low light and that the player can examine the cup again from the same side.
 
 ### The post
 
 | Object | Where to look | Visible changes, highest priority first |
 | --- | --- | --- |
-| `last_post.washer` · `coat` | The sleeve and the shelf below the hanger. | `end_open` a dark scorch ring and a letter. `end_quiet` a key on the damp shelf. `end_bond` a folded sleeve and a sheet peeking out of the mailbag. `coat` the shortened sleeve reveals the buttonholes. |
+| `last_post.washer` · `coat` | The cuffs and the shelf below the hanger. | `end_open` a dark scorch ring and a letter. `end_quiet` a key on the damp shelf. `end_bond` a folded sleeve and a sheet peeking out of the mailbag. `coat` one sleeve is gathered into folds. |
 | `last_post.bell` · `bell` | A brass spoon hangs above the water. | `daughter` two pairs of boots by the bowl. `board` a cord runs down to the floor. `knock` a peg and socket with three notches. Ripples spread across the water when the state changes. |
 | `last_post.ledger` · `ledger` | The raised edge of the blotter. | `ink` the opposite edge is up now, revealing a blot and a forked pen stroke. Tessa supplies the date. |
 | `last_post.barrel` · `barrel` | The brace at the false bottom. | `tapped` the brace tilts and a bill with lines of writing shows beneath the false bottom. The conversation gives both amounts. |
@@ -240,15 +244,17 @@ Start a fresh game in `oute3.odm`. Approach the door and press `Space`, then poi
 | Target | Numbers | Result |
 | --- | --- | --- |
 | Meret | `1` | `wet` → `hint`. The party has met her and has yet to examine the coat. |
-| Coat | `2 1 1` | `damp` → `short` → `wax` → `fit`. Phase `coat`. |
+| Coat | `2 1 1` | `damp` → `short` → `wax` → `fit`. In `short` and `wax` the coat takes the temporary pose `turned_cuffs`. In `fit` the phase changes to `coat`. |
 | Meret again | `1 1 1` | `seen` → `cuffs` → `debt` → `roads`. Hella, Tessa and Vey appear in the journal. |
 | Runa | `1` | `cold` → `wet`. So far, only the meeting is recorded. |
 | Lamp | `2 1` | `lamp` → `move` → `palm`. Phase `border`, state `frost` on both sides. |
 | Runa again | `1 1` | `light` → `isles` → `course`. The party knows where to find Ors and Ivna. |
 
-Repeat from a fresh start, inspecting the objects first. Meret should open with `seen` and Runa with `light`. A change in weather may change a resident’s observation. Answer order and availability stay the same.
+Repeat from a fresh start. Before talking to the owners, inspect the coat through `fit` and the lamp through `palm`. Meret should open with `seen` and Runa with `light`. A change in weather may change a resident’s observation. Answer order and availability stay the same.
 
 ### Variations to check
+
+**Two shots of the coat.** Capture `damp`, press `2` and capture `short` from the same angle. Both cuffs reveal a second row of buttonholes. A red thread runs from one cuff to the shoulder. Press `Esc` and inspect the coat again. This time choose `1` to reach `wax` with the cuffs still down. The text describes feeling the wax bead through the cloth.
 
 1. Approach both wagons upwind and downwind. Turn in place. The direction of rain relative to the wagon should stay the same. Portraits should dry gradually under cover. Look away from the roof while remaining under it and check that shelter still holds.
 2. Examine each clue before and after speaking to its owner, by day, at night and in bad weather. Check that a hint is visible from the accessible side and that the action works even in `dark` and `lost`. Leave during a gesture. Load a save made after inspecting the barrel and check that the bill is still visible.

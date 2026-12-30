@@ -41,6 +41,7 @@ struct StoryNode {
     std::string foley; // a single physical action on entering a reply
     StoryGesture gesture = StoryGesture::None;
     WeatherRemarks weather; // specific to this greeting, after its conditions have been met
+    std::string pose;       // temporary change while handling a clue, never a saved flag
 };
 
 struct Conversation {
@@ -94,7 +95,9 @@ struct Story {
     [[nodiscard]] bool known(const StoryResident& resident, const StoryFlags& flags) const;
     [[nodiscard]] bool met(const StoryResident& resident, const StoryFlags& flags) const;
     [[nodiscard]] std::string state(const StoryResident& resident, const StoryFlags& flags) const;
-    [[nodiscard]] std::string appearance(const StoryResident& resident, const StoryFlags& flags) const;
+    [[nodiscard]] std::string appearance(const StoryResident& resident, const StoryFlags& flags,
+                                         const StoryNode* inspection = nullptr,
+                                         std::string_view current = {}) const;
 };
 
 [[nodiscard]] core::Result<Story> parseStory(std::string_view text, std::string_view source);
