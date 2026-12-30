@@ -7,6 +7,8 @@ Fails when a file in the zip
   * holds a path of a developer's home directory (the build machine's own
     are GitHub's runners, whose user is "runneradmin" or "runner").
 
+For a Windows or macOS player package, also check the complete scene sound bank.
+
 Usage: python scripts/check_package.py <package.zip>
 """
 
@@ -17,6 +19,7 @@ import zipfile
 from pathlib import PurePosixPath
 
 from check_repository import FORBIDDEN_EXTENSIONS, FORBIDDEN_SIGNATURES, MACHINE_PATH
+from package import SCENE_SOUNDS, valid_sound
 
 RUNNER_USERS = {b"runneradmin", b"runner"}
 
@@ -37,14 +40,38 @@ def check_entry(name: str, data: bytes) -> list[str]:
     return problems
 
 
+def check_archive(package: zipfile.ZipFile) -> list[str]:
+    # Only apply the bank requirement to a recognised player package.
+    names = set(package.namelist())
+    roots = [root for program, root in (
+        ("mm6r.exe", "mm6r/"),
+        ("mm6r.app/Contents/MacOS/mm6r", "mm6r.app/Contents/Resources/"),
+    ) if program in names or root + "rules/mm6.json" in names]
+    folders = tuple(root.casefold() + "ui/sounds/" for root in roots)
+    missing = {root + sound for root in roots for sound in SCENE_SOUNDS}
+    problems: list[str] = []
+    for entry in package.infolist():
+        name = entry.filename
+        data = package.read(entry)
+        problems += check_entry(name, data)
+        if entry.is_dir() or not name.casefold().startswith(folders):
+            continue
+        if name not in missing:
+            problems.append(f"{name}: unexpected or duplicate scene sound")
+            continue
+        missing.remove(name)
+        if not valid_sound(data[:44], len(data)):
+            problems.append(f"{name}: expected a canonical mono 22050 Hz PCM16 WAV")
+    problems.extend(f"{name}: missing scene sound" for name in sorted(missing))
+    return problems
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print(__doc__)
         return 2
-    problems: list[str] = []
     with zipfile.ZipFile(sys.argv[1]) as package:
-        for name in package.namelist():
-            problems += check_entry(name, package.read(name))
+        problems = check_archive(package)
     for problem in problems:
         print(problem)
     print(f"{sys.argv[1]}: {'problems found' if problems else 'clean'}")

@@ -5,6 +5,7 @@ mm6r_add_module(audio
         foley.cpp
         miniaudio.cpp
         mixer.cpp
+        scene_sounds.cpp
         sound_bank.cpp
     DEPS
         mm6r::core

@@ -4,6 +4,7 @@
 #include "mm6r/assets/atmosphere.h"
 #include "mm6r/assets/moonlight.h"
 #include "mm6r/audio/foley.h"
+#include "mm6r/audio/scene_sounds.h"
 #include "mm6r/game/exposure.h"
 
 #include <glm/geometric.hpp>
@@ -65,10 +66,50 @@ std::string LocalWeather::portrait(const InGame& play, std::size_t slot, bool vi
     return play.facePicture(slot);
 }
 
-void LocalWeather::thunder(InGame& play, bool indoors) {
-    const auto clap = m_echo.update(m_seconds, play.m_options.sky.atmosphere);
-    if (clap && play.m_mixer && play.m_mixer->soundVolume() > 0)
-        (void)play.m_mixer->once(StormEcho::kVoice, audio::thunder(clap->variant, indoors), clap->volume);
+void LocalWeather::thunder(InGame& play, double elapsed, bool indoors) {
+    const auto& air = play.m_options.sky.atmosphere;
+    auto* mixer = play.m_mixer;
+    if (const auto clap = m_echo.update(m_seconds, air)) {
+        m_tail = {};
+        if (!mixer || mixer->soundVolume() <= 0)
+            return;
+        const auto wave = play.m_sceneSounds ? play.m_sceneSounds->thunder(clap->variant, indoors)
+                                             : audio::thunder(clap->variant, indoors);
+        // Indoor recordings already include the wall. Keep the same playhead
+        // when a strike heard outside follows the party through a doorway.
+        if (mixer->once(StormEcho::kVoice, wave, clap->volume) && !indoors)
+            m_tail.volume = clap->volume;
+        return;
+    }
+    if (m_tail.volume <= 0 || !(elapsed > 0))
+        return;
+    if (!mixer || !air.active) {
+        m_tail = {};
+        return;
+    }
+    // The indoor takes measure 3.7 dB lower. Reach 95% of the change in
+    // a quarter second, always relative to the original pre-slider level.
+    constexpr float kSheltered = .65313f;
+    const float target = std::lerp(kSheltered, 1.f, std::clamp(air.exposure, 0.f, 1.f));
+    if (target == m_tail.gain || mixer->soundVolume() <= 0)
+        return;
+    m_tail.gain = std::lerp(target, m_tail.gain, static_cast<float>(std::exp(-12 * elapsed)));
+    if (std::abs(m_tail.gain - target) < .0001f)
+        m_tail.gain = target;
+    if (!mixer->setLevel(StormEcho::kVoice, m_tail.volume * m_tail.gain))
+        m_tail = {};
+}
+
+void LocalWeather::ambience(InGame& play, double elapsed, bool indoors, bool talking) {
+    if (!play.m_mixer)
+        return;
+    if (!play.m_sceneSounds || !play.m_options.modernGraphics) {
+        silence(*play.m_mixer);
+        return;
+    }
+    const auto& sounds = *play.m_sceneSounds;
+    m_audio.update(*play.m_mixer, {sounds.rain(false), sounds.rain(true), sounds.wind()},
+                   play.m_options.sky.atmosphere, elapsed, indoors, talking);
 }
 
 void LocalWeather::applyExposure(InGame& play, bool inRoom) const {
@@ -125,6 +166,7 @@ void LocalWeather::update(InGame& play, const rules::WeatherNow& forecast, doubl
         // Same-map beacons can move the listener without a map load or
         // an advance of the clock. A doorway leaves this position alone.
         m_echo = {};
+        m_tail = {};
         hidePortraits();
         if (play.m_mixer)
             play.m_mixer->stop(StormEcho::kVoice);
@@ -137,16 +179,22 @@ void LocalWeather::update(InGame& play, const rules::WeatherNow& forecast, doubl
         m_prepared = true;
         m_last = eye;
     }
+    if (seconds + 1e-6 < m_seconds)
+        m_tail = {};
     if (seconds < m_seconds) {
         m_field.reset();
         m_damp = 0;
         play.m_wet = 0;
     }
     m_seconds = seconds;
-    thunder(play, world.house() != nullptr);
     m_budget = 2;
     m_exposure = glm::mix(m_target, m_exposure, static_cast<float>(std::exp(-6.5 * elapsed)));
     applyExposure(play, false);
+    thunder(play, elapsed, world.house() != nullptr);
+    // A paused street can still be updated with zero ticks. Visits have
+    // their own clock and mix the same voices in atWindow instead.
+    if (!world.paused())
+        ambience(play, elapsed, world.house() != nullptr, false);
     air.damp = m_damp = assets::surfaceMoisture(m_damp, air, elapsed, air.exposure, true);
     play.m_wet = assets::surfaceMoisture(play.m_wet, air, elapsed, 1, false);
     sky.wet = play.m_wet;
@@ -157,7 +205,7 @@ void LocalWeather::update(InGame& play, const rules::WeatherNow& forecast, doubl
     render::driftClouds(sky, forecast.cloudSize, air.cover, breeze * 120.0f, elapsed);
 }
 
-void LocalWeather::atWindow(InGame& play, double elapsed) {
+void LocalWeather::atWindow(InGame& play, double elapsed, bool talking) {
     // The main simulation is paused during a visit. Eddies, drops, the
     // room's light and drying continue. Retain their phase on returning
     // to the street without advancing a quest, a shop or a combat turn.
@@ -171,7 +219,8 @@ void LocalWeather::atWindow(InGame& play, double elapsed) {
     auto& air = sky.atmosphere;
     air = assets::atmosphere(m_sample);
     applyExposure(play, true);
-    thunder(play, true);
+    thunder(play, elapsed, true);
+    ambience(play, elapsed, true, talking);
     air.damp = m_damp = assets::surfaceMoisture(m_damp, air, elapsed, 0, true);
     sky.wet = play.m_wet = assets::surfaceMoisture(play.m_wet, air, elapsed, 1, false);
     const auto breeze = 0.23f * m_sample.direction + 1.04f * air.airflow;

@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import os
+import struct
 import subprocess
 import sys
 import zipfile
@@ -28,6 +29,36 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OWN_FOLDERS = ("rules", "ui", "lang")
 RUNTIME = ("msvcp140.dll", "msvcp140_2.dll", "vcruntime140.dll", "vcruntime140_1.dll")
+SCENE_SOUNDS = {
+    "ui/sounds/brass_tap.wav",
+    "ui/sounds/breath.wav",
+    "ui/sounds/cord.wav",
+    "ui/sounds/dip.wav",
+    "ui/sounds/dry_coins.wav",
+    "ui/sounds/heel.wav",
+    "ui/sounds/hinge.wav",
+    "ui/sounds/honk.wav",
+    "ui/sounds/jar_rain.wav",
+    "ui/sounds/lid.wav",
+    "ui/sounds/rain_in.wav",
+    "ui/sounds/rain_out.wav",
+    "ui/sounds/thaw.wav",
+    "ui/sounds/thunder0_in.wav",
+    "ui/sounds/thunder0_out.wav",
+    "ui/sounds/thunder1_in.wav",
+    "ui/sounds/thunder1_out.wav",
+    "ui/sounds/thunder2_in.wav",
+    "ui/sounds/thunder2_out.wav",
+    "ui/sounds/wet_coins.wav",
+    "ui/sounds/wind.wav",
+}
+
+
+def valid_sound(header: bytes, size: int) -> bool:
+    # Match SceneSounds: mono PCM16 at 22050 Hz, no extra chunks, at most 16 seconds.
+    return 44 < size <= 44 + 16 * 44100 and size % 2 == 0 and header == struct.pack(
+        "<4sI8sIHHIIHH4sI", b"RIFF", size - 8, b"WAVEfmt ", 16, 1, 1, 22050, 44100, 2, 16, b"data", size - 44
+    )
 
 
 def runtime_folder() -> Path:

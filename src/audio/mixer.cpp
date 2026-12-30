@@ -156,6 +156,7 @@ struct Mixer::Engine {
     }
 
     enum class Kind { Sound, Loop, Speech };
+    void adjust(Voice& voice, float volume, const std::optional<Place>& place);
     bool start(const Wave& wave, float volume, const std::optional<Place>& place, Kind kind,
                std::optional<int> key, float pitch = 1.0f);
 };
@@ -200,32 +201,11 @@ bool Mixer::Engine::start(const Wave& wave, float volume, const std::optional<Pl
         return false;
     }
     voice.soundReady = true;
-    voice.volume = std::clamp(volume, 0.0f, 1.0f);
     voice.spoken = kind == Kind::Speech;
-    if (place) {
-        voice.at = place->at;
-        // Through a filter of its own to the speakers, to dull it behind.
-        const auto rate = ma_engine_get_sample_rate(&engine);
-        voice.cutoff = rate * kOpenCutoff;
-        const ma_lpf_node_config dulling =
-            ma_lpf_node_config_init(ma_engine_get_channels(&engine), rate, voice.cutoff, kOrder);
-        if (ma_lpf_node_init(ma_engine_get_node_graph(&engine), &dulling, nullptr, &voice.dull) ==
-            MA_SUCCESS) {
-            voice.dullReady = true;
-            ma_node_attach_output_bus(&voice.dull, 0, ma_engine_get_endpoint(&engine), 0);
-            ma_node_attach_output_bus(&voice.sound, 0, &voice.dull, 0);
-        }
-        ma_sound_set_position(&voice.sound, place->at.x, place->at.y, place->at.z);
-        ma_sound_set_attenuation_model(&voice.sound, ma_attenuation_model_linear);
-        ma_sound_set_min_distance(&voice.sound, place->near);
-        ma_sound_set_max_distance(&voice.sound, place->far);
-    } else {
-        ma_sound_set_spatialization_enabled(&voice.sound, MA_FALSE);
-    }
     ma_sound_set_looping(&voice.sound, kind == Kind::Loop ? MA_TRUE : MA_FALSE);
     ma_sound_set_pitch(&voice.sound, pitch);
     // The audio thread can mix the first buffer as soon as the sound starts.
-    hear(voice);
+    adjust(voice, volume, place);
     if (ma_sound_start(&voice.sound) != MA_SUCCESS) {
         voices.pop_back();
         return false;
@@ -237,6 +217,40 @@ bool Mixer::Engine::start(const Wave& wave, float volume, const std::optional<Pl
     return true;
 }
 
+void Mixer::Engine::adjust(Voice& voice, float volume, const std::optional<Place>& place) {
+    voice.volume = std::clamp(volume, 0.0f, 1.0f);
+    if (place && !voice.at) {
+        // Through a filter of its own to the speakers, to dull it behind.
+        const auto rate = ma_engine_get_sample_rate(&engine);
+        voice.cutoff = rate * kOpenCutoff;
+        const ma_lpf_node_config dulling =
+            ma_lpf_node_config_init(ma_engine_get_channels(&engine), rate, voice.cutoff, kOrder);
+        if (ma_lpf_node_init(ma_engine_get_node_graph(&engine), &dulling, nullptr, &voice.dull) ==
+            MA_SUCCESS) {
+            voice.dullReady = true;
+            ma_node_attach_output_bus(&voice.dull, 0, ma_engine_get_endpoint(&engine), 0);
+            ma_node_attach_output_bus(&voice.sound, 0, &voice.dull, 0);
+        }
+        ma_sound_set_attenuation_model(&voice.sound, ma_attenuation_model_linear);
+        ma_sound_set_spatialization_enabled(&voice.sound, MA_TRUE);
+    }
+    if (place) {
+        voice.at = place->at;
+        ma_sound_set_position(&voice.sound, place->at.x, place->at.y, place->at.z);
+        ma_sound_set_min_distance(&voice.sound, place->near);
+        ma_sound_set_max_distance(&voice.sound, place->far);
+    } else {
+        voice.at.reset();
+        ma_sound_set_spatialization_enabled(&voice.sound, MA_FALSE);
+        if (voice.dullReady) {
+            ma_node_attach_output_bus(&voice.sound, 0, ma_engine_get_endpoint(&engine), 0);
+            ma_lpf_node_uninit(&voice.dull, nullptr);
+            voice.dullReady = false;
+        }
+    }
+    hear(voice);
+}
+
 bool Mixer::play(const Wave& wave, float volume, std::optional<Place> place, float pitch) {
     m_engine->reap();
     return m_engine->start(wave, volume, place, Engine::Kind::Sound, std::nullopt, pitch);
@@ -245,11 +259,7 @@ bool Mixer::play(const Wave& wave, float volume, std::optional<Place> place, flo
 void Mixer::loop(int key, const Wave& wave, float volume, std::optional<Place> place) {
     if (const auto found = m_engine->loops.find(key); found != m_engine->loops.end()) {
         if (found->second->wave == wave) {
-            if (place) {
-                found->second->at = place->at;
-                ma_sound_set_position(&found->second->sound, place->at.x, place->at.y, place->at.z);
-                m_engine->hear(*found->second);
-            }
+            m_engine->adjust(*found->second, volume, place);
             return;
         }
         stop(key);
@@ -271,6 +281,17 @@ bool Mixer::say(int key, const Wave& wave, float volume) {
     }
     stop(key);
     return m_engine->start(wave, volume, std::nullopt, Engine::Kind::Speech, key);
+}
+
+bool Mixer::setLevel(int key, float volume) {
+    const auto found = m_engine->loops.find(key);
+    if (found == m_engine->loops.end() || ma_sound_at_end(&found->second->sound) == MA_TRUE) {
+        return false;
+    }
+    auto& voice = *found->second;
+    voice.volume = std::clamp(volume, 0.0f, 1.0f);
+    m_engine->hear(voice);
+    return true;
 }
 
 void Mixer::stop(int key) {

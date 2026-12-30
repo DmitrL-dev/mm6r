@@ -13,10 +13,6 @@ Both investigations are optional stories written for mm6r. The Last Post has 15 
 
 In six homes the third answer gives you time to look a little closer. Bess will wait with you by the stove, Pella can compare footprints and Issa remembers where the widow stood. You can stay for the end of Mell’s song, trade places with Fenla or test Bramm’s apprentice by ear. The first two answers still let you offer advice straight away.
 
-Choose `3` at Bramm’s. He dips two pennies in a cup and lays them on a striped towel. Drop them wet (`1`), then dry them and try again (`1`). Compare the bounce and the sound of each coin. On a rainy day Bramm offers a hint about the towel. The experiment works on a dry day too. Press `Esc` before you decide and you can start the experiment again next time.
-
-At Fenla’s, choose `3` to rest your palm on the lid. Listen for the patter of rain inside the jar, a rumble of thunder and then rain again. Press `3` again to trade places with Fenla. Now you can put the storm to bed or lift the lid a little.
-
 In the Frozen Highlands (`outc1.odm`), people beat a hanging plank to guide travellers home when the snow hides the road. Old Wirt, Fenla, Roan and Luff each know a different part of **The Snow Bell**. After finishing an investigation, visit them again. If you have finished both, try the smith’s door. You can hear these stories in clear weather too.
 
 Watch the party portraits on a rainy walk to the wagon. They dry gradually under cover. Inside, look for streaks of rain on the glass. Step through the door between a flash and the roll of thunder and you’ll hear the rumble muffled by the walls. Next time you speak to the owner, a short line above the greeting may recall your choice. The line depends on the weather. You can reach every ending without waiting for rain.
@@ -31,6 +27,22 @@ Head west from New Sorpigal (`oute3.odm`) to Castle Ironfist (`outd3.odm`), then
 | `outd3` · mirror shard with two pins | In the rain, **Inna Two-Pins** may tell you which way the drops fall in the mirror. Suggest passing the needle through (`3`). | Find out what changed on the sleeve. |
 | `outd2` · crossed drumsticks | **Perrin Vale** shows his empty palms. In a storm he even judges the sky’s sense of rhythm. Suggest a quieter job (`2`). | Find out how the neighbours slept. |
 | `outd2` · woven hive | At **Mell’s**, choose `3` → `3` → `1`. The dialogue describes the song outside. You’ll see the honey pot and spoon up close. You can also suggest honey straight away (`1`). | Find out how the groom got on with the bees. |
+
+### Five places to listen closely
+
+Listen to the rain and wind outside, then step indoors. They sound softer under cover and quieter still during conversation. At Bramm’s this makes it easier to tell the two pennies apart by ear. The `Sound` slider on the `Audio` tab controls these effects. You can play all five scenes in any weather, even with the slider at zero.
+
+The numbers are for a first visit. To inspect an object, finish the conversation, face the object and press `Space`. Give each sound time to finish before the next answer cuts it short.
+
+| Map and token | Where to act | What to listen for |
+| --- | --- | --- |
+| `oute3` · float | **Runa** · inspect the lamp after talking to her, `2` → `1` | Move the lamp to hear the handle creak. When you catch the shadow, listen for a snap followed by a drip. |
+| `oute3` · goose foot | **Tann** · conversation, `1` | The greeting only describes the honk. You’ll hear it when Tann opens his fist. |
+| `outc3` · spoon | **Rupp** · inspect the spoon, `1` → `1` | Strike the rim of the bowl with the spoon, then stamp near the chair. Listen for the splash after the thud of your heel. If you then choose the loose board in conversation (`1`), you’ll hear the cord pull taut. |
+| `outc2` · scales | **Bramm** · conversation, `3` → `1` → `1` | Listen for a splash in the cup. Drop the two pennies wet, dry them on the striped towel and drop them again. Compare the sound and bounce. In the rain, Bramm may offer a hint about the towel. |
+| `outc1` · jar | **Fenla** · conversation, `3` → `3` | Rest your palm on the lid. Inside the jar you’ll hear rain, a roll of thunder and rain again. Trade places with Fenla and listen for a yawn. If you decide to lift the lid a little (`2`), it’ll clink. |
+
+At Bramm’s and Fenla’s, press `Esc` before your final decision to try the experiment again next time you talk.
 
 ## 2. Controls and directions
 
@@ -153,7 +165,9 @@ Put `foley` on the **result node** of a conversation or inspection. In the examp
 | Move the lamp by its handle, catch the melting flame | `hinge`, `thaw` |
 | A short goose honk sounds as Tann uncurls his fingers | `honk` |
 
-The game [generates the sounds](../../src/audio/foley.cpp) on first use. Actions share one channel. The next answer replaces the previous sound or cuts it short if the new line has no sound. Ending a conversation or inspection, including with `Esc`, also cancels delayed impacts and drips. `F2` translates the line without replaying the sound. You can keep reading straight away. Without a mixer, text, choices and outcomes work the same way. Put everything the player needs to decide in the text.
+We edited sounds generated with OpenAI Sound to make [21 original effects](../../ui/sounds) for the game. If the [loader](../../src/audio/scene_sounds.cpp) can’t read the WAV file for an action sound or a thunderclap, the game [synthesises it](../../src/audio/foley.cpp). Background rain and wind need their own files.
+
+Actions share one channel. The next answer replaces the previous sound or cuts it short if the new line has no sound. Ending a conversation or inspection, including with `Esc`, also cancels delayed impacts and drips. `F2` translates the line without replaying the sound. You can keep reading straight away. Without a mixer, text, choices and outcomes work the same way. Put everything the player needs to decide in the text.
 
 ### Let a neighbour notice an ending
 

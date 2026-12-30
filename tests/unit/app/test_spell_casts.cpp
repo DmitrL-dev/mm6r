@@ -20,6 +20,7 @@
 #include <ostream>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -51,6 +52,57 @@ struct InGameCheck {
 
     // Past the creation of the party, on the map.
     static void play(InGame& game) { game.m_creation.reset(); }
+
+    void checkSoundPreview(audio::Mixer& mixer) {
+        game->m_settings.soundVolume = 100;
+        game->m_settings.voiceVolume = 100;
+        game->applySettings();
+        game->m_settingsModel.open(game->m_settings);
+        game->m_settingsModel.setTab(SettingsTab::Audio);
+        game->m_settingsOpen = true;
+        game->draw({640, 480});
+        render::Renderer::endFrame();
+
+        // Use the buttons placed by the actual Audio page. The device-free
+        // mixer never advances between clicks, so a second voice cannot hide.
+        const auto click = [&](std::string_view command, float fraction, int percent) {
+            CAPTURE(command);
+            CAPTURE(fraction);
+            const auto& buttons = game->m_settingsPlaced;
+            const auto hit = std::ranges::find_if(
+                buttons, [&](const ui::Placed& button) { return button.node->command == command; });
+            REQUIRE(hit != buttons.end());
+            const auto point = hit->position + hit->size * Vec2(fraction, .5f);
+            using Type = platform::Event::Type;
+            (void)game->handleEvent({.type = Type::MouseMoved, .position = point});
+            REQUIRE(game->handleEvent(
+                {.type = Type::MouseDown, .position = point, .button = platform::MouseButton::Left}));
+            (void)game->handleEvent(
+                {.type = Type::MouseUp, .position = point, .button = platform::MouseButton::Left});
+            const bool speech = command.starts_with("settings.voice.");
+            const auto level = speech ? mixer.voiceVolume() : mixer.soundVolume();
+            CHECK(level == doctest::Approx(static_cast<float>(percent) / 100.0f));
+            CHECK(mixer.playing() == (percent == 0 ? 0u : 1u));
+            CHECK(mixer.volumeOf(-9) == doctest::Approx(static_cast<float>(percent) / 100.0f));
+        };
+        REQUIRE(mixer.playing() == 0);
+        click("settings.sound.bar", .05f, 0);
+        click("settings.sound.more", .5f, 11);
+        click("settings.sound.more", .5f, 22);
+        click("settings.sound.bar", .95f, 100);
+        click("settings.sound.bar", .15f, 11);
+        click("settings.sound.less", .5f, 0);
+        click("settings.sound.more", .5f, 11);
+        click("settings.voice.bar", .65f, 67);
+        click("settings.sound.more", .5f, 22);
+        click("settings.voice.bar", .15f, 11);
+        click("settings.voice.less", .5f, 0);
+        click("settings.voice.more", .5f, 11);
+        REQUIRE(game->handleEvent({.type = platform::Event::Type::KeyDown, .key = platform::Key::Escape}));
+        CHECK(mixer.soundVolume() == doctest::Approx(1.0f));
+        CHECK(mixer.voiceVolume() == doctest::Approx(1.0f));
+        CHECK(mixer.playing() == 0);
+    }
 
     void portraitBlink() {
         game->m_options.modernGraphics = true;
@@ -1236,6 +1288,33 @@ TEST_CASE("game: a save loaded from the Load window loads behind the loading scr
     CHECK_FALSE(std::filesystem::exists(saves / "AutoSave.MM6"));
     maps.value().setSaved(nullptr);
     std::filesystem::remove_all(saves);
+}
+
+TEST_CASE("game: Sound preview stays silent at zero and replaces a rapid click" *
+          doctest::skip(!mm6r::test::hasData())) {
+    const auto dir = *mm6r::test::dataPath();
+    const auto rules = mm6r::rules::loadRuleset(std::filesystem::path(MM6R_RULES_DIR), "mm6");
+    REQUIRE(rules.ok());
+    auto catalog = mm6r::assets::AssetCatalog::open(dir);
+    REQUIRE(catalog.ok());
+    catalog.value().setOwnImages(std::filesystem::path(MM6R_UI_DIR) / "images");
+    const auto maps = mm6r::game::LodMapSource::open(dir);
+    REQUIRE(maps.ok());
+    const auto renderer = mm6r::render::Renderer::createWithoutWindow({640, 480});
+    REQUIRE(renderer.ok());
+    auto bank = mm6r::audio::SoundBank::open(dir);
+    REQUIRE(bank.ok());
+    const auto mixer = mm6r::audio::Mixer::open(true);
+    REQUIRE(mixer);
+    const auto& r = rules.value();
+    REQUIRE(bank.value().wave(mm6r::rules::namedSound(r.sounds, "soundVolume")));
+    REQUIRE(bank.value().wave(mm6r::rules::namedSound(r.sounds, "voiceVolume")));
+    auto game = InGame::start(catalog.value(), maps.value(), r, r.newGame, InGame::Opening::Create);
+    REQUIRE(game.ok());
+    InGameCheck::play(*game.value());
+    InGameCheck check{.rules = r, .game = std::move(game).value(), .met = {}};
+    check.game->setSounds(&bank.value(), mixer.get(), r.sounds);
+    check.checkSoundPreview(*mixer);
 }
 
 TEST_CASE("game: the menu silences moving doors until play resumes" * doctest::skip(!mm6r::test::hasData())) {

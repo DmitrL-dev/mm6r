@@ -126,6 +126,91 @@ TEST_CASE("Mixer loops a sound by its key till it is stopped or another takes it
     CHECK(mixer->playing() == 0);
 }
 
+TEST_CASE("Mixer changes a running loop's level through silence and under the sound slider") {
+    const auto mixer = Mixer::open(true);
+    REQUIRE(mixer != nullptr);
+    const auto wave = silence(2205);
+    mixer->setSoundVolume(0.5f);
+    mixer->loop(-7, wave, 0.0f);
+    REQUIRE(mixer->once(1, wave, 0.4f));
+    REQUIRE(mixer->say(2, wave, 0.3f));
+    mixer->update(0.06f);
+    CHECK(mixer->playing() == 3);
+    CHECK(mixer->volumeOf(-7) == 0.0f);
+    mixer->loop(-7, wave, 0.8f);
+    CHECK(mixer->volumeOf(-7) == doctest::Approx(0.4f));
+    CHECK(mixer->volumeOf(1) == doctest::Approx(0.2f));
+    CHECK(mixer->volumeOf(2) == doctest::Approx(0.3f));
+    mixer->loop(-7, wave, -1.0f);
+    mixer->update(0.06f);
+    CHECK(mixer->playing() == 1); // Only the silent loop outlasts the tenth of a second.
+    CHECK(mixer->volumeOf(-7) == 0.0f);
+    mixer->setSoundVolume(0.0f);
+    mixer->loop(-7, wave, 0.6f);
+    CHECK(mixer->volumeOf(-7) == 0.0f);
+    mixer->setSoundVolume(0.25f);
+    CHECK(mixer->volumeOf(-7) == doctest::Approx(0.15f));
+    mixer->loop(-7, wave, 2.0f);
+    CHECK(mixer->volumeOf(-7) == doctest::Approx(0.25f));
+    mixer->loop(-7, wave, 0.0f);
+    CHECK(mixer->volumeOf(-7) == 0.0f);
+    mixer->stop(-7);
+    CHECK(mixer->playing() == 0);
+}
+
+TEST_CASE("Mixer changes a playing sound's level without restarting it or moving it") {
+    const auto mixer = Mixer::open(true);
+    REQUIRE(mixer != nullptr);
+    const auto tenth = silence(2205);
+    mixer->setSoundVolume(0.5f);
+    mixer->setVoiceVolume(0.25f);
+    REQUIRE(mixer->once(-5, tenth));
+    REQUIRE(mixer->say(5, tenth, 0.0f));
+    mixer->setBehind({.gain = 0.25f});
+    mixer->loop(7, tenth, 0.5f, Place{.at = {-10, 0, 0}, .near = 20, .far = 80});
+    mixer->update(0.06f);
+    CHECK(mixer->setLevel(-5, 0.4f));
+    CHECK(mixer->setLevel(5, 0.08f));
+    CHECK(mixer->setLevel(7, 2.0f));
+    CHECK(mixer->volumeOf(-5) == doctest::Approx(0.2f));
+    CHECK(mixer->volumeOf(5) == doctest::Approx(0.02f));
+    CHECK(mixer->volumeOf(7) == doctest::Approx(0.125f));
+    mixer->update(0.06f);
+    CHECK_FALSE(mixer->setLevel(-5, 1.0f));
+    CHECK_FALSE(mixer->setLevel(99, 1.0f));
+    CHECK(mixer->playing() == 1);
+    CHECK(mixer->volumeOf(-5) == 0.0f);
+    mixer->listen({0, 0, 0}, {-1, 0, 0});
+    CHECK(mixer->volumeOf(7) == doctest::Approx(0.5f));
+}
+
+TEST_CASE("Mixer follows a loop's changing place and level and lets it return to the listener") {
+    const auto mixer = Mixer::open(true);
+    REQUIRE(mixer != nullptr);
+    const auto wave = silence(2205);
+    const Place back{.at = {-10, 0, 0}, .near = 20, .far = 80};
+    const Place front{.at = {10, 0, 0}, .near = 15, .far = 60};
+    mixer->setBehind({.gain = 0.25f, .cutoff = 2000});
+    mixer->listen({0, 0, 0}, {1, 0, 0});
+    mixer->loop(7, wave, 0.8f, back);
+    CHECK(mixer->volumeOf(7) == doctest::Approx(0.2f));
+    mixer->loop(7, wave, 0.4f, front);
+    CHECK(mixer->volumeOf(7) == doctest::Approx(0.4f));
+    mixer->update(0.05f);
+    mixer->loop(7, wave, 0.4f, back);
+    CHECK(mixer->volumeOf(7) == doctest::Approx(0.1f));
+    mixer->loop(7, wave, 0.4f);
+    CHECK(mixer->volumeOf(7) == doctest::Approx(0.4f));
+    mixer->setSoundVolume(0.5f);
+    CHECK(mixer->volumeOf(7) == doctest::Approx(0.2f));
+    mixer->loop(7, wave, 0.4f, back);
+    CHECK(mixer->volumeOf(7) == doctest::Approx(0.05f));
+    mixer->listen({0, 0, 0}, {-1, 0, 0});
+    CHECK(mixer->volumeOf(7) == doctest::Approx(0.2f));
+    mixer->update(0.2f);
+    CHECK(mixer->playing() == 1);
+}
+
 TEST_CASE("Mixer plays a sound once by its key till it ends, is stopped or another takes its place") {
     const auto mixer = Mixer::open(true);
     REQUIRE(mixer != nullptr);

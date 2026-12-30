@@ -433,13 +433,21 @@ struct VisitCheck {
         REQUIRE(game.update(.07f).ok());
         mixer->update(2);
         REQUIRE(key(Key::F2));
-        CHECK(mixer->playing() == 0);
+        // Wind and rain already run on the first frame in the room.
+        // Count those separately so a duplicated action cannot hide in them.
+        std::size_t background = 0;
+        for (int channel : {-6, -7, -8})
+            if (mixer->volumeOf(channel) > 0)
+                ++background;
+        CHECK(mixer->playing() == background);
+        CHECK(mixer->volumeOf(-4) == 0);
         CHECK(visits.m_room->lineStart == startOfLine);
         REQUIRE(key(Key::Digit1));
         REQUIRE(visits.m_node);
         CHECK(visits.m_room->lineStart > startOfLine);
         CHECK(visits.m_node->foley == "thaw");
-        CHECK(mixer->playing() == 1);
+        CHECK(mixer->playing() == background + 1);
+        CHECK(mixer->volumeOf(-4) > 0);
         // There are no numbered choices on this result. Further number
         // keys must not close the reply or cut the effect short.
         const auto* result = visits.m_node;
@@ -449,9 +457,10 @@ struct VisitCheck {
         visits.m_buttons.push_back({game.m_pointer, {16, 16}, -1});
         REQUIRE(visits.input({.type = Type::MouseDown, .clicks = 2, .button = platform::MouseButton::Left}));
         REQUIRE(visits.m_node == result);
-        CHECK(mixer->playing() == 1);
+        CHECK(mixer->playing() == background + 1);
         REQUIRE(key(Key::Escape));
-        CHECK(mixer->playing() == 0);
+        CHECK(mixer->playing() == background);
+        CHECK(mixer->volumeOf(-4) == 0);
         REQUIRE(key(Key::Escape));
         CHECK_FALSE(visits.active());
         game.m_mixer = nullptr;
@@ -496,6 +505,8 @@ struct VisitCheck {
         // advances the weather by 16 ticks while the party clock stands still.
         constexpr auto storm = 48'649'066ULL;
         world.clock().setTicks(storm);
+        // Start this observation without the time spent in the earlier rooms.
+        REQUIRE(game.adoptView(std::move(game.m_view)).ok());
         game.m_skyTicks = game.m_wornTicks = game.m_drownTicks = storm;
         REQUIRE(game.update(0).ok());
         REQUIRE(air.active);
@@ -553,9 +564,67 @@ struct VisitCheck {
         CHECK(mixer->volumeOf(StormEcho::kVoice) == 0);
         world.clock().setTicks(storm + 96);
         CHECK(game.update(0).ok());
-        CHECK(mixer->volumeOf(StormEcho::kVoice) > 0);
+        const float outside = mixer->volumeOf(StormEcho::kVoice);
+        REQUIRE(outside > 0);
+        // A ringing clap crosses the sill without another attack. Coming
+        // back out before the tail dies restores its outdoor level.
+        REQUIRE(visits.open(*index, nullptr));
+        REQUIRE(game.update(.25f).ok());
+        const float inside = mixer->volumeOf(StormEcho::kVoice);
+        CHECK(inside < .72f * outside);
+        CHECK(inside > .63f * outside);
+        REQUIRE(key(Key::Escape));
+        world.clock().setTicks(storm + 128);
+        REQUIRE(game.update(0).ok());
+        CHECK(mixer->volumeOf(StormEcho::kVoice) > inside);
+        CHECK(mixer->volumeOf(StormEcho::kVoice) <= outside);
         mixer->stop(StormEcho::kVoice);
         CHECK(game.update(0).ok());
+        CHECK(mixer->volumeOf(StormEcho::kVoice) == 0);
+
+        // After a load, walking through a door can be the first input,
+        // before a single simulation step outdoors.
+        world.clock().setTicks(storm);
+        REQUIRE(game.adoptView(std::move(game.m_view)).ok());
+        CHECK(air.active);
+        CHECK(air.exposure > 0);
+        CHECK(air.seconds == before);
+        REQUIRE(visits.open(*index, nullptr));
+        REQUIRE(game.update(.0625f).ok());
+        CHECK(air.exposure == 0);
+        CHECK(air.seconds == before + .0625f);
+        CHECK(mixer->volumeOf(-7) > 0);
+        CHECK(mixer->volumeOf(-6) == 0);
+        CHECK(world.clock().ticks() == storm);
+        REQUIRE(key(Key::Escape));
+        CHECK(air.exposure == exposure);
+
+        // The settings can be applied after the map, including a switch
+        // back to Modern before the party takes a step.
+        auto settings = game.m_settings;
+        settings.soundVolume = 100;
+        settings.modernGraphics = false;
+        game.setSettings(settings);
+        CHECK_FALSE(air.active);
+        CHECK(mixer->volumeOf(-7) == 0);
+        settings.modernGraphics = true;
+        game.setSettings(settings);
+        CHECK(air.active);
+        CHECK(air.seconds == before + .0625f);
+        const auto drift = game.m_options.sky.cloudSeconds;
+        game.setTicks(storm + 128 * 60);
+        CHECK(game.m_options.sky.cloudSeconds == drift);
+        CHECK(air.seconds == before + 60.0625f);
+
+        // An actual map transition silences the old street immediately.
+        game.setTicks(storm);
+        REQUIRE(visits.open(*index, nullptr));
+        REQUIRE(game.update(.0625f).ok());
+        REQUIRE(key(Key::Escape));
+        REQUIRE(mixer->volumeOf(-7) > 0);
+        REQUIRE(mixer->once(StormEcho::kVoice, audio::thunder(0, false)));
+        game.beginMapChange();
+        CHECK(mixer->volumeOf(-7) == 0);
         CHECK(mixer->volumeOf(StormEcho::kVoice) == 0);
         game.m_mixer = nullptr;
     }

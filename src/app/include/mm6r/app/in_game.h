@@ -24,6 +24,7 @@
 #include "mm6r/app/title_screens.h"
 #include "mm6r/assets/asset_catalog.h"
 #include "mm6r/audio/mixer.h"
+#include "mm6r/audio/scene_sounds.h"
 #include "mm6r/audio/sound_bank.h"
 #include "mm6r/core/image.h"
 #include "mm6r/core/result.h"
@@ -624,6 +625,8 @@ private:
     void showGround();
     // The camera at the party's eyes, between its last two steps.
     void placeCamera();
+    // Sample the sky at the current eye and clock, even before the first step.
+    void updateSky();
 
     const assets::AssetCatalog* m_catalog;
     const game::MapSource* m_maps;
@@ -645,6 +648,7 @@ private:
     render::Camera m_camera;
     audio::SoundBank* m_soundBank = nullptr;
     audio::Mixer* m_mixer = nullptr;
+    std::unique_ptr<audio::SceneSounds> m_sceneSounds;
     rules::SoundRules m_soundRules;
     std::set<std::size_t> m_doorLoops;         // the doors whose sound is playing
     std::set<std::size_t> m_decorationLoops;   // the decorations whose sound is playing
@@ -1358,9 +1362,8 @@ private:
     void playSound(std::uint32_t id, std::optional<Vec3> at = std::nullopt, float pitch = 1.0f);
     // The sounds the world made, heard from where the party stands.
     void playWorldSounds();
-    // Stops the sounds played over and over (the footsteps, the doors, the
-    // decorations): the world is not shown.
-    void silenceLoops();
+    // Only a walkable room keeps the weather audible behind the window.
+    void silenceLoops(bool keepWeather = false);
     // `character`'s face after its blow, hand to hand (`melee`) or shot
     // (rules::PortraitRules::reactions).
     void reactToBlow(std::size_t character, const game::World::Blow& blow, bool melee);

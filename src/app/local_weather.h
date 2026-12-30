@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "storm_echo.h"
+#include "weather_audio.h"
 
 namespace mm6r::app {
 class InGame;
@@ -30,7 +31,8 @@ private:
 class LocalWeather {
 public:
     void update(InGame& play, const rules::WeatherNow& forecast, double seconds, double elapsed);
-    void atWindow(InGame& play, double elapsed);
+    void atWindow(InGame& play, double elapsed, bool talking = false);
+    void silence(audio::Mixer& mixer) { m_audio.silence(mixer); }
     void applyExposure(InGame& play, bool inRoom) const;
     void refreshShelter() {
         m_prepared = false;
@@ -44,8 +46,13 @@ public:
     [[nodiscard]] float thunderImpulse() const { return m_echo.impulse(); }
 
 private:
-    void thunder(InGame& play, bool indoors);
+    void thunder(InGame& play, double elapsed, bool indoors);
+    void ambience(InGame& play, double elapsed, bool indoors, bool talking);
+    WeatherAudio m_audio;
     StormEcho m_echo;
+    struct ThunderTail {
+        float volume = 0, gain = 1;
+    } m_tail;
     std::array<PortraitBlink, 4> m_blinks{};
     game::Collider m_shelter;
     bool m_prepared = false, m_attempted = false;

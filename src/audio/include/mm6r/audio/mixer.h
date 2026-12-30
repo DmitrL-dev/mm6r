@@ -48,9 +48,8 @@ public:
     // `place`; higher and faster by `pitch`. False if it cannot be read.
     bool play(const Wave& wave, float volume = 1.0f, std::optional<Place> place = std::nullopt,
               float pitch = 1.0f);
-    // Plays `wave` over and over as the sound of `key`, flat or from
-    // `place`: the same one goes on (there, if it moved), another takes its
-    // place.
+    // Loops `wave` under `key`. The same wave keeps its playback position
+    // as its volume and place change, even at zero volume.
     void loop(int key, const Wave& wave, float volume = 1.0f, std::optional<Place> place = std::nullopt);
     // Plays `wave` once as the sound of `key`, flat (a video's): another
     // of the key stops, stop stops it. False if it cannot be read.
@@ -58,6 +57,9 @@ public:
     // Says `wave` as the speaker of `key`, flat: the same one goes on if it
     // still sounds, another is cut off. False if it cannot be read.
     bool say(int key, const Wave& wave, float volume = 1.0f);
+    // Changes a playing sound's own volume without moving or restarting it.
+    // False if the key is unused or the sound has ended.
+    bool setLevel(int key, float volume);
     // Stops the sound of `key`, if any.
     void stop(int key);
     // Where the listener is and which way it looks (z up).

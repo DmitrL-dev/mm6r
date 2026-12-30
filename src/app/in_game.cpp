@@ -81,7 +81,7 @@ constexpr int kFirstDoorLoop = 1000;
 // The speakers (the exe's channels): the keepers and guards one, each
 // character its own, down from the first.
 constexpr int kKeeperSpeaks = -10;
-constexpr int kSettingsSpeaks = -9; // the voices' slider
+constexpr int kSettingsSample = -9; // the sound and voice sliders share one preview
 constexpr int kFirstCharacterSpeaks = -11;
 // The tints of an item not identified and of one broken, as the bag's
 // (ShopView); broken outweighs (the user's rule).
@@ -385,6 +385,11 @@ InGame::InGame(const assets::AssetCatalog& catalog, const game::MapSource& maps,
 
 void InGame::setTicks(std::uint64_t ticks) {
     m_world.clock().setTicks(ticks);
+    // A starting time from --ticks is not a wait on the map.
+    if (m_localWeather) {
+        m_skyTicks = 0;
+        updateSky();
+    }
 }
 
 std::vector<int> InGame::allSpells() const {
@@ -523,6 +528,8 @@ void InGame::placeParty(Vec3 position, float yaw) {
     m_world.placeParty({.position = position, .yaw = yaw});
     m_previous = m_world.party();
     placeCamera();
+    if (m_localWeather)
+        updateSky();
 }
 
 core::Result<std::unique_ptr<InGame>> InGame::start(const assets::AssetCatalog& catalog,
@@ -589,6 +596,7 @@ core::Result<std::unique_ptr<InGame>> InGame::start(const assets::AssetCatalog& 
     }
     game->m_font = assets::FontAtlas::build(font.value());
     game->m_fontTexture = render::Texture(game->m_font->image(), render::Texture::Filter::Point);
+    game->m_sceneSounds = std::make_unique<audio::SceneSounds>(ownFiles().ui / "sounds");
     game->m_visits = std::make_unique<Visits>(*game, ownFiles().ui / "stories");
     // The layouts and strings of the source tree until the game is packaged (M14).
     auto strings = ui::Strings::load(ownFiles().lang / "en.json");
@@ -925,6 +933,10 @@ core::Result<void> InGame::loadStart(float seconds) {
 }
 
 void InGame::beginMapChange() {
+    // Close the acoustics of the old map before the first loading frame.
+    silenceLoops();
+    if (m_mixer)
+        m_mixer->stop(StormEcho::kVoice);
     // Into a dungeon, one able to act says so a while later (read from the
     // exe: the indoor map's loader, not a save's, sets it at 0x45583b).
     m_laterReaction.reset();
@@ -3634,6 +3646,7 @@ std::optional<Settings> InGame::takeSettings() {
 
 void InGame::applySettings() {
     constexpr float kPercent = 100.0f;
+    const bool skyChanged = m_options.modernGraphics != m_settings.modernGraphics;
     m_options.models3D = m_settings.models3D;
     m_options.modernGraphics = m_settings.modernGraphics;
     m_controls.setKeys(m_settings.keys);
@@ -3644,6 +3657,10 @@ void InGame::applySettings() {
         m_mixer->setSoundVolume(static_cast<float>(m_settings.soundVolume) / kPercent);
         m_mixer->setVoiceVolume(static_cast<float>(m_settings.voiceVolume) / kPercent);
         m_mixer->setMusicVolume(static_cast<float>(m_settings.musicVolume) / kPercent);
+    }
+    if (skyChanged && m_localWeather) {
+        m_skyTicks = 0;
+        updateSky();
     }
 }
 
@@ -3718,6 +3735,8 @@ bool InGame::handleSettings(const platform::Event& event) {
         (void)m_settingsModel.handleWaiting(event);
     } else if (event.type == Type::KeyDown && event.key == platform::Key::Escape) {
         // Back: the changes undone.
+        if (m_mixer)
+            m_mixer->stop(kSettingsSample);
         m_settings = m_settingsModel.opened();
         applySettings();
         m_settingsOpen = false;
@@ -3756,6 +3775,8 @@ void InGame::runSettings(std::string_view command, const ui::Placed& pressed) {
         }
         return;
     }
+    if (m_mixer && (command == "settings.save" || command == "settings.back"))
+        m_mixer->stop(kSettingsSample);
     if (command == "settings.save") {
         // Kept (mm6.ini), and back to the menu.
         m_settings = m_settingsModel.settings();
@@ -3814,10 +3835,21 @@ void InGame::runSettings(std::string_view command, const ui::Placed& pressed) {
         // 0x42e8e2).
         m_settings = m_settingsModel.settings();
         applySettings();
-        if (*volume == Volume::Sound) {
-            playSound(rules::namedSound(m_soundRules, "soundVolume"));
-        } else if (*volume == Volume::Voice && m_settings.voiceVolume > 0) {
-            saySound(kSettingsSpeaks, rules::namedSound(m_soundRules, "voiceVolume"));
+        if (m_mixer && *volume != Volume::Music) {
+            // Only the slider being adjusted is heard. A return from zero
+            // never brings back a stack of earlier samples.
+            const bool speech = *volume == Volume::Voice;
+            const int level = speech ? m_settings.voiceVolume : m_settings.soundVolume;
+            if (level > 0 && m_soundBank) {
+                const auto id = rules::namedSound(m_soundRules, speech ? "voiceVolume" : "soundVolume");
+                const auto wave = m_soundBank->wave(id);
+                if (speech)
+                    (void)m_mixer->say(kSettingsSample, wave);
+                else
+                    (void)m_mixer->once(kSettingsSample, wave);
+            } else {
+                m_mixer->stop(kSettingsSample);
+            }
         }
     }
 }
@@ -4391,10 +4423,12 @@ void InGame::playSound(std::uint32_t id, std::optional<Vec3> at, float pitch) {
     }
 }
 
-void InGame::silenceLoops() {
+void InGame::silenceLoops(bool keepWeather) {
     if (m_mixer == nullptr) {
         return;
     }
+    if (!keepWeather && m_localWeather)
+        m_localWeather->silence(*m_mixer);
     m_mixer->stop(kFootstepsLoop);
     for (const auto door : m_doorLoops) {
         m_mixer->stop(kFirstDoorLoop + static_cast<int>(door));
@@ -5235,8 +5269,10 @@ core::Result<void> InGame::showMap() {
 }
 
 core::Result<void> InGame::adoptView(std::unique_ptr<render::MapView> view) {
-    if (m_mixer && m_localWeather)
+    if (m_mixer && m_localWeather) {
+        m_localWeather->silence(*m_mixer);
         m_mixer->stop(StormEcho::kVoice);
+    }
     m_localWeather.reset();
     m_options.sky.atmosphere = {};
     m_options.sky.cloudDrift = Vec2(0);
@@ -5274,6 +5310,10 @@ core::Result<void> InGame::adoptView(std::unique_ptr<render::MapView> view) {
     m_messageSeconds = 0.0f;
     m_previous = m_world.party();
     placeCamera();
+    // A door or the journal can take the very first input after loading.
+    // Prepare shelter and the view through the window with no time elapsed.
+    if (m_localWeather)
+        updateSky();
     return {};
 }
 
@@ -10583,7 +10623,7 @@ core::Result<void> InGame::update(float seconds) {
     if (m_visits && !m_visits->active() && !m_title && !m_creation && !m_movie)
         m_visits->update(seconds);
     if (m_visits && m_visits->active()) {
-        silenceLoops();
+        silenceLoops(m_visits->inRoom());
         m_visits->update(seconds);
         if (m_visits->active())
             return {};
@@ -11300,6 +11340,17 @@ core::Result<void> InGame::update(float seconds) {
     m_options.reachSphere = reach > 0.0f && reach < kDrawnReach ? Vec4(m_camera.position, reach) : Vec4(0.0f);
     m_options.reachSeconds = static_cast<float>(std::fmod(
         std::chrono::duration<double>(std::chrono::steady_clock::now() - m_swayClock).count(), 1.0));
+    updateSky();
+    m_view->update(m_camera, m_aspect, m_world.clock().hour(), vertices, m_options);
+    // What is on screen of an indoor map is seen for its map (the exe's).
+    if (!m_view->facesOnScreen().empty()) {
+        m_world.seeFaces(m_view->facesOnScreen());
+    }
+    mark("view");
+    return {};
+}
+
+void InGame::updateSky() {
     // Our own sky: the sun and the moon where they stand, the clouds of the
     // weather drifting with its wind.
     const auto weather = m_world.weatherNow();
@@ -11329,6 +11380,8 @@ core::Result<void> InGame::update(float seconds) {
                                   ? static_cast<double>(ticks - m_skyTicks) / kGameTicksPerSecond
                                   : 0.0;
         m_skyTicks = ticks;
+        if (m_mixer && m_localWeather && (!modernSky || m_world.paused()))
+            m_localWeather->silence(*m_mixer);
         if (modernSky) {
             m_localWeather->update(*this, weather, static_cast<double>(ticks) / kGameTicksPerSecond, passed);
         } else {
@@ -11364,13 +11417,6 @@ core::Result<void> InGame::update(float seconds) {
     }
     if (m_localWeather)
         m_localWeather->light(*this);
-    m_view->update(m_camera, m_aspect, m_world.clock().hour(), vertices, m_options);
-    // What is on screen of an indoor map is seen for its map (the exe's).
-    if (!m_view->facesOnScreen().empty()) {
-        m_world.seeFaces(m_view->facesOnScreen());
-    }
-    mark("view");
-    return {};
 }
 
 void InGame::placeCamera() {

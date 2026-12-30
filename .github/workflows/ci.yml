@@ -28,6 +28,8 @@ jobs:
         run: python scripts/check_repository.py
       - name: Local stories, clue states and endings
         run: python scripts/check_stories.py
+      - name: Scene sounds in Windows and macOS packages
+        run: python -B tests/test_package.py
       - name: clang-format
         run: |
           pip install clang-format==20.1.8

@@ -23,6 +23,7 @@ public:
     Visits(InGame& play, const std::filesystem::path& directory);
     [[nodiscard]] std::unique_ptr<render::MapViewLoad> load();
     [[nodiscard]] bool active() const { return m_room || m_journal; }
+    [[nodiscard]] bool inRoom() const { return m_room && !m_journal; }
     [[nodiscard]] bool looking() const;
     [[nodiscard]] bool offersEntry(Vec3 direction) const;
     bool tryDoor(Vec3 direction, bool used);

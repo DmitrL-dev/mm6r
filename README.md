@@ -82,6 +82,8 @@ keep the original's layout and contents and are drawn over the world.
   Rivers flow down to the sea, and foam washes onto the shore.
 - **Smooth textures** up close instead of square pixels.
 - **Sound:** sounds come from where they are, and those behind the party are quieter and duller.
+  In modern graphics, rain and wind soften under cover and during conversations.
+  Listen for the creak of Runa's lamp handle or compare wet and dry pennies at Bramm's.
   The game's music plays from the `Music` folder (as with GrayFace's patch), changes with the night
   and crossfades between tracks.
 - **Turn-based mode runs faster:** the four characters shoot one after another without
@@ -128,7 +130,7 @@ cmake --preset release && cmake --build --preset release
 For a local app, use macOS 26 or newer, Xcode, Python 3, CMake, Ninja and
 Conan 2. The table reader uses floating-point `std::from_chars` in libc++.
 Run `conan profile detect` once if there is no default profile. Use these
-commands from the repository root.
+commands from the root of a Git checkout.
 
 ```bash
 export MACOSX_DEPLOYMENT_TARGET=26.0
@@ -140,10 +142,11 @@ ctest --preset ci
 python3 -B scripts/package_macos.py
 ```
 
-The packager reads the resource list from the Git index. When applying a patch
-to a clean checkout, use `git apply --index` so the new stories and textures
-are included. The zip in `dist/` is built for the current architecture and signed ad hoc for
-local testing. It has no Developer ID signature or Apple notarization.
+The packager lists resources with `git ls-files` and copies their contents
+from the working tree. Look in `dist/` for the zip. Its [filename](docs/en/release.md#macos-test-builds)
+includes the packaging date and short commit ID.
+The app is built for the current architecture and signed ad hoc for local testing.
+It has no Developer ID signature or Apple notarization.
 
 Running and testing: [`CLAUDE.md`](CLAUDE.md) and [`docs/en/10-testing.md`](docs/en/10-testing.md).
 Plan: [`docs/en/09-roadmap.md`](docs/en/09-roadmap.md). The next milestones are HD textures and a
@@ -159,6 +162,11 @@ AI is a tool here; the decisions and the checking are the author's.
   repository's own documents and rules ([`CLAUDE.md`](CLAUDE.md)). The author decides what is
   built and how, reviews it and plays it. Every change goes through tests and CI, and how the
   original behaves is checked against its data and executable, not taken from the AI.
+- **Sound** for weather and visits includes [21 effects](ui/sounds) we made
+  by editing audio generated with OpenAI Sound.
+- **macOS and modern graphics** on this branch were developed with OpenAI Codex.
+  The new materials for residents, buildings and streets use original generated
+  textures. The branch includes its own optional stories in English and Russian.
 - **Pictures:** the interface's own icons ([`ui/images`](ui/images)) are the author's
   generations, cut and fitted to the original's sizes. HD sprites of the art pack (not in this
   repository) are generated from the original's pictures, as close to them as possible.

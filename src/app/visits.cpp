@@ -338,13 +338,13 @@ void Visits::update(float seconds) {
         }
         return;
     }
-    if (m_journal || !m_room)
+    if (!inRoom())
         return;
     auto& room = *m_room;
     room.time += seconds;
     room.focus.seconds += seconds;
     if (m_play.m_localWeather)
-        m_play.m_localWeather->atWindow(m_play, seconds);
+        m_play.m_localWeather->atWindow(m_play, seconds, m_node && !m_inspecting);
     const auto& air = m_play.m_options.sky.atmosphere;
     const bool frozen = room.decor.state == "lost" || room.decor.state == "frost";
     const float frost = frozen ? 1 : air.frost * (room.decor.state == "safe" ? 0.15f : 0.65f);

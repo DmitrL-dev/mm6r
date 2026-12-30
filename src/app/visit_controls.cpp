@@ -17,9 +17,9 @@ using Type = platform::Event::Type;
 // cuts the previous action short, including a delayed splash or impact.
 constexpr int kActionSound = -4;
 
-void soundOfAction(audio::Mixer& mixer, const game::StoryNode* line) {
+void soundOfAction(audio::Mixer& mixer, const audio::SceneSounds* sounds, const game::StoryNode* line) {
     if (const auto cue = line ? actionCue(line->foley) : std::nullopt)
-        (void)mixer.once(kActionSound, audio::foley(*cue));
+        (void)mixer.once(kActionSound, sounds ? sounds->action(*cue) : audio::foley(*cue));
     else
         mixer.stop(kActionSound);
 }
@@ -143,7 +143,7 @@ void Visits::beginLine() {
     room.drops = {};
     room.feather = {};
     if (m_play.m_mixer)
-        soundOfAction(*m_play.m_mixer, m_node);
+        soundOfAction(*m_play.m_mixer, m_play.m_sceneSounds.get(), m_node);
     // The speaker is still holding out both hands. Restarting the chest
     // motion halfway through a spoken phrase displaces both wrists.
     const float spoken = offering && room.focus.hands == Hands::RevealLeft && room.speaking > 0

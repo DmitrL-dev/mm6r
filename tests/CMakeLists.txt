@@ -15,6 +15,7 @@ add_executable(mm6r_tests
     unit/app/test_settings_window.cpp
     unit/app/test_story_text.cpp
     unit/app/test_visits.cpp
+    unit/app/test_weather_audio.cpp
     unit/app/test_music_player.cpp
     unit/ui/test_gem_model.cpp
     unit/ui/test_layout.cpp
@@ -106,6 +107,7 @@ add_executable(mm6r_tests
     unit/data/test_vid_archive.cpp
     unit/data/test_sounds.cpp
     unit/audio/test_foley.cpp
+    unit/audio/test_scene_sounds.cpp
     unit/audio/test_mixer.cpp
     unit/data/test_npc_table.cpp
     unit/data/test_street_tables.cpp

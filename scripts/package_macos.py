@@ -14,11 +14,11 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from package import OWN_FOLDERS, ROOT, version
+from package import OWN_FOLDERS, ROOT, SCENE_SOUNDS, valid_sound, version
 
 # A build run from the source tree can use these files even when they have
 # never been added to Git. The bundle would then silently lose whole visits
-# or fall back to plain materials. Keep this check independent of ls-files.
+# or fall back to plain materials or silence. Keep this independent of ls-files.
 WORLD_RESOURCES = {
     "ui/images/architecture.png",
     "ui/images/quarry.png",
@@ -26,12 +26,21 @@ WORLD_RESOURCES = {
     "ui/images/resident_faces.png",
     "ui/images/street.png",
     "ui/models/creatures.json",
+    *SCENE_SOUNDS,
     "ui/stories/last_post.json",
     "ui/stories/neighbours.json",
     "ui/stories/thaw.json",
     "ui/street.json",
     "ui/visits.json",
 }
+
+
+def check_sound(source: Path) -> None:
+    size = source.stat().st_size
+    with source.open("rb") as stream:
+        header = stream.read(44)
+    if not valid_sound(header, size):
+        raise SystemExit(f"Expected a canonical mono 22050 Hz PCM16 WAV: {source}")
 
 
 def resources(destination: Path) -> list[str]:
@@ -43,10 +52,19 @@ def resources(destination: Path) -> list[str]:
     missing = WORLD_RESOURCES.difference(names)
     if missing:
         raise SystemExit("Missing world resources in the Git index: " + ", ".join(sorted(missing)))
+    # Keep other recordings and working files out of the sound bank.
+    for name in names:
+        if name not in WORLD_RESOURCES and (
+            name.casefold().startswith("ui/sounds/")
+            or Path(name).suffix.casefold() in {".wav", ".dat", ".mp3", ".aif", ".aiff", ".flac", ".ogg", ".m4a"}
+        ):
+            raise SystemExit(f"Unexpected resource in the Git index: {name}")
     for name in names:
         source = ROOT / name
         if source.resolve() != source or not source.is_file():
             raise SystemExit(f"Expected a regular resource file: {name}")
+        if name.endswith(".wav"):
+            check_sound(source)
         target = destination / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, target)

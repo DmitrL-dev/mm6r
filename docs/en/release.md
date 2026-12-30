@@ -26,6 +26,12 @@ missing game archive and keep a valid signature. The job retains the zip as
 `mm6r-macos`. This is an ad hoc signed test build (ADR-0020). The tag workflow
 still publishes only Windows packages.
 
+The zip name `mm6r-macos-YYYY-MM-DD-<commit>.zip` records the packaging date
+and the short ID of `HEAD`. If `git status --porcelain` reports changes,
+the name ends in `-dirty.zip`. The packager checks the format of all 21 WAV
+files in [ui/sounds](../../ui/sounds) and compares each archived resource
+with the corresponding file in the working tree.
+
 ## Preparation (feature branch `release/vX.Y.Z`, via PR)
 
 - [ ] Version in `CMakeLists.txt` bumped.
