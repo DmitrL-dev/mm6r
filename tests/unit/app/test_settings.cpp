@@ -10,6 +10,8 @@
 #include <iterator>
 #include <string>
 
+#include "support/temp_dir.h"
+
 using mm6r::IVec2;
 using mm6r::app::Binding;
 using mm6r::app::IniFile;
@@ -44,6 +46,22 @@ bool same(const Binding& a, const Binding& b) {
 }
 
 } // namespace
+
+TEST_CASE("Old key bindings take priority over newly shipped journal and weather defaults") {
+    const auto defaults = IniFile::parse(shipped());
+    const auto previous = IniFile::parse("[mm6r]\nInventoryPage=F3\nForward=L\n");
+    const auto read = mm6r::app::readSettings(previous, defaults, "mm6.ini");
+    REQUIRE(read.ok());
+    CHECK(read.value().keys.forward.keyName() == "L");
+    CHECK(read.value().keys.inventoryPage.keyName() == "F3");
+    CHECK(read.value().keys.liveWeather.inputs.empty());
+    CHECK(read.value().keys.localJournal.inputs.empty());
+    const auto changed = IniFile::parse("[mm6r]\nLiveWeather=L\nLocalJournal=F3\n");
+    const auto swapped = mm6r::app::readSettings(changed, defaults, "mm6.ini");
+    REQUIRE(swapped.ok());
+    CHECK(swapped.value().keys.liveWeather.keyName() == "L");
+    CHECK(swapped.value().keys.localJournal.keyName() == "F3");
+}
 
 TEST_CASE("ini: the values of a section, whatever the case, the comments let be") {
     const auto ini = IniFile::parse(kOriginal);
@@ -170,6 +188,10 @@ TEST_CASE("settings: the volumes and the mouse, as shipped and the player's") {
 TEST_CASE("settings: all of them written into the section, read back the same") {
     const auto defaults = IniFile::parse(shipped());
     auto settings = mm6r::app::readSettings(IniFile::parse(""), defaults, "mm6.ini").value();
+    CHECK(settings.models3D);
+    CHECK(settings.modernGraphics);
+    settings.modernGraphics = false;
+    settings.models3D = false;
     settings.display = {.fullscreen = true, .maximized = true, .window = {1500, 900}};
     settings.musicVolume = 20;
     settings.soundVolume = 40;
@@ -190,6 +212,8 @@ TEST_CASE("settings: all of them written into the section, read back the same") 
     const auto again = mm6r::app::readSettings(file, defaults, "mm6.ini");
     REQUIRE(again);
     CHECK(again.value().display.maximized);
+    CHECK_FALSE(again.value().models3D);
+    CHECK_FALSE(again.value().modernGraphics);
     CHECK(again.value().display.window == IVec2(1500, 900));
     CHECK(again.value().musicVolume == 20);
     CHECK(again.value().soundVolume == 40);
@@ -238,6 +262,60 @@ TEST_CASE("places: shipped beside the game, else the source tree's") {
     std::filesystem::remove_all(root);
 }
 
+TEST_CASE("places: Finder reads the bundle and writes outside it") {
+    const auto root = std::filesystem::path("Test Folder");
+    const auto resources = root / "mm6r.app" / "Contents" / "Resources";
+    const auto support = root / "Application Support" / "mm6r";
+    CHECK(mm6r::app::bundleParent(resources) == root);
+    CHECK_FALSE(mm6r::app::bundleParent(root / "Contents" / "Resources"));
+    CHECK_FALSE(mm6r::app::bundleParent(root / "build" / "apps" / "mm6r"));
+    const auto own = mm6r::app::bundleFiles(resources, support);
+    CHECK(own.bundled);
+    CHECK(own.rules == resources / "rules");
+    CHECK(own.ui == resources / "ui");
+    CHECK(own.lang == resources / "lang");
+    CHECK(own.written == support);
+    CHECK(mm6r::app::settingsFile(resources, own) == support / "mm6r.ini");
+}
+
+TEST_CASE("places: a moved or incomplete game makes Finder ask again") {
+    const mm6r::test::TempDir folder;
+    const auto& root = folder.path();
+    const auto game = root / "Game Folder";
+    CHECK_FALSE(mm6r::app::rememberedGame(root));
+    folder.write("game-path", "");
+    CHECK_FALSE(mm6r::app::rememberedGame(root));
+    folder.write("game-path", game.string());
+    CHECK_FALSE(mm6r::app::rememberedGame(root));
+    CHECK_FALSE(mm6r::app::hasGameArchives(game));
+    folder.write("Game Folder/Data/Icons.LOD", "x");
+    CHECK(mm6r::app::holdsGame(game));
+    CHECK_FALSE(mm6r::app::hasGameArchives(game));
+    CHECK_FALSE(mm6r::app::rememberedGame(root));
+    folder.write("Game Folder/Data/BITMAPS.lod", "x");
+    folder.write("Game Folder/Data/Sprites.Lod", "x");
+    folder.write("Game Folder/Data/games.lod", "x");
+    CHECK_FALSE(mm6r::app::hasGameArchives(game / "Data"));
+    CHECK_FALSE(mm6r::app::hasGameArchives(game / "Data" / "Icons.LOD"));
+    CHECK(mm6r::app::hasGameArchives(game));
+    CHECK(mm6r::app::rememberedGame(root) == game);
+    for (const auto* name : {"Icons.LOD", "BITMAPS.lod", "Sprites.Lod", "games.lod"}) {
+        CAPTURE(name);
+        const auto file = game / "Data" / name;
+        std::filesystem::rename(file, root / "backup");
+        CHECK_FALSE(mm6r::app::hasGameArchives(game));
+        CHECK_FALSE(mm6r::app::rememberedGame(root));
+        std::filesystem::create_directory(file);
+        CHECK_FALSE(mm6r::app::hasGameArchives(game));
+        CHECK_FALSE(mm6r::app::rememberedGame(root));
+        std::filesystem::remove(file);
+        std::filesystem::rename(root / "backup", file);
+        CHECK(mm6r::app::hasGameArchives(game));
+    }
+    std::filesystem::rename(game, root / "Moved");
+    CHECK_FALSE(mm6r::app::rememberedGame(root));
+}
+
 TEST_CASE("places: the source tree is found above the program built in it") {
     const auto root = std::filesystem::temp_directory_path() / "mm6r-tree-test";
     std::filesystem::remove_all(root);
@@ -256,13 +334,39 @@ TEST_CASE("places: the source tree is found above the program built in it") {
 }
 
 TEST_CASE("places: a folder is written into when a file can be made there") {
-    const auto root = std::filesystem::temp_directory_path() / "mm6r-write-test";
-    std::filesystem::remove_all(root);
-    std::filesystem::create_directories(root);
+    const mm6r::test::TempDir folder;
+    const auto& root = folder.path();
     CHECK(mm6r::app::canWriteInto(root));
     CHECK(std::filesystem::is_empty(root)); // the file made to try is gone
     CHECK_FALSE(mm6r::app::canWriteInto(root / "missing"));
-    std::filesystem::remove_all(root);
+}
+
+TEST_CASE("places: the write probe preserves existing files and symbolic links") {
+    const mm6r::test::TempDir folder;
+    const auto& root = folder.path();
+    const auto probe = root / "mm6r-write-probe.tmp";
+    auto original = probe;
+    SUBCASE("a file already has the probe name") {
+        folder.write(probe.filename(), "keep");
+    }
+    SUBCASE("a link points to another file") {
+        original = root / "save000.mm6";
+        folder.write(original.filename(), "keep");
+        std::error_code error;
+        std::filesystem::create_symlink(original, probe, error);
+#if defined(_WIN32)
+        if (error) {
+            return; // Creating symbolic links can require a privilege on Windows.
+        }
+#endif
+        REQUIRE_FALSE(error);
+    }
+    CHECK(mm6r::app::canWriteInto(root));
+    CHECK(std::filesystem::is_symlink(probe) == (original != probe));
+    std::ifstream in(original);
+    std::string contents;
+    std::getline(in, contents);
+    CHECK(contents == "keep");
 }
 
 TEST_CASE("places: VirtualStore holds a folder's path without its drive") {

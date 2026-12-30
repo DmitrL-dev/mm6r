@@ -17,6 +17,15 @@ A release is the entire process below, from a green `main` to published packages
 
 A tag is never placed on a red or unverified commit. If the tag build fails, the tag is deleted, the fix goes the usual way through a PR, then a new tag with the next `PATCH`.
 
+## macOS test builds
+
+After the unit tests the full macOS job runs `scripts/package_macos.py` and
+`scripts/check_package.py`, unpacks the zip away from the source tree and
+starts it with an empty game folder. It must load its own rules, report the
+missing game archive and keep a valid signature. The job retains the zip as
+`mm6r-macos`. This is an ad hoc signed test build (ADR-0020). The tag workflow
+still publishes only Windows packages.
+
 ## Preparation (feature branch `release/vX.Y.Z`, via PR)
 
 - [ ] Version in `CMakeLists.txt` bumped.

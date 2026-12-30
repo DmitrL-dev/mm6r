@@ -11,6 +11,12 @@
 
 namespace mm6r::render {
 
+bool ShadowCascade::intersects(Vec3 at, float radius) const {
+    const auto p = projection * (view * glm::vec4(at, 1.0f));
+    const float limit = 1.0f + (radius + texel) * projection[0][0];
+    return std::abs(p.x) <= limit && std::abs(p.y) <= limit;
+}
+
 std::array<ShadowCascade, kShadowCascades> shadowCascades(Vec3 eye, Vec3 forward, Vec3 towardsLight, Vec3 low,
                                                           Vec3 high, int resolution, bool homogeneousDepth) {
     // The light's view: from the light towards the world, turned only, so

@@ -2,6 +2,7 @@ find_package(miniaudio REQUIRED CONFIG)
 
 mm6r_add_module(audio
     SOURCES
+        foley.cpp
         miniaudio.cpp
         mixer.cpp
         sound_bank.cpp

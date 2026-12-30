@@ -90,6 +90,8 @@ struct MeshBatch {
     std::vector<u32> indices; // triangles
     std::vector<u32> lines;   // face outlines: pairs of vertex indices
     std::vector<SectorRange> sectors;
+    // First vertex of each clickable outdoor face, in ascending order.
+    std::vector<u32> clickableFaces;
 };
 
 // Frame time units per second, assumed for dtft.bin and dsft.bin alike

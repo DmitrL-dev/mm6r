@@ -1,12 +1,19 @@
+#include "mm6r/render/fire_effects.h"
 #include "mm6r/render/fire_shadows.h"
+#include "mm6r/render/renderer.h"
 
 #include <doctest/doctest.h>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <optional>
+
+#include "../../../src/render/views.h"
+#include "support/data_path.h"
 
 using mm6r::Vec2;
 using mm6r::Vec3;
@@ -39,6 +46,51 @@ Vec2 drawnAt(std::size_t fire, std::size_t side, Vec3 seen, bool fromBottom) {
 }
 
 } // namespace
+
+#if defined(__APPLE__)
+TEST_CASE("Metal: a fire plume moves above its flame, pauses and respects hidden sectors" *
+          doctest::skip(mm6r::test::environment("MM6R_TEST_METAL") != "1")) {
+    using namespace mm6r;
+    auto platform = platform::Platform::create();
+    REQUIRE(platform.ok());
+    auto window = platform::Window::create({.title = "mm6r", .size = {320, 180}, .hidden = true});
+    REQUIRE(window.ok());
+    auto renderer = render::Renderer::create(*window.value());
+    REQUIRE(renderer.ok());
+    auto fx = render::FireEffects::create();
+    REQUIRE(fx.ok());
+    const std::array<render::Fire, 1> fires{{
+        {.head = 12, .flame = 52, .sector = 1, .seed = 7.31f, .pileDepth = 14, .pileWidth = 45, .rag = false},
+    }};
+    render::Camera camera;
+    camera.position = {-210, 0, 65};
+    const auto view = camera.view();
+    const auto projection = camera.projection(16.0f / 9.0f, bgfx::getCaps()->homogeneousDepth);
+    const auto capture = [&](double time, bool visible) {
+        std::optional<core::Image> image;
+        render::Renderer::captureScene();
+        for (int i = 0; i < 12 && !image; ++i) {
+            renderer.value()->beginFrame(0x000000ff);
+            bgfx::setViewTransform(render::kWorldView, glm::value_ptr(view), glm::value_ptr(projection));
+            fx.value()->draw(camera, fires, time, {false, visible});
+            render::Renderer::endFrame();
+            image = render::Renderer::takeScene();
+        }
+        REQUIRE(image.has_value());
+        // The view is level and the cylinder of the flame ends at z = 56.
+        // Only particles can reach the upper half of this picture.
+        auto pixels = std::move(image->pixels());
+        pixels.resize(pixels.size() / 2);
+        return pixels;
+    };
+    const auto lit = [](core::Rgba8 p) { return p.r > 0 || p.g > 0 || p.b > 0; };
+    const auto first = capture(1.25, true);
+    CHECK(std::ranges::any_of(first, lit));
+    CHECK(first == capture(1.25, true));
+    CHECK(first != capture(1.63, true));
+    CHECK(std::ranges::none_of(capture(1.25, false), lit));
+}
+#endif
 
 TEST_CASE("render: a side of a fire's shadows sees a little more than its 90 degrees") {
     const float margin = 2.0f * 8.0f / static_cast<float>(FireShadows::kSide);

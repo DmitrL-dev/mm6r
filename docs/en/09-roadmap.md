@@ -140,9 +140,11 @@ Notation: `[ ]` — not done, `[x]` — done. Document references are in parenth
 
 ## M10. Graphics replacement: textures and interface
 
-- [ ] `assets::Resolver`, manifest, pack priority (07)
-- [ ] KTX2/Basis loading, PBR materials (05, 07)
+- [x] `assets::Resolver`, manifest, pack priority (07)
+- [x] Generated surface normals, roughness and metallic response with GGX lighting, architectural details on eligible walls and roofs (05, 07)
+- [ ] KTX2/Basis loading and PBR maps supplied by art packs (05, 07)
 - [ ] Modern pipeline: Forward+, lighting, shadows, sky, post-processing (05)
+- [x] Optional surface relief, atmospheric perspective, contact shading, edge smoothing and bloom before the overlay (05, 06)
 - [ ] Terrain in chunks with distance LOD and mask-based tile transitions (05)
 - [x] Smooth day and night: light changes without the original's jumps at 21:00 and 5:00, a sun moving across the sky by day with shadows of houses and trees following it, moon and stars at night; the time of day is seen in the world itself, so the day/night picture next to the minimap is no longer needed, and waiting does not cover the view with the rest dialog — time is seen passing (05, 06)
 - [x] New sky and water: the sky drawn anew instead of the original's flat cloud texture (clouds with depth that move with the wind and colour with the hour), the sea and rivers with waves, reflections of the sky and shores, and foam at the coast (05)
@@ -157,7 +159,10 @@ Notation: `[ ]` — not done, `[x]` — done. Document references are in parenth
 
 ## M11. 3D models
 
-- [ ] glTF loading, skeletal animation, GPU skinning, instancing (05)
+- [x] Optional runtime preview of meshes from frame views, procedural trees, flowers and ground detail (07)
+- [x] Multiple crown shapes with distance detail, wind-blown grass cached by cell, curved casks and finer actor silhouettes (07)
+- [x] GPU skinning with up to 20 joints, eight procedural poses, parametric residents and dedicated spider, bat, rat and cobra rigs (05, 07)
+- [ ] Skinned glTF loading, imported animations and instancing (05)
 - [ ] Mapping monster states to clips (07)
 - [ ] Collisions and hitboxes for models (radius from the manifest)
 - [ ] 3D trees and decorations
@@ -196,6 +201,7 @@ Notation: `[ ]` — not done, `[x]` — done. Document references are in parenth
 - [ ] Full art pack: all world textures, all monsters, the entire interface
 - [ ] Performance: profiling, budgets from 05
 - [ ] Installers/packages: Windows (zip + optionally MSI), Linux (AppImage), macOS (signed .app/.dmg — if possible)
+  - [x] macOS test build: ad hoc signed app, folder picker and CI package check (ADR-0020)
 - [ ] The music of a disc copy: the installer copies the audio tracks 2–16 of the second disc (a drive, or a `.bin/.cue` image) once into the game's `Music` as `2.mp3` … `16.mp3`, which the game already plays (08); mm6r itself reads no disc (the user's decision)
 - [ ] One file, as the original with GrayFace's patch: our own data (`rules/`, `ui/`, `lang/`) built into the exe (byte arrays, as the shaders already are), the MSVC runtime static (`compiler.runtime=static`), (the game data found beside the exe put into the MM6 folder: done, ADR-0017); the large art of M10–M11 (HD textures, models) is a pack file beside it, as the original's `.lod` — decided when it comes (02, 07, release; a new ADR)
 - [ ] ~~Everything the program writes goes into the user's own folder of the system~~ superseded by ADR-0017: the settings in the game's `mm6.ini`, the rest in `mm6r\` beside the program; the user's folder of the system only where the game's folder cannot be written (macOS, Linux packages). Whether the saves go there too is to decide: ADR-0015 has them in the original's `Saves`, in one list with its own

@@ -19,6 +19,7 @@
 #include <string_view>
 
 #include "support/data_path.h"
+#include "support/script_counts.h"
 
 using mm6r::data::EvtScript;
 using mm6r::data::LodArchive;
@@ -33,7 +34,8 @@ std::string stem(std::string_view file) {
 
 TEST_CASE("data: every map script uses only known opcodes with their argument sizes" *
           doctest::skip(!mm6r::test::hasData())) {
-    const auto icons = LodArchive::open(*mm6r::test::dataPath() / "data" / "icons.lod");
+    const auto path = *mm6r::test::dataPath() / "data" / "icons.lod";
+    const auto icons = LodArchive::open(path);
     REQUIRE(icons.ok());
     const auto statsBytes =
         mm6r::data::unpackDataFile(icons.value().data("mapstats.txt").value(), "mapstats.txt");
@@ -104,8 +106,9 @@ TEST_CASE("data: every map script uses only known opcodes with their argument si
         }
     }
     CHECK(scripts.size() == 68);
-    CHECK(events == 2859);
-    CHECK(steps == 14433);
+    const auto expected = mm6r::test::scriptCounts(path);
+    CHECK(events == expected.events);
+    CHECK(steps == expected.steps);
     CHECK(opcodes.size() == 43);
     CHECK(moves > 150);
     CHECK(timers > 50);

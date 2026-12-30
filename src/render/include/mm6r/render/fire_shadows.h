@@ -79,7 +79,7 @@ public:
     [[nodiscard]] const assets::FireLight& light(std::size_t fire) const;
     // Draws the vertex and index buffers set (as ShadowMap::submit) into
     // side `side` of fire `fire`: their depth where `texture` shows.
-    void submit(std::size_t fire, std::size_t side, u16 texture) const;
+    void submit(std::size_t fire, std::size_t side, u16 texture, bool skinned = false) const;
     // The last begin's, for the world shader.
     [[nodiscard]] FireShadowLook look() const;
 

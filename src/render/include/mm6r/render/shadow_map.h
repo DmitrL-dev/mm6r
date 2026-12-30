@@ -43,7 +43,7 @@ public:
     // Draws the vertex and index buffers set (positions and texture
     // coordinates as assets::WorldVertex) into square `cascade`: their depth
     // where `texture` shows.
-    void submit(std::size_t cascade, u16 texture) const;
+    void submit(std::size_t cascade, u16 texture, bool skinned = false) const;
     // The squares of the last begin, for the world shader.
     [[nodiscard]] ShadowLook look() const;
     // Whether the depth runs -1..1 (OpenGL), for shadowCascades.

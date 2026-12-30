@@ -1,0 +1,240 @@
+#include "mm6r/assets/actor.h"
+#include "mm6r/assets/asset_catalog.h"
+#include "mm6r/rules/street.h"
+
+#include <doctest/doctest.h>
+#include <glm/geometric.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+
+#include "support/data_path.h"
+
+namespace {
+using namespace mm6r;
+using namespace mm6r::assets;
+using Pose = data::MonsterPose;
+core::Image block(u32 w, u32 h) {
+    core::Image p(w, h);
+    std::ranges::fill(p.pixels(), core::Rgba8{172, 115, 69, 255});
+    return p;
+}
+bool valid(const Actor& actor) {
+    const auto& m = actor.surface;
+    if (m.positions.empty() || actor.skin.size() != m.positions.size() ||
+        m.uvs.size() != m.positions.size() || m.normals.size() != m.positions.size() || m.indices.empty() ||
+        m.picture.empty() || *std::ranges::max_element(m.indices) >= m.positions.size())
+        return false;
+    bool blended = false;
+    for (std::size_t i = 0; i < actor.skin.size(); ++i) {
+        auto b = actor.skin[i];
+        auto uv = m.uvs[i];
+        if (!(b.first < JointCount && b.second < JointCount && b.blend >= 0 && b.blend <= 1 &&
+              b.roughness > 0 && b.roughness <= 1 && b.metalness >= 0 && b.metalness <= 1 && uv.x >= 0 &&
+              uv.x <= 1 && uv.y >= 0 && uv.y <= 1 && std::isfinite(glm::length(m.positions[i])) &&
+              std::abs(glm::length(m.normals[i]) - 1) < 0.005f))
+            return false;
+        if (b.first != b.second && b.blend > 0 && b.blend < 1)
+            blended = true;
+    }
+    return blended;
+}
+
+TEST_CASE("Actor: shared bind pose, opposing strides and continuous death") {
+    SpriteViews views;
+    CHECK(bindActor(views).skin.empty());
+    views[0] = block(40, 120);
+    views[2] = block(24, 120);
+    const auto actor = bindActor(views, Body::Human);
+    REQUIRE(valid(actor));
+    const auto& rig = actor.rig;
+    const auto at = [&](const BonePalette& bones, Joint joint) {
+        return Vec3(bones[joint] * Vec4(rig.pivots[joint], 1));
+    };
+    auto walk = animate(rig, Pose::Walking, 0.25, 1);
+    CHECK(at(walk, LeftFoot).x > at(walk, RightFoot).x + 10);
+    CHECK(glm::distance(at(walk, LeftFoot), at(animate(rig, Pose::Walking, 1.25, 1), LeftFoot)) < 0.001f);
+    CHECK(glm::distance(at(walk, LeftElbow), at(walk, LeftHand)) ==
+          doctest::Approx(glm::distance(rig.pivots[LeftElbow], rig.pivots[LeftHand])));
+    auto rest = animate(rig, Pose::Standing, 0, 1);
+    for (auto pose : {Pose::Standing, Pose::Walking, Pose::MeleeAttack, Pose::RangedAttack, Pose::Hit,
+                      Pose::Fidget, Pose::Dying, Pose::Dead}) {
+        auto frame = animate(rig, pose, 0.52, 1);
+        CHECK(frame != rest);
+        for (const auto& m : frame)
+            CHECK(std::isfinite(glm::determinant(m)));
+    }
+    const auto dead = animate(rig, Pose::Dead, 0, 0);
+    CHECK(animate(rig, Pose::Dying, 2, 1) == dead);
+    CHECK(at(dead, Head).z < rig.height * 0.36f);
+    CHECK(animate(rig, Pose::Dead, 42, 0) == dead);
+}
+TEST_CASE("Actor: low and broad creatures use different joints from a human") {
+    SpriteViews views;
+    views[0] = block(132, 64);
+    views[2] = block(143, 64);
+    auto actor = bindActor(views);
+    REQUIRE(valid(actor));
+    CHECK(actor.rig.body == Body::FourFeet);
+    CHECK(actor.rig.pivots[LeftArm].x > actor.rig.pivots[LeftHip].x);
+}
+TEST_CASE("Actor: a million distinct face proportions, independent of colours") {
+    REQUIRE(kFaceCount >= 1000000);
+    std::vector<bool> seen(kFaceCount);
+    for (u32 id = 0; id < kFaceCount; ++id) {
+        const auto settings = faceSettings(id);
+        u32 code = 0;
+        for (auto setting : settings) {
+            if (setting >= 4)
+                FAIL("Invalid face setting");
+            code = 4 * code + setting;
+        }
+        if (code >= kFaceCount || seen[code])
+            FAIL("Repeated proportion set at " << id);
+        seen[code] = true;
+    }
+    CHECK(std::ranges::all_of(seen, [](bool on) { return on; }));
+    SpriteViews views;
+    views[0] = block(40, 120);
+    views[2] = block(24, 120);
+    const auto first = bindActor(views, Body::Human);
+    REQUIRE(valid(first));
+    for (u32 digit = 1; digit < kFaceCount; digit *= 4) {
+        CAPTURE(digit);
+        auto last = first.surface.positions;
+        for (u32 step = 1; step < 4; ++step) {
+            auto next = bindActor(views, Body::Human, digit * step);
+            REQUIRE(valid(next));
+            REQUIRE_FALSE(next.surface.positions.empty());
+            // Compare coordinates on the continuous head, ignoring hair, accessories and colours.
+            bool changed = false;
+            const auto n = std::min({last.size(), next.surface.positions.size(), first.skin.size()});
+            for (std::size_t i = 0; i < n; ++i)
+                if (first.skin[i].first == Head && first.surface.uvs[i].y > 0.32f &&
+                    last[i] != next.surface.positions[i])
+                    changed = true;
+            CHECK(changed);
+            last = std::move(next.surface.positions);
+        }
+    }
+}
+TEST_CASE("Actor: a resident's face has a continuous profile and a stable identity") {
+    SpriteViews views;
+    views[0] = block(40, 120);
+    views[2] = block(24, 120);
+    const auto resident = bindActor(views, Body::Human, 1);
+    const auto neighbour = bindActor(views, Body::Human, 2);
+    REQUIRE(valid(resident));
+    REQUIRE(valid(neighbour));
+    CHECK(resident.surface.positions == bindActor(views, Body::Human, 1).surface.positions);
+    CHECK(resident.surface.positions != neighbour.surface.positions);
+    CHECK(resident.surface.picture.height() >= 256);
+    CHECK(resident.rig.pivots == neighbour.rig.pivots);
+    std::size_t face = 0;
+    for (std::size_t i = 0; i < resident.skin.size(); ++i) {
+        if (resident.skin[i].first == Head &&
+            resident.surface.positions[i].x > 0.035f * resident.rig.height) {
+            ++face;
+            CHECK(resident.skin[i].second == Head);
+        }
+    }
+    CHECK(face > 500);
+}
+TEST_CASE("Actor: the carrying hand stays ahead of the elbow and a drawn bow points along the sight") {
+    SpriteViews views;
+    views[0] = block(70, 180);
+    for (auto style : {Outfit::Archer, Outfit::Barbarian, Outfit::Knight, Outfit::Dwarf, Outfit::Guard}) {
+        CAPTURE(static_cast<int>(style));
+        const auto rig = bindActor(views, Body::Human, 0, nullptr, {style, 0}).rig;
+        const auto rest = animate(rig, Pose::Standing, 0, 1);
+        const auto grip = [&](const BonePalette& bones, Joint hand) {
+            const Vec3 p(0.042f, hand == RightHand ? -0.108f : 0.108f, 0.420f);
+            return Vec3(bones[hand] * Vec4(p * rig.height, 1)) / rig.height;
+        };
+        if (style != Outfit::Archer) {
+            const auto r = grip(rest, RightHand);
+            const auto elbow = Vec3(rest[RightElbow] * Vec4(rig.pivots[RightElbow], 1)) / rig.height;
+            CHECK(r.x - elbow.x > 0.14f);
+            CHECK(std::abs(r.z - elbow.z) < 0.095f);
+            continue;
+        }
+        const auto free = grip(rest, LeftHand) - grip(rest, RightHand);
+        CHECK(free.x > 0.107f);
+        CHECK(free.x < 0.17f);
+        CHECK(std::abs(free.y) < 0.10f);
+        const auto draw = animate(rig, Pose::RangedAttack, 0.51, 1);
+        const auto shaft = grip(draw, LeftHand) - grip(draw, RightHand);
+        CHECK(shaft.x > 0.265f);
+        CHECK(std::abs(shaft.y) < 0.045f);
+        CHECK(std::abs(shaft.z) < 0.045f);
+        const auto limb = Vec3(draw[LeftHand] * Vec4(0.921f, 0, 0.389f, 0));
+        CHECK(limb.z > 0.98f);
+    }
+}
+TEST_CASE("Actor: bind every installed standing group" *
+          doctest::skip(!test::hasData() || test::environment("MM6R_TEST_WORLD_3D") != "1")) {
+    REQUIRE(test::dataPath());
+    auto catalog = AssetCatalog::open(*test::dataPath());
+    REQUIRE(catalog.ok());
+    auto rules = mm6r::rules::loadStreetRules(std::filesystem::path(MM6R_RULES_DIR) / "mm6.json");
+    REQUIRE(rules.ok());
+    catalog.value().setOwnImages(std::filesystem::path(MM6R_UI_DIR) / "images", rules.value().sexOfKind);
+    const auto& c = catalog.value();
+    std::size_t inspected = 0, rigged = 0, dressed = 0;
+    std::array<int, static_cast<std::size_t>(Body::Count)> bodies{};
+    for (const auto& kind : c.monsters().entries()) {
+        ++inspected;
+        CAPTURE(inspected);
+        const auto group = c.frames().findGroup(kind.sprite(Pose::Standing));
+        REQUIRE(group);
+        const auto& frame = c.frames().group(*group).front();
+        SpriteViews views;
+        for (int i = 0; i < (frame.singleImage() ? 1 : 5); ++i) {
+            const auto dir = frame.view(i);
+            auto picture = c.sprite(dir.sprite, frame.paletteId);
+            if (picture)
+                views[i] = std::move(picture).value();
+        }
+        const auto body = c.residents().body(*group);
+        const auto costume = c.residents().costume(*group);
+        auto actor = bindActor(views, body, c.residents().variant(*group), &c.residents(), costume);
+        const bool fitted = actor.rig.body == Body::Human || actor.rig.body == Body::Skirt;
+        const bool resident = fitted && costume.style == Outfit::Resident;
+        if (fitted && !resident) {
+            ++dressed;
+            CHECK(costume.rank < 3);
+        }
+        CHECK(resident == mm6r::rules::isStreetKind(rules.value(), static_cast<int>(inspected)));
+        const auto bound = valid(actor);
+        CHECK(bound);
+        if (bound) {
+            ++rigged;
+            ++bodies[static_cast<std::size_t>(actor.rig.body)];
+        }
+    }
+    std::cout << "Actor catalog " << rigged << "/" << inspected << " forms";
+    for (int n : bodies)
+        std::cout << " " << n;
+    std::cout << std::endl;
+    CHECK(rigged > 0);
+    for (auto body :
+         {Body::Human, Body::Skirt, Body::Spider, Body::Bat, Body::Rat, Body::Cobra, Body::Drake}) {
+        CAPTURE(static_cast<int>(body));
+        CHECK(bodies[static_cast<std::size_t>(body)] > 0);
+    }
+    CHECK(bodies[static_cast<std::size_t>(Body::Drake)] == 12);
+    CHECK(bodies[static_cast<std::size_t>(Body::Serpent)] == 3);
+    CHECK(bodies[static_cast<std::size_t>(Body::Hydra)] == 3);
+    CHECK(bodies[static_cast<std::size_t>(Body::Cockatrice)] == 3);
+    CHECK(bodies[static_cast<std::size_t>(Body::Undead)] == 9);
+    CHECK(bodies[static_cast<std::size_t>(Body::Feral)] == 18);
+    CHECK(bodies[static_cast<std::size_t>(Body::Elemental)] == 18);
+    CHECK(bodies[static_cast<std::size_t>(Body::Fiend)] == 16);
+    CHECK(bodies[static_cast<std::size_t>(Body::Construct)] == 4);
+    CHECK(bodies[static_cast<std::size_t>(Body::Aberration)] == 6);
+    for (auto body : {Body::Upright, Body::FourFeet, Body::Wings, Body::Segmented})
+        CHECK(bodies[static_cast<std::size_t>(body)] == 0);
+    CHECK(dressed == 60);
+}
+} // namespace

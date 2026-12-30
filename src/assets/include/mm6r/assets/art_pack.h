@@ -1,12 +1,15 @@
 #pragma once
 
+#include "mm6r/core/image.h"
 #include "mm6r/core/result.h"
 
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace mm6r::assets {
 
@@ -21,12 +24,8 @@ struct ArtModel {
 };
 
 // The art pack in a directory (07-asset-pipeline.md): its manifest.json,
-// whose "entries" map keys to what stands for them. So far the decorations'
-// models, "decor/<ddeclist.bin name, lower case>": {"model": path within
-// the pack, "yaw": degrees, "height": map units}, and the sprites' pictures,
-// "sprite/<sprites.lod name>": {"picture": path of a PNG within the pack},
-// framed as the original's whole picture and drawn in its place and size.
-
+// whose "entries" map keys to models (decor/), pictures (sprite/) and
+// albedo textures (tex/). All paths are relative to the pack.
 class ArtPack {
 public:
     ArtPack() = default;
@@ -40,11 +39,31 @@ public:
     [[nodiscard]] const ArtModel* decoration(std::string_view name) const;
     // The picture standing for the sprite of `name` (any case); null for none.
     [[nodiscard]] const std::filesystem::path* sprite(std::string_view name) const;
-    [[nodiscard]] bool empty() const noexcept { return m_decorations.empty() && m_sprites.empty(); }
+    [[nodiscard]] const std::filesystem::path* texture(std::string_view name) const;
+    [[nodiscard]] bool empty() const noexcept {
+        return m_decorations.empty() && m_sprites.empty() && m_textures.empty();
+    }
 
 private:
     std::map<std::string, ArtModel, std::less<>> m_decorations;
     std::map<std::string, std::filesystem::path, std::less<>> m_sprites;
+    std::map<std::string, std::filesystem::path, std::less<>> m_textures;
+};
+
+// The root pack, then packs/* in folder name order. Try each key from the
+// last pack back to the first, leaving the original to the caller.
+class Resolver {
+public:
+    [[nodiscard]] static Resolver open(const std::filesystem::path& root);
+    [[nodiscard]] bool empty() const noexcept { return m_packs.empty(); }
+    [[nodiscard]] std::optional<core::Image> sprite(std::string_view name) const;
+    [[nodiscard]] std::optional<core::Image> texture(std::string_view name, u32 width, u32 height) const;
+    // The caller owns the decoded model cache, including failed attempts.
+    [[nodiscard]] const ArtModel*
+    decoration(std::string_view name, const std::function<bool(const std::filesystem::path&)>& usable) const;
+
+private:
+    std::vector<ArtPack> m_packs;
 };
 
 } // namespace mm6r::assets

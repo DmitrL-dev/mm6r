@@ -23,6 +23,7 @@ constexpr ma_uint32 kOrder = 2;
 // A sound playing: its file, read from memory, and miniaudio's sound of it.
 struct Voice {
     Wave wave;
+    std::optional<int> key;
     ma_decoder decoder{};
     ma_sound sound{};
     ma_lpf_node dull{}; // between a sound from a place and the speakers
@@ -141,10 +142,22 @@ struct Mixer::Engine {
     }
 
     void reap() {
-        std::erase_if(loops,
-                      [](const auto& keyed) { return ma_sound_at_end(&keyed.second->sound) == MA_TRUE; });
-        voices.remove_if([](Voice& voice) { return ma_sound_at_end(&voice.sound) == MA_TRUE; });
+        // The audio thread can finish a voice between two checks. Use one
+        // decision for the voice and the key that points to it.
+        voices.remove_if([this](const Voice& voice) {
+            if (ma_sound_at_end(&voice.sound) != MA_TRUE) {
+                return false;
+            }
+            if (voice.key) {
+                loops.erase(*voice.key);
+            }
+            return true;
+        });
     }
+
+    enum class Kind { Sound, Loop, Speech };
+    bool start(const Wave& wave, float volume, const std::optional<Place>& place, Kind kind,
+               std::optional<int> key, float pitch = 1.0f);
 };
 
 std::unique_ptr<Mixer> Mixer::open(bool withoutDevice) {
@@ -167,12 +180,10 @@ Mixer::Mixer(std::unique_ptr<Engine> engine) : m_engine(std::move(engine)) {}
 
 Mixer::~Mixer() = default;
 
-namespace {
-
 // Starts a voice of `wave` at the end of `voices`; false (and none) if it
 // cannot be read.
-bool start(ma_engine& engine, std::list<Voice>& voices, const Wave& wave, float volume,
-           const std::optional<Place>& place, bool looping) {
+bool Mixer::Engine::start(const Wave& wave, float volume, const std::optional<Place>& place, Kind kind,
+                          std::optional<int> key, float pitch) {
     if (!wave || wave->empty()) {
         return false;
     }
@@ -190,7 +201,7 @@ bool start(ma_engine& engine, std::list<Voice>& voices, const Wave& wave, float 
     }
     voice.soundReady = true;
     voice.volume = std::clamp(volume, 0.0f, 1.0f);
-    ma_sound_set_volume(&voice.sound, voice.volume);
+    voice.spoken = kind == Kind::Speech;
     if (place) {
         voice.at = place->at;
         // Through a filter of its own to the speakers, to dull it behind.
@@ -211,24 +222,24 @@ bool start(ma_engine& engine, std::list<Voice>& voices, const Wave& wave, float 
     } else {
         ma_sound_set_spatialization_enabled(&voice.sound, MA_FALSE);
     }
-    ma_sound_set_looping(&voice.sound, looping ? MA_TRUE : MA_FALSE);
+    ma_sound_set_looping(&voice.sound, kind == Kind::Loop ? MA_TRUE : MA_FALSE);
+    ma_sound_set_pitch(&voice.sound, pitch);
+    // The audio thread can mix the first buffer as soon as the sound starts.
+    hear(voice);
     if (ma_sound_start(&voice.sound) != MA_SUCCESS) {
         voices.pop_back();
         return false;
     }
+    if (key) {
+        voice.key = key;
+        loops[*key] = std::prev(voices.end());
+    }
     return true;
 }
 
-} // namespace
-
 bool Mixer::play(const Wave& wave, float volume, std::optional<Place> place, float pitch) {
     m_engine->reap();
-    if (!start(m_engine->engine, m_engine->voices, wave, volume, place, false)) {
-        return false;
-    }
-    ma_sound_set_pitch(&m_engine->voices.back().sound, pitch);
-    m_engine->hear(m_engine->voices.back());
-    return true;
+    return m_engine->start(wave, volume, place, Engine::Kind::Sound, std::nullopt, pitch);
 }
 
 void Mixer::loop(int key, const Wave& wave, float volume, std::optional<Place> place) {
@@ -243,21 +254,13 @@ void Mixer::loop(int key, const Wave& wave, float volume, std::optional<Place> p
         }
         stop(key);
     }
-    if (start(m_engine->engine, m_engine->voices, wave, volume, place, true)) {
-        m_engine->hear(m_engine->voices.back());
-        m_engine->loops[key] = std::prev(m_engine->voices.end());
-    }
+    m_engine->start(wave, volume, place, Engine::Kind::Loop, key);
 }
 
 bool Mixer::once(int key, const Wave& wave, float volume) {
     stop(key);
     m_engine->reap();
-    if (!start(m_engine->engine, m_engine->voices, wave, volume, std::nullopt, false)) {
-        return false;
-    }
-    m_engine->hear(m_engine->voices.back());
-    m_engine->loops[key] = std::prev(m_engine->voices.end());
-    return true;
+    return m_engine->start(wave, volume, std::nullopt, Engine::Kind::Sound, key);
 }
 
 bool Mixer::say(int key, const Wave& wave, float volume) {
@@ -266,19 +269,15 @@ bool Mixer::say(int key, const Wave& wave, float volume) {
     if (wave && found != m_engine->loops.end() && found->second->wave == wave) {
         return true;
     }
-    if (!once(key, wave, volume)) {
-        return false;
-    }
-    auto& voice = m_engine->voices.back();
-    voice.spoken = true;
-    m_engine->hear(voice);
-    return true;
+    stop(key);
+    return m_engine->start(wave, volume, std::nullopt, Engine::Kind::Speech, key);
 }
 
 void Mixer::stop(int key) {
     if (const auto found = m_engine->loops.find(key); found != m_engine->loops.end()) {
-        m_engine->voices.erase(found->second);
+        const auto voice = found->second;
         m_engine->loops.erase(found);
+        m_engine->voices.erase(voice);
     }
 }
 

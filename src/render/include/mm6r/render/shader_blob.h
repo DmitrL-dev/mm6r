@@ -31,10 +31,12 @@ namespace mm6r::render {
 // What a draw of the world shader (shaders/world) of `profile` writes of its
 // uniforms, its vertex and fragment shader's each from a multiple of 256
 // bytes (the most a card's alignment of them asks); nothing without the
-// profile.
-[[nodiscard]] std::optional<std::size_t> worldDrawUniformBytes(std::string_view profile);
+// profile. A skinned draw uses the actor vertex shader with the same fragment shader.
+[[nodiscard]] std::optional<std::size_t> worldDrawUniformBytes(std::string_view profile,
+                                                               bool skinned = false);
 
 // The same of a draw of what casts the fires' shadows (shaders/fireshadow).
-[[nodiscard]] std::optional<std::size_t> fireShadowDrawUniformBytes(std::string_view profile);
+[[nodiscard]] std::optional<std::size_t> fireShadowDrawUniformBytes(std::string_view profile,
+                                                                    bool skinned = false);
 
 } // namespace mm6r::render

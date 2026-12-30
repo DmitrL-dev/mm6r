@@ -34,6 +34,10 @@ function(mm6r_add_module name)
     add_library(mm6r::${name} ALIAS ${target})
 endfunction()
 
+# Core and data must refer to the same imported target. Two directory-local
+# imports put libz.a on the final link line twice on macOS.
+find_package(ZLIB REQUIRED)
+
 # Dependency order matters: a module is added after everything it depends on.
 add_subdirectory(core)
 add_subdirectory(data)

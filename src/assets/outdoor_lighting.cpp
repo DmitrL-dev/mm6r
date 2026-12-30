@@ -91,14 +91,32 @@ float fogShare(Vec2 position, float edge, float depth) {
 
 namespace {
 
+constexpr float kAverageFacing = 0.6f; // a sprite, facing every way
+
 float smooth(float from, float to, float x) {
     const float t = std::clamp((x - from) / (to - from), 0.0f, 1.0f);
     return t * t * (3.0f - (2.0f * t));
 }
 
-} // namespace
+void softenTwilight(Daylight& light, Vec3 other) {
+    const float stronger = glm::dot(light.direct, Vec3(1.0f));
+    const float weaker = glm::dot(other, Vec3(1.0f));
+    constexpr float kBlend = 0.88f;
+    constexpr float kDiffuse = 0.995f;
+    if (weaker <= stronger * kBlend) {
+        return; // includes two dark sources
+    }
+    // The sun and moon can be opposite. Keep the shadow direction on a real
+    // body and leave a small interval of entirely diffuse light at the swap.
+    const float scatter = smooth(kBlend, kDiffuse, weaker / stronger);
+    // Tint the scattered part with both sources. Normalise their combined
+    // strength to the original key so the average face keeps its brightness.
+    const Vec3 tint = (light.direct + other) * (stronger / (stronger + weaker));
+    light.ambient += tint * (kAverageFacing * scatter);
+    light.direct *= 1.0f - scatter;
+}
 
-Daylight daylight(Vec3 sun, Vec3 moon, float moonLit, float cover) {
+Daylight skyLight(Vec3 sun, Vec3 moon, float moonLit, float cover, bool modern) {
     // Strengths fitted by eye: a face turned to the noon sun under a clear
     // sky somewhat brighter than its texture, one turned away at under a
     // third of it; at night the stars' light lets the land be seen dimly
@@ -131,7 +149,20 @@ Daylight daylight(Vec3 sun, Vec3 moon, float moonLit, float cover) {
     const Vec3 dayTint = glm::mix(sunColour, Vec3(0.95f, 0.97f, 1.0f), 0.6f);
     const Vec3 night = (starColour * kNightSky) + (moonColour * (0.05f * moonLit * moonUp));
     out.ambient = (dayTint * skyDay) + (night * (1.0f - day));
+    if (modern) {
+        softenTwilight(out, bySun ? moonLight : sunLight);
+    }
     return out;
+}
+
+} // namespace
+
+Daylight daylight(Vec3 sun, Vec3 moon, float moonLit, float cover) {
+    return skyLight(sun, moon, moonLit, cover, false);
+}
+
+Daylight modernDaylight(Vec3 sun, Vec3 moon, float moonLit, float cover) {
+    return skyLight(sun, moon, moonLit, cover, true);
 }
 
 Daylight fogged(Daylight light, float share) {
@@ -144,10 +175,9 @@ Daylight fogged(Daylight light, float share) {
 }
 
 Vec3 daylit(const Daylight& light, Vec3 normal) {
-    constexpr float kAverage = 0.6f; // a sprite, facing every way
     const float facing = glm::dot(normal, normal) > 1.0e-4f
                              ? std::max(glm::dot(glm::normalize(normal), light.direction), 0.0f)
-                             : kAverage;
+                             : kAverageFacing;
     return light.ambient + (light.direct * facing);
 }
 

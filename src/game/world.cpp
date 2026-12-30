@@ -1030,6 +1030,7 @@ Result<void> World::load(std::string_view file, std::optional<Placement> placeme
                                        m_clock.ticks() / kDay, m_clock.pace().daysPerMonth, random));
     }
     m_arenaFight.reset();
+    m_roofs.clear();
     buildCollider();
     m_snows = false;
     m_scriptCasts.clear();
@@ -1164,18 +1165,21 @@ struct Pick {
     std::optional<std::size_t> item;
     std::optional<std::size_t> monster;
     std::optional<std::size_t> decoration;
+    std::optional<World::OutdoorFace> face;
 };
 
 void consider(std::optional<Pick>& best, std::optional<float> distance, std::uint16_t event,
               std::optional<std::size_t> item = std::nullopt,
               std::optional<std::size_t> monster = std::nullopt,
-              std::optional<std::size_t> decoration = std::nullopt) {
+              std::optional<std::size_t> decoration = std::nullopt,
+              std::optional<World::OutdoorFace> face = std::nullopt) {
     if (distance && (!best || *distance < best->distance)) {
         best = Pick{.distance = *distance,
                     .event = event,
                     .item = item,
                     .monster = monster,
-                    .decoration = decoration};
+                    .decoration = decoration,
+                    .face = face};
     }
 }
 
@@ -1245,6 +1249,7 @@ World::Target World::targetAlong(Vec3 eye, Vec3 direction, float distance, float
     direction /= length;
     std::optional<Pick> best;
     std::vector<Vec3> points;
+    constexpr float kHair = 1.0f; // margin around flat face bounds
     if (const auto* map = indoor(); map != nullptr && m_doors) {
         const auto& geometry = map->geometry;
         const auto vertices = m_doors->vertices();
@@ -1255,7 +1260,6 @@ World::Target World::targetAlong(Vec3 eye, Vec3 direction, float distance, float
             }
             // A face the ray does not come near (a hair round its box, which
             // is flat for a flat face).
-            constexpr float kHair = 1.0f;
             if (f < m_faceBoxes.size() && !rayMeetsBox(m_faceBoxes[f].min - kHair, m_faceBoxes[f].max + kHair,
                                                        eye, direction, distance)) {
                 continue;
@@ -1283,7 +1287,8 @@ World::Target World::targetAlong(Vec3 eye, Vec3 direction, float distance, float
                 !rayMeetsBox(m_modelBoxes[m].first, m_modelBoxes[m].second, eye, direction, distance)) {
                 continue;
             }
-            for (const auto& face : model.faces) {
+            for (std::size_t f = 0; f < model.faces.size(); ++f) {
+                const auto& face = model.faces[f];
                 points.clear();
                 for (const auto id : face.vertices) {
                     if (id < model.vertices.size()) {
@@ -1293,9 +1298,21 @@ World::Target World::targetAlong(Vec3 eye, Vec3 direction, float distance, float
                     }
                 }
                 const bool clickable = (face.attributes & data::OdmFace::kClickable) != 0 && face.event > 0;
-                consider(best, rayPolygon(points, normalOf(face.normal), eye, direction, distance),
-                         clickable ? static_cast<std::uint16_t>(face.event) : std::uint16_t{0});
+                const auto event = clickable ? static_cast<u16>(face.event) : u16{0};
+                consider(best, rayPolygon(points, normalOf(face.normal), eye, direction, distance), event, {},
+                         {}, {}, OutdoorFace{m, f, event});
             }
+        }
+        // Solid additions (including wagons) stop the ray. Test them after the
+        // original faces so a door at the same distance keeps its event.
+        for (const auto& t : m_roofs) {
+            const float limit = best ? best->distance : distance;
+            const auto low = glm::min(t[0], glm::min(t[1], t[2]));
+            const auto high = glm::max(t[0], glm::max(t[1], t[2]));
+            if (!rayMeetsBox(low - kHair, high + kHair, eye, direction, limit))
+                continue;
+            const auto normal = glm::cross(t[1] - t[0], t[2] - t[0]);
+            consider(best, rayPolygon(t, normal, eye, direction, limit), 0);
         }
         considerDecorations(best, geometry.decorations, m_maps->decorations(), m_goneDecorations,
                             m_decorationKinds, eye, direction, distance);
@@ -1342,7 +1359,8 @@ World::Target World::targetAlong(Vec3 eye, Vec3 direction, float distance, float
             .item = best->item,
             .monster = best->monster,
             .decoration = best->decoration,
-            .distance = best->distance};
+            .distance = best->distance,
+            .face = best->face};
 }
 
 std::span<const data::DlvMonster> World::monsters() const {
@@ -4080,6 +4098,7 @@ bool World::hireStreetTalked() {
 }
 
 bool World::act(Vec3 eye, Vec3 direction, float reach) {
+    m_actedFace.reset();
     const auto target = targetAlong(eye, direction, reach, reach);
     if (target.monster && talkToStreet(*target.monster)) {
         return true;
@@ -4101,6 +4120,7 @@ bool World::act(Vec3 eye, Vec3 direction, float reach) {
     const auto middle = target.decoration ? decorationMiddle(*target.decoration) : std::nullopt;
     m_acting = Acting{.at = middle.value_or(eye + (glm::normalize(direction) * target.distance)), .eye = eye};
     m_actingDecoration = target.decoration;
+    m_actedFace = target.face;
     runEvent(target.event);
     m_actingDecoration.reset();
     m_acting.reset();
@@ -4214,6 +4234,7 @@ bool World::pickUpNearest(const TriggerView& view, float reach) {
 }
 
 bool World::actNearest(const TriggerView& view, float reach, Nearest what) {
+    m_actedFace.reset();
     enum class Kind : std::uint8_t { Item, Monster, Decoration, Face };
     // A thing: its depth (a sprite's middle, as the exe's billboards; a
     // face's point nearest the eye), the points of it a ray may see (seen
@@ -4227,6 +4248,7 @@ bool World::actNearest(const TriggerView& view, float reach, Nearest what) {
         std::uint16_t event = 0;
         float off = 0.0f;  // radians from the middle of the view to the nearest of it, 0 on it
         float away = 0.0f; // from the party across the ground
+        std::optional<OutdoorFace> face;
     };
     const Vec3 eye = view.eye;
     std::vector<Candidate> found;
@@ -4240,7 +4262,8 @@ bool World::actNearest(const TriggerView& view, float reach, Nearest what) {
     // being in the view found by the caller).
     const auto offer = [&](Vec3 point, Vec3 centre, float radius, float halfHeight, Kind kind,
                            std::size_t index, std::uint16_t event, std::vector<Vec3> targets = {},
-                           std::optional<float> faceOff = std::nullopt) {
+                           std::optional<float> faceOff = std::nullopt,
+                           std::optional<OutdoorFace> face = std::nullopt) {
         const float depth = glm::dot(point - eye, view.forward);
         if (depth <= 0.0f || depth > reach) {
             return;
@@ -4262,7 +4285,8 @@ bool World::actNearest(const TriggerView& view, float reach, Nearest what) {
                          .index = index,
                          .event = event,
                          .off = off,
-                         .away = glm::length(Vec2(point) - Vec2(eye))});
+                         .away = glm::length(Vec2(point) - Vec2(eye)),
+                         .face = face});
     };
     for (std::size_t i = 0; i < m_ground.size(); ++i) {
         const auto& lying = m_ground[i];
@@ -4325,7 +4349,8 @@ bool World::actNearest(const TriggerView& view, float reach, Nearest what) {
         }
         // The clickable faces with an event: doors, chests, levers, the doors of houses.
         std::vector<Vec3> points;
-        const auto offerFace = [&](Vec3 normal, std::uint16_t event) {
+        const auto offerFace = [&](Vec3 normal, std::uint16_t event,
+                                   std::optional<OutdoorFace> face = std::nullopt) {
             Vec3 low = points.front();
             Vec3 high = points.front();
             for (const auto& point : points) {
@@ -4370,7 +4395,7 @@ bool World::actNearest(const TriggerView& view, float reach, Nearest what) {
             }
             if (off) {
                 offer(nearest, centre, radius, (high.z - low.z) / 2.0f, Kind::Face, 0, event,
-                      std::move(targets), off);
+                      std::move(targets), off, face);
             }
         };
         if (const auto* map = indoor(); map != nullptr && m_doors) {
@@ -4403,7 +4428,8 @@ bool World::actNearest(const TriggerView& view, float reach, Nearest what) {
                 }
                 // Any face of a model with an event, clickable or not (the
                 // exe's trigger; indoors only the clickable ones).
-                for (const auto& face : model.faces) {
+                for (std::size_t f = 0; f < model.faces.size(); ++f) {
+                    const auto& face = model.faces[f];
                     if (face.event <= 0) {
                         continue;
                     }
@@ -4416,7 +4442,8 @@ bool World::actNearest(const TriggerView& view, float reach, Nearest what) {
                         }
                     }
                     if (!points.empty()) {
-                        offerFace(normalOf(face.normal), static_cast<std::uint16_t>(face.event));
+                        const auto event = static_cast<u16>(face.event);
+                        offerFace(normalOf(face.normal), event, OutdoorFace{m, f, event});
                     }
                 }
             }
@@ -4499,6 +4526,7 @@ bool World::actNearest(const TriggerView& view, float reach, Nearest what) {
         case Kind::Face:
             // Its middle (the first of its points).
             m_acting = Acting{.at = candidate.targets.front(), .eye = eye};
+            m_actedFace = candidate.face;
             runEvent(candidate.event);
             m_acting.reset();
             return true;
@@ -5970,9 +5998,18 @@ bool World::refillDue(const std::string& file) const {
                                               today - refilled->second >= static_cast<std::uint64_t>(*days));
 }
 
+void World::setRoofs(std::span<const std::array<Vec3, 3>> roofs) {
+    if (!outdoor() || std::ranges::equal(m_roofs, roofs))
+        return;
+    m_roofs.assign(roofs.begin(), roofs.end());
+    buildCollider();
+}
+
 void World::buildCollider() {
     if (const auto* land = outdoor()) {
         m_collider = Collider::outdoor(land->geometry, m_maps->decorations(), {});
+        for (const auto& t : m_roofs)
+            m_collider.addFace(t, glm::cross(t[1] - t[0], t[2] - t[0]));
     } else if (const auto* map = indoor(); map != nullptr && m_doors) {
         m_collider = Collider::indoor(map->geometry, m_doors->vertices(), m_maps->decorations(), {});
     }

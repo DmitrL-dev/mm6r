@@ -1,0 +1,260 @@
+#include "mm6r/assets/surface.h"
+#include "mm6r/data/odm.h"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <vector>
+
+namespace {
+using namespace mm6r;
+using namespace mm6r::assets;
+
+MeshBatch mixedRoof() {
+    MeshBatch batch;
+    const auto face = [&](float nz, float height) {
+        const auto i = static_cast<u32>(batch.vertices.size());
+        batch.vertices.push_back({.nz = nz});
+        batch.vertices.push_back({.x = 160, .nz = nz});
+        batch.vertices.push_back({.y = 96, .z = height, .nz = nz});
+        batch.indices.insert(batch.indices.end(), {i, i + 1, i + 2});
+        batch.lines.insert(batch.lines.end(), {i, i + 1, i + 1, i + 2, i + 2, i});
+    };
+    face(0.63f, 180);  // pitch
+    face(0, 256);      // gable
+    face(-0.41f, 256); // inclined tower base
+    face(0.96f, 40);   // shallow ledge
+    face(-0.41f, 16);  // soffit
+    face(0.22f, 160);  // steep trim
+    face(0.34f, 120);  // pitch
+    face(-1.0f, 0);    // underside
+    batch.sectors.push_back(
+        {0, 0, static_cast<u32>(batch.indices.size()), 0, static_cast<u32>(batch.lines.size())});
+    return batch;
+}
+
+TEST_CASE("Facade: only the slopes and deep corbels use the alternate outdoor materials") {
+    const auto batch = mixedRoof();
+    std::vector<u32> order;
+    u32 footings = 0;
+    REQUIRE(partitionRoof({}, batch, order, &footings) == 6);
+    REQUIRE(footings == 3);
+    REQUIRE(order.size() == batch.indices.size());
+    CHECK(std::vector<u32>(order.end() - 6, order.end()) == std::vector<u32>{0, 1, 2, 18, 19, 20});
+    CHECK(std::vector<u32>(order.end() - 9, order.end() - 6) == std::vector<u32>{6, 7, 8});
+    for (std::size_t i = 0; i < order.size(); i += 3) {
+        CHECK(order[i + 1] == order[i] + 1);
+        CHECK(order[i + 2] == order[i] + 2);
+    }
+    std::ranges::sort(order);
+    CHECK(order == batch.indices);
+    CHECK(partitionRoof({}, batch, order) == 6);
+}
+
+TEST_CASE("Facade: a sector can consist entirely of the alternate roof material") {
+    auto batch = mixedRoof();
+    for (auto& v : batch.vertices)
+        v.nz = 0.65f;
+    std::vector<u32> indices;
+    u32 footings = 0;
+    CHECK(partitionRoof({}, batch, indices, &footings) == batch.indices.size());
+    CHECK(footings == 0);
+    CHECK(indices == batch.indices);
+}
+
+TEST_CASE(
+    "Facade: roof partition rejects non-static, indoor and incomplete batches without writing indices") {
+    auto batch = mixedRoof();
+    WorldMesh mesh;
+    SUBCASE("indoor") {
+        mesh.faces.emplace_back();
+    }
+    SUBCASE("second sector") {
+        batch.sectors.emplace_back();
+    }
+    SUBCASE("indoor sector") {
+        batch.sectors.front().sector = 1;
+    }
+    SUBCASE("partial sector") {
+        batch.sectors.front().indexCount -= 3;
+    }
+    SUBCASE("incomplete triangle") {
+        batch.indices.pop_back();
+        --batch.sectors.front().indexCount;
+    }
+    SUBCASE("invalid corner") {
+        batch.indices.back() = 5000;
+    }
+    SUBCASE("keyed") {
+        batch.colorKey = true;
+    }
+    SUBCASE("terrain") {
+        batch.terrain = true;
+    }
+    SUBCASE("water") {
+        batch.water = true;
+    }
+    SUBCASE("animation") {
+        batch.animation.emplace_back();
+    }
+    SUBCASE("flat") {
+        for (auto& v : batch.vertices)
+            v.nz = 1;
+    }
+    std::vector<u32> order{21};
+    u32 footings = 123;
+    CHECK(partitionRoof(mesh, batch, order, &footings) == 0);
+    CHECK(footings == 0);
+    CHECK(order == std::vector<u32>{21});
+}
+
+TEST_CASE("Facade: quarry quadrants stay isolated and their material response follows the finish") {
+    ArchitectureArt art;
+    core::Image base(64, 64);
+    std::ranges::fill(base.pixels(), core::Rgba8{108, 76, 53, 255});
+    CHECK(streetMap(StreetFinish::Gravel, base, art).empty());
+    art.quarry = core::Image(128, 128);
+    for (u32 y = 0; y < 128; ++y) {
+        for (u32 x = 0; x < 128; ++x) {
+            const auto grain = static_cast<u8>(55 + x);
+            art.quarry.at(x, y) =
+                y < 64 ? (x < 64 ? core::Rgba8{45, 72, 142, 255} : core::Rgba8{grain, 165, 168, 255})
+                       : (x < 64 ? core::Rgba8{132, 77, 48, 255} : core::Rgba8{grain, 98, 81, 255});
+        }
+    }
+    for (auto kind :
+         {StreetFinish::Eaves, StreetFinish::Slate, StreetFinish::Limestone, StreetFinish::Gravel}) {
+        auto tile = streetMap(kind, base, art);
+        REQUIRE(tile.width() == 256);
+        REQUIRE(tile.height() == 256);
+        for (const auto p : {tile.at(0, 0), tile.at(127, 110), tile.at(255, 255)}) {
+            CHECK(p.a == 255);
+            if (kind == StreetFinish::Slate)
+                CHECK(p.b > p.r);
+            else if (kind == StreetFinish::Limestone)
+                CHECK(p.g > 120);
+            else
+                CHECK(p.r > p.b);
+        }
+        if (kind == StreetFinish::Gravel) {
+            CHECK(tile.at(0, 32) == tile.at(255, 32));
+            CHECK(tile.at(220, 0) == tile.at(220, 255));
+        }
+    }
+    const auto slate = streetSurfaceMap(StreetFinish::Slate, base);
+    const auto grit = streetSurfaceMap(StreetFinish::Gravel, base);
+    REQUIRE(slate.width() == base.width());
+    REQUIRE(grit.height() == base.height());
+    CHECK(slate.at(0, 0).b + 35 < grit.at(0, 0).b);
+    CHECK(slate.at(0, 0).a == 1);
+    CHECK(grit.at(0, 0).a == 1);
+    base.at(0, 0).a = 0;
+    CHECK(streetMap(StreetFinish::Slate, base, art).empty());
+}
+
+TEST_CASE("Facade: gravel keeps the road exit on only the painted side of a junction") {
+    ArchitectureArt art;
+    art.quarry = core::Image(64, 64);
+    std::ranges::fill(art.quarry.pixels(), core::Rgba8{135, 120, 98, 255});
+    core::Image base(32, 32);
+    std::ranges::fill(base.pixels(), core::Rgba8{95, 71, 52, 255});
+    for (u32 x = 0; x < 16; ++x) {
+        for (u32 y = 10; y < 22; ++y)
+            base.at(x, y) = {170, 155, 130, 255};
+    }
+    const auto road = streetMap(StreetFinish::Gravel, base, art);
+    REQUIRE_FALSE(road.empty());
+    const auto onPath = road.at(0, road.height() / 2);
+    const auto onVerge = road.at(road.width() - 1, road.height() / 2);
+    CHECK(onPath.r > onVerge.r + 35);
+    CHECK(onPath.g > onVerge.g + 35);
+}
+
+TEST_CASE("Facade: only glass transmits room light and coverage survives mip generation") {
+    core::Image colour(128, 256);
+    // Cool paint on the exterior wall and frame must not glow. The lead
+    // and timber within the glazed area must also remain opaque.
+    std::ranges::fill(colour.pixels(), core::Rgba8{48, 64, 76, 255});
+    colour.at(88, 94) = {90, 79, 63, 255};
+    colour.at(88, 95) = {58, 59, 58, 255};
+    colour.at(88, 96) = {14, 18, 22, 255};
+    const auto glass = streetSurfaceMap(StreetFinish::Window, colour);
+    const auto wood = streetSurfaceMap(StreetFinish::Timber, colour);
+    REQUIRE(glass.width() == colour.width());
+    CHECK(glass.at(38, 94).a >= 210);
+    CHECK(glass.at(90, 94).a >= 210);
+    CHECK(glass.at(38, 94).b < wood.at(38, 94).b);
+    CHECK(glass.at(38, 94).r == wood.at(38, 94).r);
+    CHECK(glass.at(38, 94).g == wood.at(38, 94).g);
+    CHECK(std::ranges::all_of(wood.pixels(), [](auto p) { return p.a == 1; }));
+    CHECK(glass.at(64, 94).a == 1);
+    CHECK(glass.at(14, 94).a == 1);
+    CHECK(glass.at(20, 45).a == 1);
+    CHECK(glass.at(38, 157).a == 1);
+    CHECK(glass.at(38, 190).a == 1);
+    for (u32 y = 94; y <= 96; ++y)
+        CHECK(glass.at(88, y).a == 1);
+    auto mip = core::downsample(glass);
+    while (mip.width() > 1 || mip.height() > 1)
+        mip = core::downsample(mip);
+    CHECK(mip.at(0, 0).a > 30);
+    CHECK(mip.at(0, 0).a < 100);
+}
+
+TEST_CASE("Facade: paving wears only on exposed sides including re-entrant corners") {
+    std::vector<WorldVertex> vertices;
+    std::vector<u32> indices;
+    constexpr float size = data::kOdmCellSize;
+    const auto cell = [&](float x, float y) {
+        const auto first = static_cast<u32>(vertices.size());
+        vertices.insert(vertices.end(),
+                        {{x, y, 0}, {x + size, y, 0}, {x + size, y - size, 0}, {x, y - size, 0}});
+        indices.insert(indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
+    };
+    cell(0, 0);
+    SUBCASE("isolated") {
+        vertices.push_back({.darkness = 21});
+        markPavingEdges(vertices, indices);
+        CHECK(vertices[0].darkness == -255);
+        CHECK(vertices[3].darkness == -255);
+        CHECK(vertices.back().darkness == 21);
+    }
+    SUBCASE("inner corner") {
+        for (int i = -1; i <= 1; ++i) {
+            for (int j = -1; j <= 1; ++j) {
+                if ((i != 0 || j != 0) && !(i == -1 && j == 1))
+                    cell(i * size, j * size);
+            }
+        }
+        markPavingEdges(vertices, indices);
+        CHECK(vertices[0].darkness == -16);
+        CHECK(vertices[1].darkness == -16);
+        cell(-size, size);
+        markPavingEdges(vertices, indices);
+        CHECK(vertices[0].darkness == 0);
+    }
+    SUBCASE("malformed upload") {
+        indices.back() = 40;
+        markPavingEdges(vertices, indices);
+        CHECK(vertices[0].darkness == 0);
+    }
+}
+
+TEST_CASE("Facade: verge coverage follows the dirt texel and preserves similarly coloured sand") {
+    core::Image base(8, 8), dirt(8, 8);
+    std::ranges::fill(dirt.pixels(), core::Rgba8{115, 78, 60, 255});
+    std::ranges::fill(base.pixels(), core::Rgba8{118, 79, 62, 255});
+    base.at(0, 0) = {182, 144, 89, 255};
+    base.at(0, 1) = {75, 101, 49, 255};
+    base.at(0, 2) = {127, 86, 69, 255};
+    const auto mask = vergeSurfaceMap(base, dirt);
+    REQUIRE(mask.width() == base.width());
+    CHECK(mask.at(0, 0).a == 1);
+    CHECK(mask.at(0, 1).a == 1);
+    CHECK(mask.at(0, 2).a > 1);
+    CHECK(mask.at(0, 2).a < 255);
+    CHECK(mask.at(0, 3).a == 255);
+    CHECK(vergeSurfaceMap(base, {}).empty());
+    CHECK(vergeSurfaceMap(base, core::Image(8, 4)).empty());
+}
+} // namespace

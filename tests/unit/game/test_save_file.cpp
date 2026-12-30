@@ -247,6 +247,7 @@ TEST_CASE("data: a game begun here is written with all that a save of the origin
     world.held() = mm6r::rules::CharacterItem{.number = 64, .flags = 1};
     world.setVisitedHouses({3, 92});
     world.setVisitedPlaces({{"outc3.odm", 77}});
+    world.storyFlags() = {"letters.signed", "letters.lead.smith"};
     world.roster().characters[1].spells.assign(99, 0);
     world.roster().characters[1].spells[1] = 1;
     world.roster().characters[1].attackSpell = 2;
@@ -301,6 +302,7 @@ TEST_CASE("data: a game begun here is written with all that a save of the origin
     CHECK(again.held()->number == 64);
     CHECK(again.visitedHouses() == std::set<std::uint32_t>{3, 92});
     CHECK(again.visitedPlaces() == std::set<World::VisitedPlace>{{"outc3.odm", 77}});
+    CHECK(again.storyFlags() == world.storyFlags());
     // The log goes on from the save's, which keeps what came before: only the
     // load is kept, and it changed nothing of the party as the save's log left it.
     REQUIRE(again.actionLog().entries().size() == 1);

@@ -148,6 +148,7 @@ struct Event {
     Key key = Key::Unknown;                 // KeyDown, KeyUp
     u8 modifiers = 0;                       // KeyDown, KeyUp, MouseDown, MouseUp: Modifier bits
     bool repeat = false;                    // KeyDown: a repeat of a key held
+    u8 clicks = 1;                          // MouseDown, MouseUp: click count reported by SDL
     IVec2 size{};                           // Resized: new size in pixels
     Vec2 position{};                        // MouseMoved: cursor position in pixels
     Vec2 motion{};                          // MouseMoved: how far it moved, in pixels (also
@@ -171,8 +172,16 @@ struct Event {
 // live Platform.
 std::optional<Event> pollEvent();
 
-// The directory of the program (requires a live Platform); empty if unknown.
+// The program's directory, Contents/Resources in a macOS app, empty if unknown.
 [[nodiscard]] std::filesystem::path programDirectory();
+
+// The user's Application Support folder for mm6r, created on demand.
+[[nodiscard]] std::filesystem::path preferencesDirectory();
+
+// Native startup dialogs on the main thread. The chooser requires a live
+// Platform. An empty path means Cancel.
+[[nodiscard]] core::Result<std::filesystem::path> chooseFolder(const std::string& title);
+void showError(const std::string& message);
 
 // Native handles the renderer needs to create its swap chain.
 struct NativeWindow {

@@ -2,6 +2,15 @@ cmake_minimum_required(VERSION 3.28)
 
 project(mm6r VERSION 0.9.0 LANGUAGES CXX)
 
+# Apple's linker resolves static archives in any order. Keep one copy of
+# each on the link line even when tests and tools use several modules.
+if(APPLE AND POLICY CMP0156)
+    cmake_policy(SET CMP0156 NEW)
+    if(POLICY CMP0179)
+        cmake_policy(SET CMP0179 NEW)
+    endif()
+endif()
+
 # C++20 modules are not used (docs/en/11-coding-standards.md).
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
@@ -17,6 +26,9 @@ option(MM6R_DEVELOPER_OPTIONS "The developer's own options of mm6r (--card), not
 # (ADR-0019). Set before any target, for all of them.
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT
     "$<$<CONFIG:Debug,RelWithDebInfo>:ProgramDatabase>$<$<CONFIG:Release>:Embedded>")
+
+# One imported target shared by platform and tests.
+find_package(SDL3 REQUIRED CONFIG)
 
 # Engine modules; also defines the mm6r::options target with the language
 # standard and warning flags that every target links.

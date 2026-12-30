@@ -23,6 +23,7 @@
 #include <utility>
 #include <vector>
 
+#include "../../../src/app/local_weather.h"
 #include "support/data_path.h"
 
 namespace mm6r::app {
@@ -50,6 +51,50 @@ struct InGameCheck {
 
     // Past the creation of the party, on the map.
     static void play(InGame& game) { game.m_creation.reset(); }
+
+    void portraitBlink() {
+        game->m_options.modernGraphics = true;
+        game->placeParty(world().party().position, 1.6338f);
+        REQUIRE(game->m_localWeather);
+        auto& weather = *game->m_localWeather;
+        for (auto& character : world().roster().characters) {
+            character.face = 0;
+            character.hitPoints = 100;
+        }
+        who(1).conditions.at(rules.harm.asleep) = 1;
+        who(2).conditions.at(rules.harm.dead) = 1;
+        game->m_faces[0] = {.expression = 1, .duration = 64}; // keep random idle faces out of the sample
+        game->m_faces[3] = {.expression = 34, .duration = 64};
+        const auto sample = [&](std::uint64_t tick) {
+            game->setTicks(tick);
+            game->m_skyTicks = game->m_wornTicks = game->m_drownTicks = tick;
+            REQUIRE(game->update(0).ok());
+            CHECK(weather.portrait(*game, 1, true) == "malea04");
+            CHECK(weather.portrait(*game, 2, true) == "DEAD");
+            CHECK(weather.portrait(*game, 3, true) == "malea34");
+            return weather.portrait(*game, 0, true);
+        };
+        const auto flash = [&] {
+            CHECK(sample(48'649'077) == "malea01");
+            CHECK(sample(48'649'082) == "malea01");
+            REQUIRE(game->m_options.sky.atmosphere.events.x > .98f);
+            CHECK(sample(48'649'098) == "malea13");
+            CHECK(game->facePicture(0) == "malea01");
+        };
+        flash();
+        weather.hidePortraits(); // a visit
+        CHECK(weather.portrait(*game, 0, true) == "malea01");
+        flash();
+        CHECK(weather.portrait(*game, 0, false) == "malea01"); // original display
+        CHECK(weather.portrait(*game, 0, true) == "malea01");
+        flash();
+        const auto random = game->m_faceRandom;
+        game->m_faces[0].expression = 35; // hurt takes over immediately
+        CHECK(weather.portrait(*game, 0, true) == "malea35");
+        game->m_faces[0].expression = 1;
+        CHECK(weather.portrait(*game, 0, true) == "malea01");
+        CHECK(game->m_faceRandom == random);
+    }
 
     void step(int times = 1) {
         for (int i = 0; i < times; ++i) {
@@ -1193,6 +1238,58 @@ TEST_CASE("game: a save loaded from the Load window loads behind the loading scr
     std::filesystem::remove_all(saves);
 }
 
+TEST_CASE("game: the menu silences moving doors until play resumes" * doctest::skip(!mm6r::test::hasData())) {
+    const auto dir = *mm6r::test::dataPath();
+    const auto rules = mm6r::rules::loadRuleset(std::filesystem::path(MM6R_RULES_DIR), "mm6");
+    REQUIRE(rules.ok());
+    auto catalog = mm6r::assets::AssetCatalog::open(dir);
+    REQUIRE(catalog.ok());
+    catalog.value().setOwnImages(std::filesystem::path(MM6R_UI_DIR) / "images");
+    const auto maps = mm6r::game::LodMapSource::open(dir);
+    REQUIRE(maps.ok());
+    const auto renderer = mm6r::render::Renderer::createWithoutWindow({640, 480});
+    REQUIRE(renderer.ok());
+    auto bank = mm6r::audio::SoundBank::open(dir);
+    REQUIRE(bank.ok());
+    const auto mixer = mm6r::audio::Mixer::open(true);
+    REQUIRE(mixer);
+    const auto& r = rules.value();
+    auto start = r.newGame;
+    start.map = "d02.blv";
+    auto game = InGame::start(catalog.value(), maps.value(), r, start, InGame::Opening::Create);
+    REQUIRE(game.ok());
+    InGameCheck::play(*game.value());
+    InGameCheck check{.rules = r, .game = std::move(game).value(), .met = {}};
+    // Skipping creation leaves everyone at zero HP. Even update(0) would
+    // revive the party on another map before the first door could sound.
+    for (auto& character : check.world().roster().characters)
+        character.hitPoints = 1;
+    const auto loads = check.world().mapLoads();
+    check.game->setSounds(&bank.value(), mixer.get(), r.sounds);
+    check.opensDoors();
+    const auto moving = check.world().movingDoors();
+    REQUIRE_FALSE(moving.empty());
+    // Hold the doors mid-travel. Only the menu changes between frames.
+    using Type = mm6r::platform::Event::Type;
+    for (const bool paused : {false, true, true, false}) {
+        CAPTURE(paused);
+        if (paused != check.world().paused()) {
+            REQUIRE(check.game->handleEvent({.type = Type::KeyDown, .key = mm6r::platform::Key::Escape}));
+            (void)check.game->handleEvent({.type = Type::KeyUp, .key = mm6r::platform::Key::Escape});
+        }
+        REQUIRE(check.game->update(paused ? InGameCheck::kStep : 0.f).ok());
+        REQUIRE(check.world().roster().deaths == 0);
+        REQUIRE(check.world().mapLoads() == loads);
+        REQUIRE(check.world().paused() == paused);
+        REQUIRE(check.world().movingDoors().size() == moving.size());
+        for (const auto& door : moving) {
+            const int key = 1000 + static_cast<int>(door.door);
+            CAPTURE(key);
+            CHECK((mixer->volumeOf(key) > 0) == !paused);
+        }
+    }
+}
+
 TEST_CASE("game: the textures by opened doors are the same as the party comes back" *
           doctest::skip(!mm6r::test::hasData())) {
     const auto dir = *mm6r::test::dataPath();
@@ -1240,6 +1337,26 @@ TEST_CASE("game: the textures by opened doors are the same as the party comes ba
         }
         CHECK(other == 0);
     }
+}
+
+TEST_CASE("Portrait blink: the party keeps sleep, death and hurt through a real flash" *
+          doctest::skip(!mm6r::test::hasData())) {
+    const auto dir = *mm6r::test::dataPath();
+    const auto rules = mm6r::rules::loadRuleset(std::filesystem::path(MM6R_RULES_DIR), "mm6");
+    REQUIRE(rules.ok());
+    auto catalog = mm6r::assets::AssetCatalog::open(dir);
+    REQUIRE(catalog.ok());
+    catalog.value().setOwnImages(std::filesystem::path(MM6R_UI_DIR) / "images");
+    const auto maps = mm6r::game::LodMapSource::open(dir);
+    REQUIRE(maps.ok());
+    const auto renderer = mm6r::render::Renderer::createWithoutWindow({640, 480});
+    REQUIRE(renderer.ok());
+    const auto& r = rules.value();
+    auto game = InGame::start(catalog.value(), maps.value(), r, r.newGame, InGame::Opening::Create);
+    REQUIRE(game.ok());
+    InGameCheck::play(*game.value());
+    InGameCheck check{.rules = r, .game = std::move(game).value(), .met = {}};
+    check.portraitBlink();
 }
 
 TEST_CASE("game: one out of action gives the choice up, and may be chosen in a house" *

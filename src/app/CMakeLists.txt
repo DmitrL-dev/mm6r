@@ -11,6 +11,11 @@ mm6r_add_module(app
         controls.cpp
         house_screen.cpp
         in_game.cpp
+        local_weather.cpp
+        visits.cpp
+        visit_controls.cpp
+        visit_panel.cpp
+        story_text.cpp
         minimap.cpp
         monster_motion.cpp
         panel_glow.cpp
@@ -48,6 +53,10 @@ mm6r_add_module(app
 
 # nlohmann/json reads the keys of the commands (parseControlKeys).
 target_link_libraries(mm6r_app PRIVATE nlohmann_json::nlohmann_json)
+if(APPLE)
+    target_link_libraries(mm6r_app PRIVATE "-framework CoreText" "-framework CoreGraphics"
+                                          "-framework CoreFoundation")
+endif()
 
 # The game's window has more functions than an object file of MSVC's holds by
 # default (C1128).

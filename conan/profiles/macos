@@ -1,0 +1,8 @@
+include(release)
+
+[conf]
+# bgfx.cmake replaces CMAKE_CXX_FLAGS with -ObjC++ on Apple. Put the
+# source path mapping in the configuration-specific flags so its diagnostics
+# do not expose the absolute path of the Conan build on the player's Mac.
+bgfx/*:tools.cmake.cmaketoolchain:extra_variables={"CMAKE_CXX_FLAGS_RELEASE_INIT": "-ffile-prefix-map=${CMAKE_SOURCE_DIR}=."}
+bgfx/*:tools.info.package_id:confs=["tools.build:cxxflags", "tools.cmake.cmaketoolchain:extra_variables"]

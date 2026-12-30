@@ -26,6 +26,8 @@ jobs:
           python-version: "3.12"
       - name: No original data, no machine-specific paths
         run: python scripts/check_repository.py
+      - name: Local stories, clue states and endings
+        run: python scripts/check_stories.py
       - name: clang-format
         run: |
           pip install clang-format==20.1.8
@@ -75,6 +77,7 @@ jobs:
             cxx: clang++
           - name: macOS AppleClang
             os: macos-latest
+            host_profile: macos
     env:
       CC: ${{ matrix.cc }}
       CXX: ${{ matrix.cxx }}
@@ -127,7 +130,8 @@ jobs:
         # The packages are built without the compiler's cache.
         run: >
           env -u CMAKE_C_COMPILER_LAUNCHER -u CMAKE_CXX_COMPILER_LAUNCHER
-          conan install . -pr:a conan/profiles/release --output-folder=build/ci --build=missing
+          conan install . -pr:b conan/profiles/release -pr:h conan/profiles/${{ matrix.host_profile || 'release' }}
+          --output-folder=build/ci --build=missing
           -c tools.system.package_manager:mode=install
           -c tools.system.package_manager:sudo=True
       - name: Save Conan cache
@@ -145,6 +149,29 @@ jobs:
       - name: Test
         if: env.FULL == 'true'
         run: ctest --preset ci
+      - name: Check the macOS app away from the source tree
+        if: env.FULL == 'true' && runner.os == 'macOS'
+        shell: bash
+        run: |
+          python -B scripts/check_metal_variants.py build/ci
+          python -B scripts/package_macos.py
+          python scripts/check_package.py dist/mm6r-macos-*.zip
+          stage=$(mktemp -d "$RUNNER_TEMP/mm6r.XXXXXX")
+          ditto -x -k dist/mm6r-macos-*.zip "$stage"
+          cd "$stage"
+          mkdir "Empty Game"
+          status=0
+          ./mm6r.app/Contents/MacOS/mm6r "Empty Game" >startup.log 2>&1 || status=$?
+          test "$status" = 1
+          grep -i 'bitmaps.lod' startup.log
+          codesign --verify --strict mm6r.app
+      - name: Keep the tested macOS app
+        if: env.FULL == 'true' && runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mm6r-macos
+          path: dist/mm6r-macos-*.zip
+          if-no-files-found: error
       # The tested Windows program is kept under the key of the code, so that
       # the release of a tag on the same code packs it instead of building and
       # testing it again (release.yml; docs/en/release.md); its PDB with it,

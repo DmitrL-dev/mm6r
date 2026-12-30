@@ -11,6 +11,8 @@
 #include <array>
 #include <optional>
 
+#include "views.h"
+
 namespace mm6r::render {
 
 // Handles of the lighting uniforms. bgfx shares a uniform by name, so every
@@ -42,6 +44,12 @@ public:
           m_shade(bgfx::createUniform("u_shade", bgfx::UniformType::Vec4)),
           m_cloudPlane(bgfx::createUniform("u_skyPlane", bgfx::UniformType::Vec4)),
           m_clouds(bgfx::createUniform("u_clouds", bgfx::UniformType::Vec4)),
+          m_atmosphere(bgfx::createUniform("u_atmosphere", bgfx::UniformType::Vec4)),
+          m_skyEvents(bgfx::createUniform("u_skyEvents", bgfx::UniformType::Vec4)),
+          m_clue(bgfx::createUniform("u_clueWeather", bgfx::UniformType::Vec4)),
+          m_counter(bgfx::createUniform("u_counterMotion", bgfx::UniformType::Vec4)),
+          m_outside(bgfx::createUniform("u_roomOutside", bgfx::UniformType::Vec4)),
+          m_glass(bgfx::createUniform("u_roomGlass", bgfx::UniformType::Vec4)),
           m_sun(bgfx::createUniform("u_sun", bgfx::UniformType::Vec4)),
           m_moon(bgfx::createUniform("u_moon", bgfx::UniformType::Vec4)),
           m_moonLight(bgfx::createUniform("u_moonLight", bgfx::UniformType::Vec4)),
@@ -59,6 +67,7 @@ public:
           m_reflectionSampler(bgfx::createUniform("s_reflection", bgfx::UniformType::Sampler)),
           m_shore(bgfx::createUniform("u_shore", bgfx::UniformType::Vec4)),
           m_shoreSampler(bgfx::createUniform("s_shore", bgfx::UniformType::Sampler)),
+          m_detailSampler(bgfx::createUniform("s_detail", bgfx::UniformType::Sampler)),
           m_shadowSamplers{bgfx::createUniform("s_shadow0", bgfx::UniformType::Sampler),
                            bgfx::createUniform("s_shadow1", bgfx::UniformType::Sampler),
                            bgfx::createUniform("s_shadow2", bgfx::UniformType::Sampler),
@@ -68,6 +77,7 @@ public:
             bgfx::destroy(sampler);
         }
         bgfx::destroy(m_shoreSampler);
+        bgfx::destroy(m_detailSampler);
         bgfx::destroy(m_shore);
         bgfx::destroy(m_reflectionSampler);
         bgfx::destroy(m_reflect);
@@ -84,6 +94,12 @@ public:
         bgfx::destroy(m_moon);
         bgfx::destroy(m_sun);
         bgfx::destroy(m_clouds);
+        bgfx::destroy(m_atmosphere);
+        bgfx::destroy(m_skyEvents);
+        bgfx::destroy(m_clue);
+        bgfx::destroy(m_counter);
+        bgfx::destroy(m_outside);
+        bgfx::destroy(m_glass);
         bgfx::destroy(m_cloudPlane);
         bgfx::destroy(m_shade);
         bgfx::destroy(m_shadowPoint);
@@ -108,6 +124,26 @@ public:
     }
     LightingUniforms(const LightingUniforms&) = delete;
     LightingUniforms& operator=(const LightingUniforms&) = delete;
+
+    // u_uvOffset.w selects the weather inputs for this draw. Street marks
+    // and indoor evidence share the same vertex and fragment shader inputs.
+    static constexpr float kClueSurface = 7.0f;
+    static constexpr float kRoomGlass = 8.0f;
+    void setRoomWeather(const RoomWeather& room, float surface) const {
+        if (surface == kClueSurface) {
+            // Only the vertex shader needs the draught. Pack the coin moisture change
+            // into the shared weather vector so clue.sh needs no fragment motion uniform.
+            const float draught = room.clue.z;
+            const float moistureChange = room.counter.w;
+            const Vec4 clueWeather{room.clue.x, room.clue.y, moistureChange, room.clue.w};
+            const Vec4 counterMotion{room.counter.x, room.counter.y, room.counter.z, draught};
+            bgfx::setUniform(m_clue, &clueWeather.x);
+            bgfx::setUniform(m_counter, &counterMotion.x);
+        } else if (surface == kRoomGlass) {
+            bgfx::setUniform(m_outside, &room.outside.x);
+            bgfx::setUniform(m_glass, &room.glass.x);
+        }
+    }
 
     // For the next draw call; disabled draws as the texture is. `water`: the
     // faces are water, under our own light drawn with waves mirroring the sky;
@@ -160,8 +196,13 @@ public:
         const auto& sun = lighting.daylight;
         const std::array<float, 4> daylight{sun.direction.x, sun.direction.y, sun.direction.z,
                                             sun.on && lighting.enabled ? 1.0f : 0.0f};
-        const std::array<float, 4> direct{sun.direct.x, sun.direct.y, sun.direct.z, 0.0f};
-        const std::array<float, 4> ambient{sun.ambient.x, sun.ambient.y, sun.ambient.z, 0.0f};
+        const bool modern = lighting.modern && bgfx::isValid(surfaceDetail());
+        if (modern && lighting.enabled) {
+            bgfx::setTexture(kDetailStage, m_detailSampler, surfaceDetail());
+        }
+        const std::array<float, 4> direct{sun.direct.x, sun.direct.y, sun.direct.z, modern ? 1.0f : 0.0f};
+        const std::array<float, 4> ambient{sun.ambient.x, sun.ambient.y, sun.ambient.z,
+                                           terrain ? 1.0f : 0.0f};
         bgfx::setUniform(m_daylight, daylight.data());
         bgfx::setUniform(m_direct, direct.data());
         bgfx::setUniform(m_ambient, ambient.data());
@@ -183,6 +224,11 @@ public:
         const auto& clouds = lighting.clouds;
         const std::array<float, 4> cloudValues{clouds.x, clouds.y, sun.on ? clouds.z : 0.0f, clouds.w};
         bgfx::setUniform(m_clouds, cloudValues.data());
+        const auto& sample = lighting.sky.atmosphere;
+        const auto weather = sample.active && lighting.modern ? sample.weather : Vec4(0);
+        const auto events = sample.active && lighting.modern ? sample.events : Vec4(0);
+        bgfx::setUniform(m_atmosphere, &weather.x);
+        bgfx::setUniform(m_skyEvents, &events.x);
         if (clouded) {
             const auto& plane = lighting.cloudPlane;
             const std::array<float, 4> planeValues{plane.x, plane.y, plane.z, plane.w};
@@ -226,20 +272,24 @@ public:
         if (shored) {
             bgfx::setTexture(kShoreStage, m_shoreSampler, bgfx::TextureHandle{lighting.shoreTexture});
         }
-        if (waves || fountain) {
-            const auto& sky = lighting.sky;
-            const std::array<float, 4> towardsSun{sky.sun.x, sky.sun.y, sky.sun.z, 0.0f};
+        if (waves || fountain || still || modern) {
+            const std::array<float, 4> eye{lighting.eye.x, lighting.eye.y, lighting.eye.z, 1.0f};
+            bgfx::setUniform(m_eye, eye.data());
+        }
+        const auto& sky = lighting.sky;
+        if (waves || fountain || (modern && lighting.uniformDarkness >= 0)) {
+            const std::array<float, 4> towardsSun{sky.sun.x, sky.sun.y, sky.sun.z, modern ? 1.0f : 0.0f};
             const std::array<float, 4> moon{sky.moon.x, sky.moon.y, sky.moon.z, sky.moonLit};
+            bgfx::setUniform(m_sun, towardsSun.data());
+            bgfx::setUniform(m_moon, moon.data());
+        }
+        if (waves || fountain) {
             const std::array<float, 4> moonLight{sky.moonLight.x, sky.moonLight.y, sky.moonLight.z, 0.0f};
             const std::array<float, 12> stars{sky.stars[0].x, sky.stars[0].y, sky.stars[0].z, 0.0f,
                                               sky.stars[1].x, sky.stars[1].y, sky.stars[1].z, 0.0f,
                                               sky.stars[2].x, sky.stars[2].y, sky.stars[2].z, 0.0f};
-            const std::array<float, 4> eye{lighting.eye.x, lighting.eye.y, lighting.eye.z, 1.0f};
-            bgfx::setUniform(m_sun, towardsSun.data());
-            bgfx::setUniform(m_moon, moon.data());
             bgfx::setUniform(m_moonLight, moonLight.data());
             bgfx::setUniform(m_stars, stars.data(), 3);
-            bgfx::setUniform(m_eye, eye.data());
             const auto& look = lighting.waves;
             const std::array<float, 4> waveLook{look.x, look.y, look.z, look.w};
             bgfx::setUniform(m_waves, waveLook.data());
@@ -250,10 +300,6 @@ public:
             if (lighting.waveTexture != 0xFFFF) {
                 bgfx::setTexture(kWaveStage, m_waveSampler, bgfx::TextureHandle{lighting.waveTexture});
             }
-        }
-        if (still && !waves && !fountain) {
-            const std::array<float, 4> eye{lighting.eye.x, lighting.eye.y, lighting.eye.z, 1.0f};
-            bgfx::setUniform(m_eye, eye.data());
         }
         if (waves || washed || fountain) {
             const auto& own = lighting.waterColour;
@@ -286,6 +332,8 @@ private:
     bgfx::UniformHandle m_shade;
     bgfx::UniformHandle m_cloudPlane;
     bgfx::UniformHandle m_clouds;
+    bgfx::UniformHandle m_atmosphere, m_skyEvents;
+    bgfx::UniformHandle m_clue, m_counter, m_outside, m_glass;
     bgfx::UniformHandle m_sun;
     bgfx::UniformHandle m_moon;
     bgfx::UniformHandle m_moonLight;
@@ -302,6 +350,7 @@ private:
     bgfx::UniformHandle m_reflectionSampler;
     bgfx::UniformHandle m_shore;
     bgfx::UniformHandle m_shoreSampler;
+    bgfx::UniformHandle m_detailSampler;
     std::array<bgfx::UniformHandle, kShadowCascades> m_shadowSamplers;
     // The texture stages of the shadows (fs_world.sc); 0 is the face's.
     static constexpr std::size_t kFirstShadowStage = 1;

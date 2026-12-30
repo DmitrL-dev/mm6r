@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <vector>
 
@@ -55,6 +56,97 @@ struct Vertex {
     float x, y, z;
 };
 
+struct ParticleVertex {
+    float x, y, z;
+    float u = 0, v = 0;
+    float age = 0, shape = 0, strength = 0, kind = 0;
+};
+
+struct Particle {
+    Vec3 centre, side, along;
+    float depth, age, shape, strength, kind;
+};
+
+// The same launch can be evaluated at any time, including in a reflection
+// and after a pause. Avoid integrating a separate simulation per view.
+void plume(std::vector<Particle>& particles, const Fire& fire, Vec3 seat, double seconds,
+           const Camera& camera, Vec3 forward, Vec3 right, Vec3 up) {
+    const bool pile = fire.pileDepth > 0;
+    const float height = fire.flame * fire.pixel;
+    const Vec3 to = seat - camera.position;
+    const float depth = glm::dot(to, forward);
+    if (depth < -3 * height) {
+        return;
+    }
+    const float distance = glm::length(to);
+    const float visible = 1.0f - glm::smoothstep(38.0f, 110.0f, distance / height);
+    if (visible <= 0) {
+        return;
+    }
+    const float width = (pile ? fire.pileWidth * 0.36f : fire.head * 0.33f) * fire.pixel;
+    const int sparks = pile ? 18 : fire.free ? 10 : fire.rag ? 6 : 2;
+    const int wisps = pile || fire.free ? 7 : 4;
+    const double time = seconds * fire.pace + fire.seed;
+    for (int i = 0; i < sparks + wisps; ++i) {
+        const bool ember = i < sparks;
+        const double clock = time * (ember ? 0.68 : 0.45) + i * 0.61803398875;
+        const double birth = std::floor(clock);
+        u32 state = std::bit_cast<u32>(fire.seed) ^ (static_cast<u32>(i + 1) * 2654435761u) ^
+                    static_cast<u32>(std::fmod(birth, 65536.0) + 65536.0);
+        const auto random = [&state] {
+            state = state * 1664525u + 1013904223u;
+            return static_cast<float>(state >> 8) / 16777216.0f;
+        };
+        const float life = ember ? 0.54f + 0.45f * random() : 1.0f;
+        const float age = static_cast<float>(clock - birth) / life;
+        if (age >= 1.0f) {
+            continue;
+        }
+        const float angle = 6.2831853f * random();
+        const Vec3 outward(std::cos(angle), std::sin(angle), 0);
+        const Vec3 tangent(-outward.y, outward.x, 0);
+        const float t = age * life / (ember ? 0.68f : 0.45f);
+        const Vec3 start =
+            seat + outward * (width * std::sqrt(random())) + Vec3(0, 0, height * (ember ? 0.18f : 0.60f));
+        // Linear drag has a closed form. Ejected coals slow down, then
+        // fall, while the smoke accelerates into the buoyant updraft.
+        const float drag = ember ? 1.9f : 1.4f;
+        const float speed = ember ? 2.6f + 2.6f * random() : 0.38f;
+        const Vec3 launch =
+            (outward * (0.15f + random() * (ember ? 0.88f : 0.20f)) + Vec3(0, 0, speed)) * height;
+        const Vec3 terminal = Vec3(0.12f, 0.04f, ember ? -0.49f : 1.18f) * height;
+        const float dragFactor = std::exp(-drag * t);
+        const float phase = t * 5.5f + angle;
+        const Vec3 curl = tangent * (0.083f * height);
+        const Vec3 centre = start + terminal * t + (launch - terminal) * ((1 - dragFactor) / drag) +
+                            curl * (t * std::sin(phase));
+        const float z = glm::dot(centre - camera.position, forward);
+        if (z <= camera.nearPlane) {
+            continue;
+        }
+        const float fade =
+            visible * glm::smoothstep(0.0f, 0.13f, age) * (1 - glm::smoothstep(0.58f, 1.0f, age));
+        if (ember) {
+            const Vec3 velocity = terminal + (launch - terminal) * dragFactor +
+                                  curl * (std::sin(phase) + t * 5.5f * std::cos(phase));
+            // A short shutter interval. Looking along the path leaves a
+            // round spark. Conserve its flux when smaller than a pixel.
+            const Vec3 projected = velocity - forward * glm::dot(velocity, forward);
+            const float travel = glm::length(projected) * 0.011f;
+            const Vec3 along = travel > 1e-5f ? glm::normalize(projected) : up;
+            const float radius = height * (0.016f + random() * 0.024f);
+            const float w = std::max(radius, z * 0.0018f);
+            const float energy = fade * (radius * radius) / (w * w) * (0.55f + 0.6f * random());
+            particles.push_back({centre, glm::cross(forward, along) * w, along * (w + travel), z, age,
+                                 travel / w, energy, 1});
+        } else {
+            const float radius = height * (0.16f + age * 0.48f) * (0.82f + 0.35f * random());
+            const float density = pile ? 0.26f : fire.free ? 0.20f : fire.rag ? 0.14f : 0.075f;
+            particles.push_back({centre, right * radius, up * radius, z, age, angle, fade * density, 2});
+        }
+    }
+}
+
 } // namespace
 
 struct FireEffects::State {
@@ -74,6 +166,44 @@ struct FireEffects::State {
     bgfx::UniformHandle puffEye = BGFX_INVALID_HANDLE;
     bgfx::IndexBufferHandle quad = BGFX_INVALID_HANDLE;
     bgfx::VertexLayout layout;
+    bgfx::VertexLayout particleLayout;
+    std::vector<Particle> particles;
+
+    void drawPlumes(bool reflection) {
+        // Smoke absorbs the light of sparks behind it. Both use premultiplied
+        // blending, with zero extinction for a luminous coal.
+        std::ranges::sort(particles, std::greater{}, &Particle::depth);
+        constexpr u32 kBatch = 2048;
+        for (std::size_t start = 0; start < particles.size(); start += kBatch) {
+            const auto count = static_cast<u32>(std::min<std::size_t>(kBatch, particles.size() - start));
+            bgfx::TransientVertexBuffer vertices{};
+            bgfx::TransientIndexBuffer indices{};
+            if (!bgfx::allocTransientBuffers(&vertices, particleLayout, 4 * count, &indices, 6 * count)) {
+                break;
+            }
+            auto* vertex = reinterpret_cast<ParticleVertex*>(vertices.data);
+            auto* index = reinterpret_cast<u16*>(indices.data);
+            for (u32 i = 0; i < count; ++i) {
+                const auto& p = particles[start + i];
+                const auto corner = [&](float x, float y) {
+                    const Vec3 v = p.centre + p.side * x + p.along * y;
+                    return ParticleVertex{v.x, v.y, v.z, x, y, p.age, p.shape, p.strength, p.kind};
+                };
+                *vertex++ = corner(-1, -1);
+                *vertex++ = corner(1, -1);
+                *vertex++ = corner(1, 1);
+                *vertex++ = corner(-1, 1);
+                for (auto j : {0u, 1u, 2u, 0u, 2u, 3u}) {
+                    *index++ = static_cast<u16>(4 * i + j);
+                }
+            }
+            bgfx::setVertexBuffer(0, &vertices);
+            bgfx::setIndexBuffer(&indices);
+            bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_DEPTH_TEST_LEQUAL | BGFX_STATE_MSAA |
+                           BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA));
+            render::submit(reflection ? kReflectionView : kWorldView, smoke);
+        }
+    }
 };
 
 FireEffects::FireEffects(std::unique_ptr<State> state) : m_state(std::move(state)) {}
@@ -112,6 +242,11 @@ core::Result<std::unique_ptr<FireEffects>> FireEffects::create() {
     static constexpr std::array<u16, 6> kQuad{0, 1, 2, 0, 2, 3};
     state->quad = bgfx::createIndexBuffer(bgfx::makeRef(kQuad.data(), sizeof(kQuad)));
     state->layout.begin().add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float).end();
+    state->particleLayout.begin()
+        .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord1, 4, bgfx::AttribType::Float)
+        .end();
     return std::unique_ptr<FireEffects>(new FireEffects(std::move(state)));
 }
 
@@ -155,15 +290,15 @@ void FireEffects::drawSmoke(const Camera& camera, std::span<const SmokePuff> puf
     const std::array<float, 4> eye{camera.position.x, camera.position.y, camera.position.z, 0.0f};
     for (const auto* puff : order) {
         if (glm::length(camera.position - puff->middle) <= puff->radius ||
-            bgfx::getAvailTransientVertexBuffer(4, m_state->layout) < 4) {
+            bgfx::getAvailTransientVertexBuffer(4, m_state->particleLayout) < 4) {
             continue;
         }
         bgfx::TransientVertexBuffer vertices{};
-        bgfx::allocTransientVertexBuffer(&vertices, 4, m_state->layout);
-        auto* v = reinterpret_cast<Vertex*>(vertices.data);
+        bgfx::allocTransientVertexBuffer(&vertices, 4, m_state->particleLayout);
+        auto* v = reinterpret_cast<ParticleVertex*>(vertices.data);
         const auto corner = [&](float x, float y) {
             const Vec3 p = puff->middle + (right * (x * puff->radius)) + (up * (y * puff->radius));
-            return Vertex{.x = p.x, .y = p.y, .z = p.z};
+            return ParticleVertex{.x = p.x, .y = p.y, .z = p.z};
         };
         v[0] = corner(-1.0f, -1.0f);
         v[1] = corner(1.0f, -1.0f);
@@ -238,6 +373,7 @@ void FireEffects::drawBalls(const Camera& camera, std::span<const PlasmaBall> ba
 
 void FireEffects::draw(const Camera& camera, std::span<const Fire> fires, double seconds,
                        const std::vector<bool>& sectors, bool reflection) {
+    m_state->particles.clear();
     const Vec3 forward = camera.forward();
     const Vec3 right = glm::normalize(camera.right());
     const Vec3 up = glm::normalize(glm::cross(right, forward));
@@ -281,6 +417,7 @@ void FireEffects::draw(const Camera& camera, std::span<const Fire> fires, double
             continue;
         }
         const Vec3 front = middle + (toEye * (radius / distance));
+        plume(m_state->particles, fire, seat, seconds, camera, forward, right, up);
         bgfx::TransientVertexBuffer vertices{};
         bgfx::allocTransientVertexBuffer(&vertices, 4, m_state->layout);
         auto* v = reinterpret_cast<Vertex*>(vertices.data);
@@ -312,6 +449,7 @@ void FireEffects::draw(const Camera& camera, std::span<const Fire> fires, double
         bgfx::setState(kState);
         render::submit(reflection ? kReflectionView : kWorldView, m_state->program);
     }
+    m_state->drawPlumes(reflection);
 }
 
 } // namespace mm6r::render

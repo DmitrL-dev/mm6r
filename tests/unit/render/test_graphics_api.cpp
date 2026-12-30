@@ -1,6 +1,10 @@
+#include "mm6r/render/camera.h"
 #include "mm6r/render/renderer.h"
 
+#include <bgfx/bgfx.h>
 #include <doctest/doctest.h>
+
+#include "support/data_path.h"
 
 using mm6r::render::cardInUse;
 using mm6r::render::cardNumbered;
@@ -11,6 +15,77 @@ using mm6r::render::graphicsApisToTry;
 using mm6r::render::GraphicsCard;
 using mm6r::render::nameOf;
 using mm6r::render::startedAmong;
+
+#if defined(__APPLE__)
+// Hosted runners need not have a GPU. On a Mac, exercise the actual SDL
+// layer, scene target, copy shader and readback without installing the game.
+TEST_CASE("Metal: render and read back a frame" *
+          doctest::skip(mm6r::test::environment("MM6R_TEST_METAL") != "1")) {
+    using mm6r::render::Renderer;
+    auto platform = mm6r::platform::Platform::create();
+    REQUIRE(platform.ok());
+    auto window = mm6r::platform::Window::create({.title = "mm6r", .size = {320, 180}, .hidden = true});
+    REQUIRE(window.ok());
+    auto renderer = Renderer::create(*window.value());
+    REQUIRE(renderer.ok());
+    CHECK(Renderer::backendName() == "Metal");
+    const auto size = window.value()->pixelSize();
+    Renderer::captureScene();
+    std::optional<mm6r::core::Image> image;
+    for (int i = 0; i < 12 && !image; ++i) {
+        renderer.value()->clearFrame(0x2468acff);
+        image = Renderer::takeScene();
+    }
+    REQUIRE(image.has_value());
+    REQUIRE_FALSE(image->empty());
+    CHECK(image->width() == static_cast<mm6r::u32>(size.x));
+    CHECK(image->height() == static_cast<mm6r::u32>(size.y));
+    const mm6r::core::Rgba8 expected{0x24, 0x68, 0xac, 0xff};
+    CHECK(image->at(image->width() / 2, image->height() / 2) == expected);
+
+    // The world pass goes into the image seen by the UI. Exercise two
+    // target sizes and a plain frame afterwards without a map.
+    for (int pass = 0; pass < 3; ++pass) {
+        const mm6r::IVec2 target = pass == 0 ? size : mm6r::IVec2(237, 131);
+        renderer.value()->setGameRect({0, 0}, target);
+        image.reset();
+        Renderer::captureScene();
+        for (int i = 0; i < 12 && !image; ++i) {
+            renderer.value()->beginFrame(0x2468acff);
+            if (pass < 2) {
+                REQUIRE(Renderer::enhanceWorld(mm6r::render::Camera{}, pass == 0));
+            }
+            Renderer::endFrame();
+            image = Renderer::takeScene();
+        }
+        REQUIRE(image.has_value());
+        REQUIRE(image->width() == static_cast<mm6r::u32>(target.x));
+        REQUIRE(image->height() == static_cast<mm6r::u32>(target.y));
+        const auto centre = image->at(image->width() / 2, image->height() / 2);
+        if (pass < 2) {
+            CHECK(centre.a == 255);
+            CHECK(centre.r < centre.g);
+            CHECK(centre.g < centre.b);
+            CHECK_FALSE(centre == expected);
+        } else {
+            CHECK(centre == expected);
+        }
+    }
+
+    // Leave a readback and a room's geometry upload outstanding. The
+    // window can close after loading the room but before its first draw.
+    Renderer::captureScene();
+    renderer.value()->clearFrame(0x2468acff);
+    bgfx::VertexLayout layout;
+    layout.begin().add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float).end();
+    const float triangle[] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+    const auto vertices = bgfx::createDynamicVertexBuffer(bgfx::copy(triangle, sizeof(triangle)), layout);
+    REQUIRE(bgfx::isValid(vertices));
+    bgfx::destroy(vertices);
+    renderer.value().reset();
+    CHECK_FALSE(Renderer::takeScene().has_value());
+}
+#endif
 
 TEST_CASE("graphics API: named by --renderer") {
     CHECK(graphicsApiNamed("d3d12") == GraphicsApi::Direct3D12);

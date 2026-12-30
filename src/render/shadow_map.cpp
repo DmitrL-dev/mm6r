@@ -1,6 +1,8 @@
 #include "mm6r/render/shadow_map.h"
 
+#include "mm6r/core/log.h"
 #include "mm6r/shaders/shadow.h"
+#include "mm6r/shaders/skin.h"
 
 #include <bgfx/bgfx.h>
 #include <glm/gtc/type_ptr.hpp>
@@ -32,6 +34,7 @@ bgfx::TextureFormat::Enum depthFormat() {
 
 struct ShadowMap::State {
     bgfx::ProgramHandle program = BGFX_INVALID_HANDLE;
+    bgfx::ProgramHandle skin = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle sampler = BGFX_INVALID_HANDLE;
     std::array<bgfx::TextureHandle, kShadowCascades> textures{};
     std::array<bgfx::FrameBufferHandle, kShadowCascades> frames{};
@@ -53,6 +56,13 @@ core::Result<std::unique_ptr<ShadowMap>> ShadowMap::create() {
         return program.error();
     }
     auto state = std::make_unique<State>();
+    auto skin = loadProgram(shaders::kShader_vs_skin_depth, shaders::kShader_fs_shadow);
+    if (skin) {
+        state->skin = skin.value();
+    } else {
+        core::logger("render")->warn("Skipping skinned directional shadows: {} ({})", skin.error().message,
+                                     skin.error().context);
+    }
     state->program = program.value();
     state->sampler = bgfx::createUniform("s_texture", bgfx::UniformType::Sampler);
     constexpr u64 kFlags = BGFX_TEXTURE_RT | BGFX_SAMPLER_COMPARE_LEQUAL | BGFX_SAMPLER_U_CLAMP |
@@ -72,6 +82,8 @@ ShadowMap::~ShadowMap() {
         bgfx::destroy(m_state->textures[i]);
     }
     bgfx::destroy(m_state->sampler);
+    if (bgfx::isValid(m_state->skin))
+        bgfx::destroy(m_state->skin);
     bgfx::destroy(m_state->program);
 }
 
@@ -105,10 +117,16 @@ void ShadowMap::begin(const std::array<ShadowCascade, kShadowCascades>& cascades
     m_state->look.on = true;
 }
 
-void ShadowMap::submit(std::size_t cascade, u16 texture) const {
+void ShadowMap::submit(std::size_t cascade, u16 texture, bool skinned) const {
+    if (skinned && !bgfx::isValid(m_state->skin)) {
+        // The caller has bound a bone palette, not a rigid model transform.
+        bgfx::discard();
+        return;
+    }
     bgfx::setTexture(0, m_state->sampler, bgfx::TextureHandle{texture});
     bgfx::setState(BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS);
-    render::submit(static_cast<bgfx::ViewId>(kFirstShadowView + cascade), m_state->program);
+    render::submit(static_cast<bgfx::ViewId>(kFirstShadowView + cascade),
+                   skinned ? m_state->skin : m_state->program);
 }
 
 ShadowLook ShadowMap::look() const {

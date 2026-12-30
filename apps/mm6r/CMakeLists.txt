@@ -1,5 +1,10 @@
 add_executable(mm6r main.cpp)
 target_link_libraries(mm6r PRIVATE mm6r::options mm6r::app)
+if(APPLE)
+    # The app links its Conan dependencies statically. Leave the developer's
+    # Conan cache out of the Mach-O load commands.
+    set_target_properties(mm6r PROPERTIES SKIP_BUILD_RPATH ON)
+endif()
 if(MSVC)
     # A program of windows: a double click opens no console (the log goes
     # into mm6r.log; a terminal it is started from, or --console, shows it,

@@ -1,0 +1,366 @@
+#include "mm6r/assets/surface.h"
+#include "mm6r/data/odm.h"
+
+#include <glm/common.hpp>
+#include <glm/geometric.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <set>
+
+namespace mm6r::assets {
+namespace {
+constexpr float kWindowLeft = 0.095f, kWindowTop = 0.115f, kWindowWidth = 0.81f, kWindowHeight = 0.505f;
+
+float paneCoverage(float u, float v, core::Rgba8 c) {
+    // Two pointed lights. The geometric opening excludes the sill,
+    // mullion and reveals even when they have a cool weathered finish.
+    const float x = (u - kWindowLeft) / kWindowWidth;
+    const float y = (v - kWindowTop) / kWindowHeight;
+    const float d = std::abs(std::abs(x - 0.5f) - 0.225f);
+    if (d > 0.192f || y < 0.070f + d * (0.25f + 4.6f * d) || y > 0.932f)
+        return 0;
+
+    // The cool glass is crossed by dark or neutral lead strips. Compute
+    // their coverage before filtering so the lattice survives at distance.
+    const float hue = std::min((c.b - c.r) / 7.0f, (c.g - c.r) / 4.0f);
+    return glm::smoothstep(0.0f, 1.0f, hue) * glm::smoothstep(24.0f, 49.0f, static_cast<float>(c.g));
+}
+
+Vec3 rgb(core::Rgba8 p) {
+    return {p.r, p.g, p.b};
+}
+
+Vec3 repeat(const core::Image& base, float u, float v) {
+    const float x = u * base.width() - 0.5f, y = v * base.height() - 0.5f;
+    const float left = std::floor(x), top = std::floor(y);
+    const auto x0 = static_cast<u32>(left + base.width()) % base.width();
+    const auto y0 = static_cast<u32>(top + base.height()) % base.height();
+    const auto x1 = (x0 + 1) % base.width(), y1 = (y0 + 1) % base.height();
+    return glm::mix(glm::mix(rgb(base.at(x0, y0)), rgb(base.at(x1, y0)), x - left),
+                    glm::mix(rgb(base.at(x0, y1)), rgb(base.at(x1, y1)), x - left), y - top);
+}
+
+// Join the two edges of a repeating swatch before computing wrapped
+// derivatives. A hard cut here would light up like a ridge at every repeat.
+void joinEdges(core::Image& image, bool vertical) {
+    const auto size = vertical ? image.height() : image.width();
+    const auto length = vertical ? image.width() : image.height();
+    const auto feather = std::clamp(size / 32, 1u, 10u);
+    for (u32 i = 0; i < length; ++i) {
+        for (u32 j = 0; j < feather; ++j) {
+            auto& a = vertical ? image.at(i, j) : image.at(j, i);
+            auto& b = vertical ? image.at(i, size - j - 1) : image.at(size - j - 1, i);
+            const float t = 1.0f - static_cast<float>(j) / feather;
+            const Vec3 mean = (rgb(a) + rgb(b)) * 0.5f;
+            for (auto* p : {&a, &b}) {
+                const auto c = glm::mix(rgb(*p), mean, t * t);
+                *p = {static_cast<u8>(c.r), static_cast<u8>(c.g), static_cast<u8>(c.b), 255};
+            }
+        }
+    }
+}
+} // namespace
+
+u32 partitionRoof(const WorldMesh& mesh, const MeshBatch& batch, std::vector<u32>& indices, u32* footings) {
+    if (footings)
+        *footings = 0;
+    if (!mesh.faces.empty() || batch.terrain || batch.water || batch.colorKey || !batch.animation.empty() ||
+        batch.sectors.size() != 1 || batch.sectors.front().sector != 0 ||
+        batch.sectors.front().firstIndex != 0 || batch.sectors.front().indexCount != batch.indices.size() ||
+        batch.indices.size() % 3 != 0)
+        return 0;
+
+    // A single material can cover a roof, shallow soffits and the flared
+    // base supporting a whole tower. Keep the latter in stone. All corners
+    // of an outdoor model face carry the same plane normal.
+    enum Part { Timber, Stone, Pitch };
+    std::vector<Part> parts;
+    parts.reserve(batch.indices.size() / 3);
+    std::array<u32, 3> count{};
+    for (std::size_t i = 0; i < batch.indices.size(); i += 3) {
+        const auto a = batch.indices[i], b = batch.indices[i + 1], c = batch.indices[i + 2];
+        const auto& v = batch.vertices;
+        if (std::max({a, b, c}) >= v.size())
+            return 0;
+        const float nz = v[a].nz;
+        Part part = Timber;
+        if (nz > 0.22f && nz < 0.96f) {
+            part = Pitch;
+        } else if (footings && nz < -0.15f && nz > -0.8f) {
+            const auto [low, high] = std::minmax({v[a].z, v[b].z, v[c].z});
+            if (high - low >= 128)
+                part = Stone;
+        }
+        parts.push_back(part);
+        count[part] += 3;
+    }
+    if (count[Pitch] || count[Stone]) {
+        indices.resize(batch.indices.size());
+        std::array<u32, 3> next{0, count[Timber], count[Timber] + count[Stone]};
+        auto source = batch.indices.begin();
+        for (const auto part : parts) {
+            std::copy_n(source, 3, indices.begin() + next[part]);
+            next[part] += 3;
+            source += 3;
+        }
+        if (footings)
+            *footings = count[Stone];
+    }
+    return count[Pitch];
+}
+
+void markPavingEdges(std::span<WorldVertex> upload, std::span<const u32> paved) {
+    if (paved.size() % 6 || std::ranges::any_of(paved, [&](u32 i) { return i >= upload.size(); }))
+        return;
+    // Each terrain quad owns four corners, with its first at the northwest.
+    std::set<std::pair<float, float>> cells;
+    for (std::size_t i = 0; i < paved.size(); i += 6) {
+        const auto& p = upload[paved[i]];
+        cells.emplace(p.x, p.y);
+    }
+    constexpr float d = data::kOdmCellSize;
+    constexpr std::array<Vec2, 8> offsets{
+        {{-d, 0}, {0, d}, {d, 0}, {0, -d}, {-d, d}, {d, d}, {d, -d}, {-d, -d}}};
+    for (std::size_t i = 0; i < paved.size(); i += 6) {
+        const auto& p = upload[paved[i]];
+        unsigned mask = 0;
+        for (unsigned j = 0; j < offsets.size(); ++j) {
+            if (!cells.contains({p.x + offsets[j].x, p.y + offsets[j].y}))
+                mask |= 1u << j;
+        }
+        // Outdoor terrain has no sector darkness. Negative values mark
+        // exposed edges in the GPU copy only (ground.sh).
+        for (std::size_t j = i; j < i + 6; ++j)
+            upload[paved[j]].darkness = -static_cast<float>(mask);
+    }
+}
+
+core::Image vergeSurfaceMap(const core::Image& base, const core::Image& dirt) {
+    if (base.empty() || base.width() != dirt.width() || base.height() != dirt.height())
+        return {};
+    auto out = surfaceMap(base, true, false);
+    for (std::size_t i = 0; i < base.pixels().size(); ++i) {
+        // Mixed tiles reuse the corresponding dirt texel with a different
+        // palette. Comparing the actual swatches also works on sand and snow.
+        const auto c = base.pixels()[i], ref = dirt.pixels()[i];
+        const float delta = std::abs(c.r - ref.r) + std::abs(c.g - ref.g) + std::abs(c.b - ref.b);
+        out.pixels()[i].a = static_cast<u8>(255 - std::lround(254 * glm::smoothstep(12.0f, 54.0f, delta)));
+    }
+    return out;
+}
+
+core::Image streetMap(StreetFinish finish, const core::Image& base, const ArchitectureArt& art) {
+    using enum StreetFinish;
+    if (finish == Verge)
+        return {};
+    const auto usable = [](const core::Image& atlas) { return atlas.width() >= 32 && atlas.height() >= 32; };
+    const bool quarry = usable(art.quarry);
+    if (finish == Eaves && !quarry)
+        finish = Beam;
+    if (finish == Limestone && !quarry)
+        finish = Masonry;
+    if (finish == Slate && !quarry)
+        finish = Roof;
+    const bool usesQuarry = finish == Eaves || finish == Slate || finish == Limestone || finish == Gravel;
+    if ((usesQuarry ? !quarry : !usable(art.street) || !usable(art.detail)) || base.empty() ||
+        std::max(base.width(), base.height()) > 256 ||
+        std::ranges::any_of(base.pixels(), [](auto p) { return p.a != 255; }))
+        return {};
+
+    // One source tile can be a square gate or a narrow house bay. Preserve
+    // the map's aspect, texture offsets and number of bays on long walls.
+    const auto scale = std::min(4u, 512u / std::max(base.width(), base.height()));
+    core::Image out(base.width() * scale, base.height() * scale);
+    const bool narrow = base.height() > base.width();
+    const auto byte = [](float x) { return static_cast<u8>(std::clamp(x, 0.0f, 255.0f)); };
+    // Inset by two texels to keep bilinear taps in the same quadrant.
+    const auto sample = [](const core::Image& image, int col, int row, float u, float v) {
+        const float marginX = 2.0f / image.width(), marginY = 2.0f / image.height();
+        return repeat(image, col * 0.5f + marginX + std::clamp(u, 0.0f, 1.0f) * (0.5f - 2 * marginX),
+                      row * 0.5f + marginY + std::clamp(v, 0.0f, 1.0f) * (0.5f - 2 * marginY));
+    };
+    const auto panel = [&](float u, float v) -> Vec3 {
+        const float side = std::min(u, 1 - u);
+        if (finish == Slate) {
+            // Stop at the last complete lap. The bottom of the swatch
+            // already contains the start of the next course.
+            return sample(art.quarry, 0, 0, u, v * 0.956f) * Vec3(0.89f, 0.96f, 1.04f);
+        }
+        if (finish == Limestone || finish == Masonry) {
+            // Repeat by physical height, so stones on a two-storey wall
+            // have the same proportions as on the square towers.
+            const float row = v * std::max(1u, base.height() / base.width());
+            const float t = row - std::floor(row);
+            const float s = (static_cast<u32>(row) % 2) ? 1 - u : u;
+            const Vec3 stone =
+                finish == Limestone
+                    ? sample(art.quarry, 1, 0, s, 0.167f + 0.824f * t) * Vec3(0.79f, 0.81f, 0.85f)
+                    : sample(art.detail, 0, 0, s, t) * Vec3(0.78f, 0.83f, 0.90f);
+            return stone + 0.105f * (repeat(base, u, v) - Vec3(112));
+        }
+        if (finish == Gravel) {
+            // A second, finer scattering runs diagonally across the
+            // coarse pebbles. Mirror at its edges inside this swatch.
+            const auto fold = [](float t) { return std::abs(2 * (t - std::floor(t)) - 1); };
+            const auto coarse = sample(art.quarry, 1, 1, u, v);
+            const auto fine = sample(art.quarry, 1, 1, fold(u + v), fold(v - u));
+            return glm::mix(coarse, fine, 0.34f) * Vec3(0.84f, 0.78f, 0.72f);
+        }
+        if (finish == Door) {
+            // Use a single leaf in narrow openings. The ring sits on the
+            // closing stile in either width.
+            return sample(art.street, 0, 0, narrow ? 0.498f * u : u, v) * (0.88f + 0.19f * (1 - v));
+        }
+        if (finish == Eaves)
+            return sample(art.quarry, 0, 1, narrow ? v : u, narrow ? u : v) * Vec3(0.71f, 0.67f, 0.64f);
+        if (finish == Beam) {
+            const float board = narrow ? u : v;
+            const float grain = narrow ? v : u;
+            // Keep a single plank on long posts. Wider soffits show
+            // several courses, with grain running along their length.
+            const float across =
+                std::max(base.width(), base.height()) >= 3 * std::min(base.width(), base.height())
+                    ? 0.353f + 0.116f * board
+                    : board;
+            return sample(art.detail, 1, 0, grain, across) * Vec3(1.04f, 1.08f, 1.10f);
+        }
+        if (finish == Roof)
+            return sample(art.detail, 0, 1, u, v) * Vec3(0.81f, 0.85f, 0.81f);
+        if (finish == Paving) {
+            const auto granite = sample(art.street, 0, 1, u, 0.059f + v * 0.936f);
+            const float grey = glm::dot(granite, Vec3(0.25f, 0.61f, 0.14f));
+            return glm::mix(Vec3(grey), granite, 0.48f) * Vec3(0.91f, 0.94f, 0.97f);
+        }
+        // Window head, central rail and stone footing align between bays.
+        // Keep studs and lintels dark against the lime-render infill.
+        if (v > 0.868f)
+            return sample(art.detail, 0, 0, u, 0.25f + (v - 0.868f) * 1.78f) * Vec3(0.59f, 0.68f, 0.77f);
+        if (finish == Window && side > kWindowLeft && v > kWindowTop && v < kWindowTop + kWindowHeight)
+            return sample(art.street, 1, 0, (u - kWindowLeft) / kWindowWidth,
+                          (v - kWindowTop) / kWindowHeight);
+        const bool rail = v < 0.069f || v > 0.826f || std::abs(v - 0.637f) < 0.019f;
+        const bool brace = finish == Timber && std::abs(v - (0.61f - 0.53f * u)) < 0.041f;
+        if (rail || side < 0.052f || brace) {
+            const float t = rail ? v : (brace ? v + u * 0.53f : side);
+            return sample(art.detail, 1, 0, rail ? u : v, 0.177f + t * 0.64f) * 0.89f;
+        }
+        const auto lime = sample(art.street, 1, 1, u, v);
+        const float gap = std::min({side - 0.052f, v - 0.069f, std::abs(v - 0.637f) - 0.019f, 0.826f - v});
+        return lime * (0.58f + 0.29f * std::clamp(gap * 23, 0.0f, 1.0f)) * Vec3(0.98f, 1.0f, 1.03f);
+    };
+    for (u32 y = 0; y < out.height(); ++y) {
+        for (u32 x = 0; x < out.width(); ++x) {
+            const Vec3 c = panel((x + 0.5f) / out.width(), (y + 0.5f) / out.height());
+            out.at(x, y) = {byte(c.r), byte(c.g), byte(c.b), 255};
+        }
+    }
+    if (usesQuarry || finish == Paving || finish == Masonry || finish == Roof || finish == Beam) {
+        joinEdges(out, false);
+        joinEdges(out, true);
+    }
+    if (finish == Gravel) {
+        // Only the grit repeats. A road can end on one side of a tile
+        // without also emerging from the opposite side.
+        const float du = 0.5f / base.width(), dv = 0.5f / base.height();
+        for (u32 y = 0; y < out.height(); ++y) {
+            const float v = std::clamp((y + 0.5f) / out.height(), dv, 1 - dv);
+            for (u32 x = 0; x < out.width(); ++x) {
+                const float u = std::clamp((x + 0.5f) / out.width(), du, 1 - du);
+                auto& pixel = out.at(x, y);
+                const Vec3 c = rgb(pixel) + 0.70f * (repeat(base, u, v) - Vec3(112, 72, 56));
+                pixel = {byte(c.r), byte(c.g), byte(c.b), 255};
+            }
+        }
+    }
+    return out;
+}
+
+core::Image streetSurfaceMap(StreetFinish finish, const core::Image& colour) {
+    using enum StreetFinish;
+    auto result = surfaceMap(colour, finish == Paving || finish == Gravel, false);
+    if (finish != Slate && finish != Window && finish != Gravel && finish != Limestone)
+        return result;
+    for (std::size_t i = 0; i < result.pixels().size(); ++i) {
+        auto& p = result.pixels()[i];
+        // Retain the rough joints and chipped edges. Faces of cleaved
+        // slate catch a tighter highlight than the surrounding mortar.
+        const float flat = std::max(0.0f, 1.0f - (std::abs(p.r - 128) + std::abs(p.g - 128)) * 0.025f);
+        float roughness = p.b;
+        if (finish == Slate)
+            roughness -= 53 * flat;
+        else if (finish == Gravel || finish == Limestone)
+            roughness += 23;
+        else if (finish == Window) {
+            const float u = (i % colour.width() + 0.5f) / colour.width();
+            const float v = (i / colour.width() + 0.5f) / colour.height();
+            const float pane = paneCoverage(u, v, colour.pixels()[i]);
+            roughness -= 92 * flat * pane;
+            // Only the window variant uses the metallic channel for
+            // transmission. As for other surfaces, reserve zero for alpha.
+            p.a = static_cast<u8>(1 + std::lround(254 * pane));
+        }
+        p.b = static_cast<u8>(std::clamp(roughness, 65.0f, 250.0f));
+    }
+    return result;
+}
+
+core::Image facadeMap(const MeshBatch& source, const core::Image& base, const core::Image& atlas) {
+    if (base.empty() || atlas.width() < 16 || atlas.height() < 16 || source.vertices.empty() ||
+        source.terrain || source.water || source.colorKey || !source.animation.empty() ||
+        std::max(base.width(), base.height()) > 256 ||
+        std::ranges::any_of(base.pixels(), [](auto p) { return p.a != 255; }))
+        return {};
+    // A texture used on more than one kind of surface keeps one finish
+    // across the joins. Never apply roofing to flat floors or ceilings.
+    std::size_t slanted = 0, walls = 0;
+    for (const auto& v : source.vertices) {
+        slanted += v.nz > 0.22f && v.nz < 0.96f;
+        walls += std::abs(v.nz) < 0.075f;
+    }
+    const bool square = base.width() == base.height();
+    const bool roof = square && slanted * 3 > source.vertices.size() * 2;
+    if (!roof && walls * 2 < source.vertices.size())
+        return {};
+    const bool beam = std::max(base.width(), base.height()) >= 3 * std::min(base.width(), base.height());
+    const bool plaster = !beam && !square;
+    // The original colour and all its large features survive. Bring out
+    // grain and mortar from the higher-resolution atlas, softening the
+    // contribution near graphic details (painted windows, signs, etc.).
+    const u32 scale = std::max(base.width(), base.height()) <= 128 ? 3 : 2;
+    core::Image out(base.width() * scale, base.height() * scale);
+    const auto byte = [](float x) { return static_cast<u8>(std::clamp(x, 0.0f, 255.0f)); };
+    const Vec3 centre = roof      ? Vec3(143, 84, 57)
+                        : beam    ? Vec3(91, 57, 35)
+                        : plaster ? Vec3(200, 177, 146)
+                                  : Vec3(152, 124, 89);
+    for (u32 j = 0; j < out.height(); ++j) {
+        const float v = (j + 0.5f) / out.height();
+        for (u32 i = 0; i < out.width(); ++i) {
+            const float u = (i + 0.5f) / out.width();
+            const Vec3 sourceColour = repeat(base, u, v);
+            float s = u, t = v;
+            if (beam && base.width() < base.height())
+                std::swap(s, t);
+            const auto x = static_cast<u32>((static_cast<float>(beam || plaster) + 0.005f + 0.99f * s) *
+                                            atlas.width() * 0.5f);
+            const auto y = static_cast<u32>((static_cast<float>(roof || plaster) + 0.005f + 0.99f * t) *
+                                            atlas.height() * 0.5f);
+            const auto detail = rgb(atlas.at(x, y));
+            const float luma = glm::dot(sourceColour, Vec3(0.25f, 0.64f, 0.11f));
+            const float relief = glm::dot(detail - centre, Vec3(0.25f, 0.64f, 0.11f));
+            const float strength = std::clamp((luma - 28) / 66, 0.0f, 1.0f);
+            Vec3 colour = sourceColour + Vec3(relief *
+                                              (roof      ? 0.92f
+                                               : beam    ? 0.85f
+                                               : plaster ? 0.66f
+                                                         : 0.60f) *
+                                              strength);
+            if (roof)
+                colour = glm::mix(colour, detail * std::clamp((luma + 45) / 146, 0.63f, 1.24f), 0.42f);
+            out.at(i, j) = {byte(colour.r), byte(colour.g), byte(colour.b), 255};
+        }
+    }
+    return out;
+}
+} // namespace mm6r::assets

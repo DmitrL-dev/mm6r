@@ -4,6 +4,7 @@
 #include "mm6r/assets/indoor_lighting.h"
 #include "mm6r/assets/indoor_mesh.h"
 #include "mm6r/assets/outdoor_lighting.h"
+#include "mm6r/assets/surface.h"
 #include "mm6r/core/image.h"
 #include "mm6r/core/result.h"
 #include "mm6r/core/types.h"
@@ -31,12 +32,22 @@ inline constexpr std::size_t kMaxSplashes = 8;
 // The most drops falling into still water drawn at once (frame_data.h).
 inline constexpr std::size_t kMaxDrops = 32;
 
+// What reaches a clue on a door frame, inside the room or behind its windows.
+struct RoomWeather {
+    Vec4 clue{0};    // water, frost, draught, impact
+    Vec4 outside{0}; // rain, snow, crosswind (world X outside), solar elevation
+    Vec4 glass{0};   // dampness, ice, lightning, warmth (world Y and -1 outside)
+    Vec4 counter{0}; // silver and lead height, lid angle, change in moisture
+    bool active = false;
+};
+
 // The original's indoor lighting for a draw (assets/indoor_lighting.h).
 // With `uniformDarkness` at 0 or more, surfaces take that level everywhere
 // instead of darkening with depth to their sector's darkness (outdoor maps,
 // assets/outdoor_lighting.h).
 struct IndoorLighting {
     bool enabled = true;
+    bool modern = false;
     std::span<const assets::PointLight> lights; // at most kMaxLights are used
     // Our fires' lights for the frame (assets/fire_light.h), added over the
     // rest; at most kMaxFireLights are used.
@@ -77,6 +88,7 @@ struct IndoorLighting {
     // Outdoors under it: the sky the water mirrors, seen from `eye`, its
     // waves `waterSeconds` on.
     SkyLook sky{};
+    RoomWeather room{};
     Vec3 eye{0.0f};
     Vec3 waterColour{0.0f}; // its own colour (meanColour of its texture)
     // The world mirrored under the water (MapView): with x 1 its picture
@@ -135,10 +147,9 @@ struct IndoorDrawOptions {
 };
 
 // An indoor map on the GPU: per mesh batch one vertex buffer, index buffers
-// for triangles and outlines, and one texture (one per frame for animated
-// textures); drawn sector by sector in the world view (0) with the original look: point
-// sampled textures, no lighting yet (05-rendering.md). Needs a live Renderer
-// for its whole life.
+// for triangles and outlines, and a colour texture per animation frame.
+// Non-water frames also carry a material map for modern lighting.
+// Drawn sector by sector. Needs a live Renderer for its whole life.
 class IndoorScene {
 public:
     // Mip levels of a texture, level 0 first, palette index 0 transparent
@@ -146,11 +157,13 @@ public:
     // batch is not drawn).
     using TextureLoader = std::function<std::vector<core::Image>(std::string_view name, bool colorKey)>;
 
-    static core::Result<std::unique_ptr<IndoorScene>> create(const assets::WorldMesh& mesh,
-                                                             const TextureLoader& loadTexture);
+    static core::Result<std::unique_ptr<IndoorScene>>
+    create(const assets::WorldMesh& mesh, const TextureLoader& loadTexture,
+           const assets::ArchitectureArt& architecture = {});
     // The scene of another mesh of the same map (faces changed): its
     // textures, where it has them, are those of this one, not loaded again.
-    void remake(const assets::WorldMesh& mesh, const TextureLoader& loadTexture);
+    void remake(const assets::WorldMesh& mesh, const TextureLoader& loadTexture,
+                const assets::ArchitectureArt& architecture = {});
     ~IndoorScene();
 
     IndoorScene(const IndoorScene&) = delete;
@@ -164,13 +177,14 @@ public:
 
     void draw(const Camera& camera, IVec2 viewport, const IndoorDrawOptions& options);
     // Every face but water into each square of `shadows` (after its begin),
-    // its texture's frame at `seconds`.
-    void drawShadows(const ShadowMap& shadows, double seconds) const;
+    // its texture's frame at `seconds`. In all shadow passes, architectural
+    // trim casts shadows only with modern lighting.
+    void drawShadows(const ShadowMap& shadows, double seconds, bool modern = false) const;
     // The depth of its faces round each fire of `shadows` (after
     // FireShadows::begin), into every side of it: those of the sectors
     // flagged in `near` for that fire (see visibleSectors' flags).
-    void drawFireShadows(const FireShadows& shadows, double seconds,
-                         std::span<const std::vector<bool>> near) const;
+    void drawFireShadows(const FireShadows& shadows, double seconds, std::span<const std::vector<bool>> near,
+                         bool modern = false) const;
     // The faces of `mesh` (the scene's own) within each of `spheres` (xyz a
     // fire's light, w how far its shadows reach), one set each, made once
     // where nothing tells faces apart by place (outdoors: no sectors, the
@@ -182,9 +196,12 @@ public:
     // The depth of the faces round each fire of `shadows` (after
     // FireShadows::begin), into every side of it: fire i's those of set
     // `reach[i]` of reachFires.
-    void drawFireReach(const FireShadows& shadows, double seconds, std::span<const std::size_t> reach) const;
+    void drawFireReach(const FireShadows& shadows, double seconds, std::span<const std::size_t> reach,
+                       bool modern = false) const;
 
     [[nodiscard]] std::size_t batchCount() const;
+    // Material textures resident on the GPU, counting every animation frame.
+    [[nodiscard]] std::size_t materialCount() const;
     [[nodiscard]] std::size_t triangleCount() const;
     // Of the last draw: draw calls and triangles submitted.
     [[nodiscard]] std::size_t drawnCalls() const;
@@ -195,7 +212,8 @@ private:
 
     explicit IndoorScene(std::unique_ptr<State> state);
     // The batches of `mesh`, their textures out of `state` or loaded.
-    static void makeBatches(State& state, const assets::WorldMesh& mesh, const TextureLoader& loadTexture);
+    static void makeBatches(State& state, const assets::WorldMesh& mesh, const TextureLoader& loadTexture,
+                            const assets::ArchitectureArt& architecture = {});
     static void destroyBatches(State& state);
 
     std::unique_ptr<State> m_state;

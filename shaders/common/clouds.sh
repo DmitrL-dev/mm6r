@@ -34,26 +34,42 @@ float noise(vec2 p)
 
 // Each octave turned and grown by a matrix of whole numbers, so that the sum
 // repeats every 289 cells as each octave does.
-float fbm(vec2 p)
+float fbm(vec2 p, int octaves)
 {
 	float sum = 0.0;
 	float amplitude = 0.5;
-	for (int i = 0; i < 5; ++i)
+	for (int i = 0; i < octaves; ++i)
 	{
 		sum += amplitude * noise(p);
 		p = vec2(p.x * 2.0 - p.y, p.x + p.y * 2.0);
 		amplitude *= 0.5;
 	}
-	return sum / 0.96875;
+	return sum / (1.0 - 2.0 * amplitude);
+}
+
+float fbm(vec2 p)
+{
+	return fbm(p, 5);
+}
+
+// Keep the field before the cover threshold for relief inside solid clouds.
+float cloudField(vec2 at, int detailOctaves)
+{
+	vec2 p = at * u_skyPlane.y + u_skyPlane.zw;
+	// The clouds change their shape slowly as they drift.
+	float d = fbm(p + vec2(0.0, u_clouds.w * 0.002));
+	return 0.75 * d + 0.25 * fbm(p * 3.0 - vec2(u_clouds.w * 0.004, 0.0), detailOctaves);
+}
+
+float cloudThreshold()
+{
+	return mix(0.78, 0.08, u_clouds.x);
 }
 
 // How thick the clouds are at a point of their plane (map units).
 float cloudDensity(vec2 at)
 {
-	vec2 p = at * u_skyPlane.y + u_skyPlane.zw;
-	// The clouds change their shape slowly as they drift.
-	float d = fbm(p + vec2(0.0, u_clouds.w * 0.002));
-	d = 0.75 * d + 0.25 * fbm(p * 3.0 - vec2(u_clouds.w * 0.004, 0.0));
-	float threshold = mix(0.78, 0.08, u_clouds.x);
+	float d = cloudField(at, 5);
+	float threshold = cloudThreshold();
 	return smoothstep(threshold, threshold + mix(0.12, 0.3, u_clouds.y), d);
 }

@@ -31,6 +31,8 @@ struct Settings {
     bool jumpFlies = true;
     bool walkSound = true;
     bool showDamage = true;
+    bool models3D = true;
+    bool modernGraphics = true;
 };
 
 // The bounds of the mouse's speed, percent.

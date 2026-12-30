@@ -1,0 +1,132 @@
+$input v_texcoord0
+
+#include <bgfx_shader.sh>
+
+SAMPLER2D(s_worldColour, 0);
+SAMPLER2D(s_worldDepth, 1);
+SAMPLER2D(s_highlights, 2);
+uniform vec4 u_lens; // near, far, focal length in pixels, outdoors
+
+vec3 sourceAt(vec2 uv)
+{
+	return texture2DLod(s_worldColour, uv, 0.0).rgb;
+}
+
+float luma(vec3 c)
+{
+	return dot(c, vec3(0.24, 0.66, 0.10));
+}
+
+// Estimate the direction of high contrast edges and integrate along them.
+// A weak unsharp mask keeps lower contrast surface details legible.
+vec3 smoothEdges(vec2 p, vec2 d)
+{
+	vec3 centre = sourceAt(p);
+	vec2 e = vec2(d.x, -d.y);
+	vec3 a = sourceAt(p - d);
+	vec3 b = sourceAt(p + e);
+	vec3 c = sourceAt(p - e);
+	vec3 f = sourceAt(p + d);
+	vec4 y = vec4(luma(a), luma(b), luma(c), luma(f));
+	float lo = min(min(y.x, y.y), min(y.z, y.w));
+	float hi = max(max(y.x, y.y), max(y.z, y.w));
+	vec2 gradient = vec2(y.y + y.w - y.x - y.z, y.z + y.w - y.x - y.y);
+	float range = max(hi, luma(centre)) - min(lo, luma(centre));
+	float edge = smoothstep(0.055, 0.21, range);
+	vec3 sharpened = centre + clamp(centre - (a + b + c + f) * 0.25, vec3_splat(-0.05), vec3_splat(0.05)) * 0.32;
+	if (edge < 0.001)
+	{
+		return sharpened;
+	}
+	vec2 along = vec2(-gradient.y, gradient.x) * d / max(length(gradient), 0.001);
+	vec3 inner = 0.5 * (sourceAt(p - 0.55 * along) + sourceAt(p + 0.55 * along));
+	vec3 outer = 0.5 * (sourceAt(p - 1.55 * along) + sourceAt(p + 1.55 * along));
+	vec3 filtered = 0.62 * inner + 0.38 * outer;
+	float yFiltered = luma(filtered);
+	if (yFiltered < lo || yFiltered > hi)
+	{
+		filtered = inner;
+	}
+	return mix(sharpened, filtered, edge * 0.78);
+}
+
+float depthAt(vec2 uv)
+{
+	float z = texture2DLod(s_worldDepth, uv, 0.0).r;
+	return u_lens.x / max(1.0 - z * (1.0 - u_lens.x / u_lens.y), 0.00001);
+}
+
+// Paired horizons cancel on planar slopes. Ignore distant occluders at
+// silhouettes and cap the screen radius when close to a wall.
+float horizon(vec2 p, vec2 stepUV, float radius, float centre)
+{
+	vec2 delta = vec2(centre - depthAt(p + stepUV), centre - depthAt(p - stepUV));
+	vec2 slopes = delta * inversesqrt(delta * delta + vec2_splat(radius * radius));
+	// Close to an indoor surface the pixel cap shrinks each sample's
+	// reach in world space. Match its depth range to that shorter reach
+	// so a distant wall cannot pick up copies of a foreground silhouette.
+	float nearRoom = (1.0 - u_lens.w) * (1.0 - smoothstep(400.0, 1000.0, centre));
+	vec2 fade = mix(vec2(42.0, 124.0), radius * vec2(0.55, 1.8), nearRoom);
+	vec2 weight = 1.0 - smoothstep(vec2_splat(fade.x), vec2_splat(fade.y), abs(delta));
+	return max(dot(slopes, weight) - 0.09, 0.0);
+}
+
+float occlusion(vec2 p, vec2 d)
+{
+	float z = depthAt(p);
+	if (z > 5500.0)
+	{
+		return 0.0;
+	}
+	float worldPerPixel = z / u_lens.z;
+	float r = clamp(28.0 / worldPerPixel, 2.0, 27.0);
+	vec2 nearUV = d * r * 0.32;
+	vec2 farUV = d * r;
+	float radius = worldPerPixel * r;
+	float shade = horizon(p, vec2(nearUV.x, 0.0), radius * 0.32, z);
+	shade += horizon(p, vec2(0.0, nearUV.y), radius * 0.32, z);
+	shade += horizon(p, farUV * 0.707, radius, z);
+	shade += horizon(p, vec2(farUV.x, -farUV.y) * 0.707, radius, z);
+	shade += horizon(p, vec2(-0.42, 0.25) * farUV, radius * 0.49, z);
+	shade += horizon(p, vec2(0.25, 0.42) * farUV, radius * 0.49, z);
+	return min(0.39, shade * 0.098) * (1.0 - smoothstep(2500.0, 5500.0, z));
+}
+
+vec3 glow(vec2 p)
+{
+	vec2 d = 1.65 / vec2(textureSize(s_highlights, 0));
+	vec2 e = vec2(d.x, -d.y);
+	vec3 c = texture2DLod(s_highlights, p, 0.0).rgb * 4.0;
+	c += texture2DLod(s_highlights, p - d, 0.0).rgb + texture2DLod(s_highlights, p + d, 0.0).rgb;
+	c += texture2DLod(s_highlights, p - e, 0.0).rgb + texture2DLod(s_highlights, p + e, 0.0).rgb;
+	c += texture2DLod(s_highlights, p + vec2(0.0, d.y), 0.0).rgb * 2.0;
+	c += texture2DLod(s_highlights, p - vec2(0.0, d.y), 0.0).rgb * 2.0;
+	c += texture2DLod(s_highlights, p + vec2(d.x, 0.0), 0.0).rgb * 2.0;
+	c += texture2DLod(s_highlights, p - vec2(d.x, 0.0), 0.0).rgb * 2.0;
+	return c * 0.0625;
+}
+
+void main()
+{
+	vec2 p = v_texcoord0;
+	vec2 d = 1.0 / vec2(textureSize(s_worldColour, 0));
+	vec3 c = max(smoothEdges(p, d), vec3_splat(0.0));
+	c *= 1.0 - occlusion(p, d);
+	c += glow(p) * mix(0.38, 0.22, u_lens.w);
+	// The existing palette and sky are display-referred. Preserve midtones
+	// and gently roll off the extra range of sunlit surfaces and fire.
+	float y = luma(c);
+	c *= mix(vec3(0.96, 1.0, 1.07), vec3(1.045, 1.015, 0.965), smoothstep(0.12, 0.72, y));
+	// Keep the colours of sunlit plaster and foliage in the same range
+	// as the shaded wood. Ease into the black point on exterior shots.
+	float outside = u_lens.w;
+	c = mix(vec3_splat(luma(c)), c, 0.95 - 0.105 * outside);
+	float shadow = 1.0 - smoothstep(0.0, 0.42, y);
+	c += outside * shadow * (vec3(0.011, 0.018, 0.022) - c * 0.062);
+	c = max(vec3_splat(0.0), c * 1.075 - 0.012);
+	vec3 high = max(c - 0.72, vec3_splat(0.0));
+	c = min(c, vec3_splat(0.72)) + 0.28 * high / (high + 0.23);
+	vec2 corner = p - 0.5;
+	c *= 1.0 - 0.10 * smoothstep(0.09, 0.48, dot(corner, corner));
+	gl_FragColor = vec4(c, 1.0);
+}

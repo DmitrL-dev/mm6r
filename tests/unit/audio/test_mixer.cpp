@@ -142,6 +142,34 @@ TEST_CASE("Mixer plays a sound once by its key till it ends, is stopped or anoth
     CHECK_FALSE(mixer->once(3, nullptr));
 }
 
+TEST_CASE("Mixer reuses keys for loops and one-shots after completion, stop or a failed start") {
+    const auto mixer = Mixer::open(true);
+    REQUIRE(mixer != nullptr);
+    const auto tenth = silence(2205);
+    mixer->loop(0, tenth, 0.5f);
+    REQUIRE(mixer->once(-4, tenth));
+    REQUIRE(mixer->play(tenth));
+    mixer->update(0.2f);
+    CHECK(mixer->playing() == 1);
+    CHECK(mixer->volumeOf(-4) == 0.0f);
+    CHECK(mixer->volumeOf(0) == doctest::Approx(0.5f));
+
+    mixer->loop(-4, tenth);
+    REQUIRE(mixer->once(0, tenth));
+    mixer->update(0.2f);
+    CHECK(mixer->playing() == 1);
+    CHECK(mixer->volumeOf(0) == 0.0f);
+    CHECK(mixer->volumeOf(-4) == doctest::Approx(1.0f));
+
+    const auto invalid = std::make_shared<const std::vector<std::byte>>(16, std::byte{7});
+    CHECK_FALSE(mixer->once(-4, invalid));
+    CHECK(mixer->playing() == 0);
+    mixer->stop(-4);
+    REQUIRE(mixer->once(-4, tenth));
+    mixer->stop(-4);
+    CHECK(mixer->playing() == 0);
+}
+
 TEST_CASE("Mixer: a speaker goes on with what it says, and breaks off for something else") {
     const auto mixer = Mixer::open(true);
     REQUIRE(mixer != nullptr);
@@ -159,6 +187,34 @@ TEST_CASE("Mixer: a speaker goes on with what it says, and breaks off for someth
     CHECK(mixer->say(6, line)); // another speaker
     CHECK(mixer->playing() == 2);
     CHECK_FALSE(mixer->say(7, nullptr));
+}
+
+TEST_CASE("Mixer starts keyed sounds and speech at their own levels even when muted") {
+    const auto mixer = Mixer::open(true);
+    REQUIRE(mixer != nullptr);
+    const auto tenth = silence(2205);
+    mixer->setVolume(0.5f);
+    mixer->setSoundVolume(0.0f);
+    mixer->setVoiceVolume(0.6f);
+    REQUIRE(mixer->once(-4, tenth));
+    REQUIRE(mixer->say(1, tenth, 0.5f));
+    CHECK(mixer->playing() == 2);
+    // volumeOf reports the level before the master gain at the output.
+    CHECK(mixer->volumeOf(-4) == 0.0f);
+    CHECK(mixer->volumeOf(1) == doctest::Approx(0.3f));
+    mixer->setSoundVolume(0.4f);
+    mixer->setVoiceVolume(0.0f);
+    REQUIRE(mixer->once(-4, tenth, 0.5f));
+    REQUIRE(mixer->once(2, tenth, 0.0f));
+    REQUIRE(mixer->say(3, tenth));
+    CHECK(mixer->volumeOf(-4) == doctest::Approx(0.2f));
+    CHECK(mixer->volumeOf(2) == 0.0f);
+    CHECK(mixer->volumeOf(3) == 0.0f);
+    mixer->setVolume(0.0f);
+    CHECK(mixer->volumeOf(-4) == doctest::Approx(0.2f));
+    CHECK(mixer->playing() == 4);
+    mixer->update(0.2f);
+    CHECK(mixer->playing() == 0);
 }
 
 TEST_CASE("Mixer: the sounds and the voices said each by their own volume, those playing too") {

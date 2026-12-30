@@ -41,4 +41,15 @@ public:
     [[nodiscard]] glm::mat4 projection(float aspect, bool homogeneousDepth) const;
 };
 
+// The camera's clip planes in world space, prepared once per view.
+class Frustum {
+public:
+    Frustum(const Camera& camera, float aspect);
+    [[nodiscard]] bool intersects(Vec3 centre, float radius) const;
+
+private:
+    Vec3 m_eye, m_forward, m_side, m_up;
+    float m_near, m_far, m_halfWidth, m_halfHeight, m_sideLength, m_topLength;
+};
+
 } // namespace mm6r::render

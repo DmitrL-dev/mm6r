@@ -10,9 +10,10 @@ using mm6r::render::ViewTime;
 TEST_CASE("render: groupViews sums the graphics card's time by the kinds of views") {
     // The last scene's copy (0), two squares of the sun's shadows (1, 4), two
     // sides of the fires' (5, 100), the mirrored world (101), the world (102),
-    // the scene's copy, the interface and a bar (103, 104, 107), and a view
+    // bloom and scene resolve (103, 104), the scene's copy, the interface
+    // and a bar (105, 106, 109), and a view
     // past them all (200), left out.
-    constexpr std::array<ViewTime, 11> kViews{{
+    constexpr std::array<ViewTime, 13> kViews{{
         {.view = 0, .seconds = 0.5},
         {.view = 1, .seconds = 1.0},
         {.view = 4, .seconds = 2.0},
@@ -20,9 +21,11 @@ TEST_CASE("render: groupViews sums the graphics card's time by the kinds of view
         {.view = 100, .seconds = 8.0},
         {.view = 101, .seconds = 16.0},
         {.view = 102, .seconds = 32.0},
-        {.view = 103, .seconds = 64.0},
-        {.view = 104, .seconds = 128.0},
-        {.view = 107, .seconds = 256.0},
+        {.view = 103, .seconds = 0.75},
+        {.view = 104, .seconds = 1.5},
+        {.view = 105, .seconds = 64.0},
+        {.view = 106, .seconds = 128.0},
+        {.view = 109, .seconds = 256.0},
         {.view = 200, .seconds = 1024.0},
     }};
     const auto times = groupViews(kViews, 6000, 600.0);
@@ -31,7 +34,7 @@ TEST_CASE("render: groupViews sums the graphics card's time by the kinds of view
     CHECK(times.sunShadows == 3.0);
     CHECK(times.fireShadows == 12.0);
     CHECK(times.reflection == 16.0);
-    CHECK(times.world == 32.0);
+    CHECK(times.world == 34.25);
     CHECK(times.overlay == 448.5);
 }
 

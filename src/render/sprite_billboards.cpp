@@ -1,18 +1,33 @@
 #include "mm6r/render/sprite_billboards.h"
 
+#include "mm6r/assets/actor.h"
+#include "mm6r/assets/actor_attention.h"
+#include "mm6r/assets/actor_gesture.h"
+#include "mm6r/assets/actor_speech.h"
+#include "mm6r/assets/ground_cover.h"
 #include "mm6r/assets/outdoor_lighting.h"
+#include "mm6r/assets/sprite_volume.h"
+#include "mm6r/core/log.h"
+#include "mm6r/render/precipitation_pass.h"
 #include "mm6r/render/texture.h"
+#include "mm6r/shaders/fountain.h"
 #include "mm6r/shaders/outline.h"
+#include "mm6r/shaders/skin.h"
 #include "mm6r/shaders/world.h"
 
 #include <bgfx/bgfx.h>
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
+#include <glm/gtc/type_ptr.hpp>
+#include <glm/matrix.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <format>
+#include <limits>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -37,6 +52,217 @@ struct Vertex {
     float nx = 0.0f, ny = 0.0f, nz = 0.0f, sector = 0.0f;
     float uMin = 1.0f, vMin = 1.0f, uMax = 0.0f, vMax = 0.0f; // not kept to (WorldVertex)
 };
+
+// Only the close-up of the person offering a choice needs a mutable mesh.
+// Keep the rest of the figure resident, including its original skin weights.
+struct MovingFingers {
+    struct Hand {
+        u32 first = 0;
+        std::vector<Vertex> vertices;
+        float curl = 0;
+    };
+    std::array<Hand, 2> hands;
+    bgfx::DynamicVertexBufferHandle buffer = BGFX_INVALID_HANDLE;
+    ~MovingFingers() {
+        if (bgfx::isValid(buffer))
+            bgfx::destroy(buffer);
+    }
+
+    void pose(const assets::Rig& rig, const ActorFocus& focus) {
+        const float t = static_cast<float>(focus.gestureSeconds);
+        const bool reveal = focus.hands == ActorFocus::Hands::RevealLeft;
+        const float held = reveal ? static_cast<float>(focus.offeredFor) : 0.f;
+        const float close = glm::smoothstep(0.f, .22f, held + t);
+        const float opening = glm::smoothstep(std::max(.14f, .22f - held), .58f, t);
+        for (std::size_t i = 0; i < hands.size(); ++i) {
+            auto& hand = hands[i];
+            const bool left = i == 0;
+            const float curl = reveal && left ? close * (1.f - opening) : close;
+            if (curl == hand.curl)
+                continue;
+            const auto pose = assets::curlFingers(rig, left, curl);
+            const auto n = hand.vertices.size();
+            if (pose.positions.size() != n || pose.normals.size() != n)
+                continue;
+            for (std::size_t j = 0; j < n; ++j) {
+                auto& v = hand.vertices[j];
+                const auto p = pose.positions[j], normal = pose.normals[j];
+                v.x = p.x;
+                v.y = p.y;
+                v.z = p.z;
+                v.nx = normal.x;
+                v.ny = normal.y;
+                v.nz = normal.z;
+            }
+            bgfx::update(buffer, hand.first,
+                         bgfx::copy(hand.vertices.data(), static_cast<u32>(n * sizeof(Vertex))));
+            hand.curl = curl;
+        }
+    }
+};
+
+// One buffer pair and texture per pose, shared across placements. The
+// actor's position, turn and size are per draw, including the light views.
+struct Volume {
+    bgfx::VertexBufferHandle vertices = BGFX_INVALID_HANDLE;
+    std::unique_ptr<MovingFingers> fingers;
+    bgfx::IndexBufferHandle indices = BGFX_INVALID_HANDLE;
+    Texture texture;
+    std::size_t bytes = 0;
+    u64 lastFrame = 0;
+    bool plant = false;
+    std::optional<assets::Rig> rig;
+    float restScale = 1;
+    float radius = 0;
+
+    Volume() = default;
+    Volume(const Volume&) = delete;
+    Volume& operator=(const Volume&) = delete;
+    ~Volume() {
+        if (bgfx::isValid(vertices)) {
+            bgfx::destroy(vertices);
+        }
+        if (bgfx::isValid(indices)) {
+            bgfx::destroy(indices);
+        }
+    }
+
+    void upload(const assets::ModelPart& mesh, const bgfx::VertexLayout& layout, bool mipmaps = false,
+                std::span<const assets::Binding> skin = {}, std::array<assets::FingerSpan, 2> digits = {}) {
+        if (mesh.indices.empty() || mesh.picture.empty()) {
+            return;
+        }
+        texture = mipmaps
+                      ? Texture(std::span(&mesh.picture, 1), Texture::Filter::Linear, Texture::Wrap::Clamp)
+                      : Texture(mesh.picture, Texture::Filter::Linear);
+        if (!texture.valid()) {
+            return;
+        }
+        const auto vertexBytes = static_cast<u32>(mesh.positions.size() * sizeof(Vertex));
+        const auto indexBytes = static_cast<u32>(mesh.indices.size() * sizeof(u32));
+        const auto* memory = bgfx::alloc(vertexBytes);
+        auto* v = reinterpret_cast<Vertex*>(memory->data);
+        float farthest = 0;
+        for (std::size_t i = 0; i < mesh.positions.size(); ++i) {
+            const auto p = mesh.positions[i];
+            farthest = std::max(farthest, glm::dot(p, p));
+            const auto n = mesh.normals[i];
+            const auto uv = mesh.uvs[i];
+            v[i] = {p.x, p.y, p.z, uv.x, uv.y, 0, n.x, n.y, n.z};
+            if (!skin.empty()) {
+                const auto b = skin[i];
+                v[i].darkness = static_cast<float>(b.first);
+                v[i].sector = static_cast<float>(b.second);
+                v[i].uMin = b.blend;
+                v[i].vMin = b.roughness;
+                v[i].uMax = b.metalness;
+            }
+        }
+        // Enclose all five source views in one turn-invariant bound.
+        // Leave room for reaching limbs, lifted wings and a falling body.
+        radius = std::sqrt(farthest) * (rig ? 1.75f : 1.0f);
+        const auto count = mesh.positions.size();
+        if (std::ranges::all_of(digits, [count](assets::FingerSpan s) {
+                return s.count && s.first < count && s.count <= count - s.first;
+            })) {
+            auto moving = std::make_unique<MovingFingers>();
+            moving->buffer = bgfx::createDynamicVertexBuffer(static_cast<u32>(count), layout);
+            if (bgfx::isValid(moving->buffer)) {
+                for (std::size_t i = 0; i < digits.size(); ++i) {
+                    auto& hand = moving->hands[i];
+                    hand.first = digits[i].first;
+                    hand.vertices.assign(v + hand.first, v + hand.first + digits[i].count);
+                }
+                fingers = std::move(moving);
+            }
+        }
+        if (fingers)
+            bgfx::update(fingers->buffer, 0, memory);
+        else
+            vertices = bgfx::createVertexBuffer(memory, layout);
+        indices = bgfx::createIndexBuffer(bgfx::copy(mesh.indices.data(), indexBytes), BGFX_BUFFER_INDEX32);
+        bytes = vertexBytes + indexBytes + mesh.picture.pixels().size() * sizeof(core::Rgba8);
+        if (fingers)
+            for (const auto& hand : fingers->hands)
+                bytes += hand.vertices.capacity() * sizeof(Vertex);
+        if (mipmaps)
+            bytes += mesh.picture.pixels().size() * sizeof(core::Rgba8) / 3;
+    }
+
+    bool valid() const {
+        return (fingers ? bgfx::isValid(fingers->buffer) : bgfx::isValid(vertices)) && bgfx::isValid(indices);
+    }
+
+    float reach(float scale, float size) const { return radius * (rig ? restScale : scale) * size; }
+
+    void bind(Vec3 at, float yaw, float scale, std::size_t placement = 0) const {
+        if (plant) {
+            yaw += 2.399963f * static_cast<float>(placement);
+        }
+        const float c = std::cos(yaw) * scale, s = std::sin(yaw) * scale;
+        const glm::mat4 transform(Vec4(c, s, 0, 0), Vec4(-s, c, 0, 0), Vec4(0, 0, scale, 0), Vec4(at, 1));
+        bgfx::setTransform(glm::value_ptr(transform));
+        bgfx::setVertexBuffer(0, vertices);
+        bgfx::setIndexBuffer(indices);
+    }
+};
+
+// Indices shared with fs_world. The fractional part of the material lane
+// carries the phase of the pulse. Stone retains the ordinary opaque pass.
+enum class Veil : u8 { Solid, Spirit, Flame, Liquid, Smoke };
+Veil veilOf(const Volume& model) {
+    if (!model.rig)
+        return Veil::Solid;
+    const auto& rig = *model.rig;
+    if (rig.body == assets::Body::Undead && rig.variant >= 6)
+        return Veil::Spirit;
+    if (rig.body != assets::Body::Elemental)
+        return Veil::Solid;
+    constexpr std::array kinds{Veil::Spirit, Veil::Solid, Veil::Flame,
+                               Veil::Liquid, Veil::Smoke, Veil::Liquid};
+    return kinds.at((rig.variant % 18u) / 3u);
+}
+
+struct GroundPatch {
+    Volume mesh;
+    Vec3 centre{0};
+    float radius = 0;
+
+    void build(const assets::ModelPart& part, const bgfx::VertexLayout& layout) {
+        if (part.positions.empty())
+            return;
+        auto low = part.positions.front(), high = low;
+        for (const auto p : part.positions) {
+            low = glm::min(low, p);
+            high = glm::max(high, p);
+        }
+        centre = (low + high) * 0.5f;
+        // Include the bent tips and the fall at the edge of the patch.
+        radius = glm::length(high - centre) + 54;
+        mesh.upload(part, layout);
+    }
+};
+
+struct Decoration {
+    std::optional<assets::Plant> plant;
+    bool cask = false;
+};
+
+Decoration decorationKind(const assets::SpritePlacement& sprite) {
+    std::string category = sprite.hint;
+    std::ranges::transform(category, category.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (category == "tree" || category.ends_with(" tree")) {
+        return {assets::Plant::Tree};
+    }
+    if (category == "flowers") {
+        return {assets::Plant::Flowers};
+    }
+    if (category == "cactus") {
+        return {assets::Plant::Cactus};
+    }
+    return {std::nullopt, category == "barrel" || category == "keg"};
+}
 
 } // namespace
 
@@ -72,14 +298,18 @@ Vec2 outlineStep(Vec2 size, float depth, float fieldOfView, float viewHeight, fl
 
 struct SpriteBillboards::State {
     SpriteLoader loadSprite;
+    const assets::ResidentArt* art = nullptr;
     bgfx::ProgramHandle program = BGFX_INVALID_HANDLE;
+    bgfx::ProgramHandle fountain = BGFX_INVALID_HANDLE;
     bgfx::ProgramHandle outline = BGFX_INVALID_HANDLE;
+    bgfx::ProgramHandle skin = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle outlineStep = BGFX_INVALID_HANDLE;
     bgfx::VertexLayout outlineLayout;
     bgfx::UniformHandle sampler = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle color = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle uvOffset = BGFX_INVALID_HANDLE;
     LightingUniforms lighting;
+    LightingUniforms modelLighting;
     bgfx::IndexBufferHandle quad = BGFX_INVALID_HANDLE;
     bgfx::VertexLayout layout;
     // A sprite's picture: on the GPU, and which of its pixels show (for picking).
@@ -89,9 +319,174 @@ struct SpriteBillboards::State {
         Vec2 drawn{0.0f};                // in the original's pixels
         std::vector<std::uint8_t> shows; // row by row, 1 where the pixel shows
         bool fallingWater = false;
+        bool fixture = false;
+        bool replacement = false;
     };
     std::unordered_map<std::string, Picture> pictures; // by "<sprite>#<palette>"; invalid: cannot load
     std::size_t drawn = 0;
+    std::size_t drawnVolumes = 0;
+    std::size_t drawnActors = 0;
+
+    // A pose has one row for all the views of an actor in this frame. Only
+    // desktop GL uses bgfx's transform cache instead (see skin.sh).
+    static constexpr u16 kBoneWidth = 3 * assets::JointCount;
+    using BoneRow = std::array<Vec4, kBoneWidth>;
+    static_assert(sizeof(BoneRow) == kBoneWidth * 4 * sizeof(float));
+    const bool uniformBones = bgfx::getRendererType() == bgfx::RendererType::OpenGL;
+    bgfx::TextureHandle bones = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle boneSampler = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle boneRow = BGFX_INVALID_HANDLE;
+    u16 boneCapacity = 0;
+    bool bonesPrepared = false;
+    std::vector<BoneRow> palettes;
+    std::unordered_map<const assets::SpritePlacement*, u32> transforms;
+
+    // All the passes use the same placement list. Reserve an upper bound
+    // before the first one so the texture handle stays valid across passes.
+    // Only actors that actually draw need a row computed and uploaded.
+    void prepareBones(std::span<const assets::SpritePlacement> sprites) {
+        if (!models3D || !bgfx::isValid(skin) || uniformBones || bonesPrepared) {
+            return;
+        }
+        bonesPrepared = true;
+        constexpr auto kFormat = bgfx::TextureFormat::RGBA32F;
+        constexpr u16 kNeeds = BGFX_CAPS_FORMAT_TEXTURE_2D | BGFX_CAPS_FORMAT_TEXTURE_VERTEX;
+        const auto& caps = *bgfx::getCaps();
+        if ((caps.formats[kFormat] & kNeeds) != kNeeds || caps.limits.maxTextureSamplers <= kBoneStage ||
+            caps.limits.maxTextureSize < kBoneWidth) {
+            return; // volume() keeps these actors as billboards.
+        }
+        const auto count = std::ranges::count_if(sprites, [](const auto& sprite) {
+            return sprite.kind == assets::SpritePlacement::Kind::Monster && sprite.poses[0].has_value();
+        });
+        const auto limit = std::min<u32>(caps.limits.maxTextureSize, std::numeric_limits<u16>::max());
+        if (count <= boneCapacity || boneCapacity == limit) {
+            return;
+        }
+        const auto rows =
+            static_cast<u16>(std::min<std::size_t>(limit, std::max<std::size_t>(count, 2u * boneCapacity)));
+        const auto texture = bgfx::createTexture2D(kBoneWidth, rows, false, 1, kFormat,
+                                                   BGFX_SAMPLER_POINT | BGFX_SAMPLER_UVW_CLAMP);
+        if (bgfx::isValid(texture)) {
+            if (bgfx::isValid(bones)) {
+                bgfx::destroy(bones);
+            }
+            bones = texture;
+            boneCapacity = rows;
+            palettes.reserve(rows);
+        }
+    }
+
+    // MapView submits the main view last. bgfx processes texture updates
+    // before executing any view, including the shadows already submitted.
+    void uploadBones() const {
+        if (!palettes.empty()) {
+            bgfx::updateTexture2D(
+                bones, 0, 0, 0, 0, kBoneWidth, static_cast<u16>(palettes.size()),
+                bgfx::copy(palettes.data(), static_cast<u32>(palettes.size() * sizeof(BoneRow))));
+        }
+    }
+
+    void bind(const Volume& model, const assets::SpritePlacement& sprite, Vec3 at, float scale,
+              const data::SpriteFrameTable& frames, double seconds) {
+        if (!model.rig) {
+            model.bind(at, sprite.yaw, scale * sprite.size, sprite.decoration);
+            return;
+        }
+        static_assert(assets::JointCount == 20); // GL's BGFX_CONFIG_MAX_BONES in skin.sh
+        auto [it, added] = transforms.try_emplace(&sprite);
+        if (added) {
+            const auto motion = frames.group(sprite.firstFrame);
+            float duration = motion.empty() ? 0.0f
+                                            : static_cast<float>(motion.front().totalTime) /
+                                                  assets::kFrameTimeUnitsPerSecond;
+            const float factor = model.restScale * sprite.size;
+            double time = sprite.seconds.value_or(seconds);
+            if (sprite.pose == data::MonsterPose::Walking && model.rig->strideLength() > 0) {
+                if (sprite.walkSpeed > 0) {
+                    const float strideScale = sprite.walkSeconds ? model.restScale : factor;
+                    duration = strideScale * model.rig->strideLength() / sprite.walkSpeed;
+                }
+                time = sprite.walkSeconds.value_or(time);
+            }
+            auto palette = assets::animate(*model.rig, sprite.pose, time, duration);
+            if (sprite.speaking > 0.0f)
+                assets::talk(palette, *model.rig, sprite.speechSeconds, sprite.speaking);
+            else if (air.active && sprite.skyExposure >= 0) {
+                auto local = air;
+                local.exposure = sprite.skyExposure;
+                assets::braceForWeather(palette, *model.rig, sprite.pose, air.seconds, sprite.yaw, local);
+            }
+            const bool speaker =
+                sprite.kind == assets::SpritePlacement::Kind::Monster && sprite.monster == focus.monster;
+            if (speaker && focus.gestureSeconds >= 0) {
+                if (focus.hands == ActorFocus::Hands::Palms) {
+                    assets::offerPalms(palette, *model.rig, focus.gestureSeconds);
+                } else if (model.fingers) {
+                    assets::offerFists(palette, *model.rig, focus.gestureSeconds,
+                                       focus.hands == ActorFocus::Hands::RevealLeft, focus.offeredFor);
+                    model.fingers->pose(*model.rig, focus);
+                }
+            }
+            const float c = std::cos(sprite.yaw) * factor, s = std::sin(sprite.yaw) * factor;
+            const glm::mat4 world(Vec4(c, s, 0, 0), Vec4(-s, c, 0, 0), Vec4(0, 0, factor, 0), Vec4(at, 1));
+            if (speaker && factor > 0 &&
+                (focus.to.mode != assets::Attention::None || focus.track->active())) {
+                const auto target = Vec3(glm::inverse(world) * Vec4(focus.to.point, 1));
+                focus.track->apply(palette, *model.rig, sprite.yaw, target, focus.to.mode, focus.seconds,
+                                   focus.revision);
+            }
+            for (auto& matrix : palette) {
+                matrix = world * matrix;
+            }
+            if (speaker && focus.drops && focus.gestureSeconds >= 0) {
+                const auto beads = focus.drops->sample(palette, *model.rig, focus.gestureSeconds);
+                for (std::size_t i = 0; i < beads.size(); ++i) {
+                    const auto& bead = beads[i];
+                    drops[i] = {.kind = PrecipitationKind::Bead,
+                                .position = bead.position,
+                                .velocity = {0, 0, -bead.speed},
+                                .radius = bead.radius,
+                                .alpha = .91f};
+                }
+            }
+            if (speaker && focus.feather && model.fingers && focus.gestureSeconds >= 0) {
+                const auto tuft =
+                    focus.feather->sample(palette, *model.rig, focus.gestureSeconds, focus.draught);
+                drops[0] = {.kind = PrecipitationKind::Feather,
+                            .position = tuft.position,
+                            .radius = tuft.radius,
+                            .alpha = tuft.alpha,
+                            .angle = tuft.angle};
+            }
+            if (uniformBones) {
+                it->second = bgfx::setTransform(palette.data(), assets::JointCount);
+            } else {
+                it->second = static_cast<u32>(palettes.size());
+                auto& row = palettes.emplace_back();
+                for (std::size_t i = 0; i < palette.size(); ++i) {
+                    // GLM stores columns. The shader dots the first three
+                    // rows with either a point or a direction.
+                    const auto transposed = glm::transpose(palette[i]);
+                    row[3 * i] = transposed[0];
+                    row[3 * i + 1] = transposed[1];
+                    row[3 * i + 2] = transposed[2];
+                }
+            }
+        } else if (uniformBones) {
+            bgfx::setTransform(it->second, assets::JointCount);
+        }
+        if (!uniformBones) {
+            const Vec4 uv((static_cast<float>(it->second) + 0.5f) / boneCapacity, 1.0f / kBoneWidth, 0, 0);
+            bgfx::setTexture(kBoneStage, boneSampler, bones);
+            bgfx::setUniform(boneRow, &uv);
+        }
+        if (model.fingers)
+            bgfx::setVertexBuffer(0, model.fingers->buffer);
+        else
+            bgfx::setVertexBuffer(0, model.vertices);
+        bgfx::setIndexBuffer(model.indices);
+    }
     // The billboards of the last draw, for picking.
     struct Drawn {
         std::size_t sprite = 0;
@@ -104,6 +499,172 @@ struct SpriteBillboards::State {
         const Picture* picture = nullptr;
     };
     std::vector<Drawn> last;
+    Vec3 eye{0};
+    bool models3D = false;
+    assets::Atmosphere air;
+    ActorFocus focus;
+    std::array<PrecipitationParticle, 3> drops{}; // two on the hand and one on the counter
+    std::unique_ptr<PrecipitationPass> water;
+    bool triedWater = false;
+    assets::AttentionTrack localAttention;
+    bool culling = true;
+    u64 frameNumber = 0;
+    std::size_t volumeBytes = 0;
+    std::unordered_map<u64, Volume> volumes;
+    assets::GroundCover ground;
+    std::optional<IVec2> groundAt;
+    std::map<std::pair<int, int>, GroundPatch> patches;
+    float aspect = 1;
+    float focalLength = 1;
+    std::unordered_map<std::size_t, float> restHeights;
+
+    void updateGround(IVec2 cell) {
+        if (!models3D || ground.empty()) {
+            groundAt.reset();
+            patches.clear();
+            return;
+        }
+        if (groundAt == cell)
+            return;
+        groundAt = cell;
+        // Retain the overlap when stepping across a boundary. A cell
+        // outside this square is beyond the fade in vs_world.sc.
+        constexpr int kReach = 3;
+        std::erase_if(patches, [&](const auto& item) {
+            return std::abs(item.first.first - cell.x) > kReach ||
+                   std::abs(item.first.second - cell.y) > kReach;
+        });
+        for (int y = cell.y - kReach; y <= cell.y + kReach; ++y) {
+            for (int x = cell.x - kReach; x <= cell.x + kReach; ++x) {
+                auto [it, added] = patches.try_emplace(std::pair{x, y});
+                if (added)
+                    it->second.build(ground.patch({x, y}), layout);
+            }
+        }
+    }
+
+    const Volume* volume(const assets::SpritePlacement& sprite, const data::SpriteFrameTable& frames,
+                         double seconds, const Picture& picture) {
+        using Kind = assets::SpritePlacement::Kind;
+        if (!models3D || sprite.modelled || sprite.kind == Kind::Mark || sprite.size <= 0 ||
+            picture.fallingWater) {
+            return nullptr;
+        }
+        const Vec3 separation = sprite.position - eye;
+        constexpr float kNear = 6400.0f;
+        if (glm::dot(separation, separation) > kNear * kNear) {
+            return nullptr;
+        }
+        const bool actor = sprite.kind == Kind::Monster && sprite.poses[0].has_value();
+        if (actor && (!bgfx::isValid(skin) || picture.replacement ||
+                      (!uniformBones && palettes.size() >= boneCapacity && !transforms.contains(&sprite)))) {
+            return nullptr;
+        }
+        const auto first = actor ? *sprite.poses[0] : sprite.firstFrame;
+        const auto group = frames.group(first);
+        if (group.empty()) {
+            return nullptr;
+        }
+        const auto units =
+            static_cast<i64>(std::floor(sprite.seconds.value_or(seconds) * assets::kFrameTimeUnitsPerSecond));
+        const auto pose = actor ? 0 : data::frameAt(group, units);
+        const auto& frame = group[pose];
+        const bool effect = frame.luminous() || sprite.lightRadius > 0 ||
+                            (sprite.kind == Kind::Decoration && frame.singleImage() && group.size() > 1);
+        if ((!actor && effect && !picture.fixture) || frame.scale <= 0 ||
+            (sprite.kind == Kind::Object && frame.centred())) {
+            return nullptr;
+        }
+        // The description is common to the placements of a decoration
+        // group. Resolve it once, outside the per-pass draw loops.
+        Decoration decoration;
+        if (sprite.kind == Kind::Decoration) {
+            auto [entry, added] = decorations.try_emplace(sprite.firstFrame);
+            if (added)
+                entry->second = decorationKind(sprite);
+            decoration = entry->second;
+        }
+        const auto plant = decoration.plant;
+        constexpr u32 kVariants = 4;
+        const auto body = actor && art ? art->body(first) : assets::Body::Upright;
+        const bool resident = body == assets::Body::Skirt || body == assets::Body::Human;
+        const u32 variant = resident       ? sprite.face % assets::kFaceCount
+                            : actor && art ? art->variant(first) % assets::kFaceCount
+                            : plant        ? static_cast<u32>(sprite.decoration % kVariants)
+                                           : 0;
+        constexpr float kFullCrown = 2580.0f;
+        const bool distant =
+            plant == assets::Plant::Tree && glm::dot(separation, separation) > kFullCrown * kFullCrown;
+        auto detail = distant ? assets::ActorDetail::Far : assets::ActorDetail::Close;
+        if (actor) {
+            auto [height, added] = restHeights.try_emplace(first);
+            if (added) {
+                const auto& rest = this->picture(frame.view(0).sprite, frame.paletteId);
+                height->second = rest.drawn.y * static_cast<float>(frame.scale) / 65536.0f;
+            }
+            const float distance = std::max(1.0f, glm::length(separation));
+            detail = assets::actorDetail(height->second * sprite.size * focalLength / distance);
+        }
+        // Another resident with this identity may be present in the same
+        // frame. Never update their hands when the speaker opens a fist.
+        const bool fingers = resident && sprite.monster == focus.monster && focus.gestureSeconds >= 0 &&
+                             focus.hands != ActorFocus::Hands::Palms;
+        if (fingers)
+            detail = assets::ActorDetail::Close;
+        // Two bits for detail, one for rigging, twenty for identity and
+        // one for the speaker's hands. The group determines the costume.
+        static_assert(assets::kFaceCount <= (1u << 20));
+        const auto key = (static_cast<u64>(first + pose) << 24) | (static_cast<u64>(fingers) << 23) |
+                         (static_cast<u64>(variant) << 3) | (static_cast<u64>(detail) << 1) | (actor ? 1 : 0);
+        auto [it, fresh] = volumes.try_emplace(key);
+        auto& model = it->second;
+        if (fresh) {
+            assets::SpriteViews views;
+            const int count = frame.singleImage() ? 1 : 5;
+            for (int i = 0; i < count; ++i) {
+                const auto direction = frame.view(i);
+                auto view = loadSprite(direction.sprite, frame.paletteId);
+                // A painted replacement or a water effect stays as authored.
+                if (view.size.x > 0 || view.fallingWater) {
+                    return nullptr;
+                }
+                if (direction.mirrored) {
+                    auto& image = view.image;
+                    for (u32 y = 0; y < image.height(); ++y) {
+                        for (u32 x = 0; x < image.width() / 2; ++x) {
+                            std::swap(image.at(x, y), image.at(image.width() - 1 - x, y));
+                        }
+                    }
+                }
+                views[i] = std::move(view.image);
+            }
+            model.plant = plant.has_value();
+            if (actor) {
+                const auto outfit = art ? art->costume(first) : assets::Costume{};
+                auto bound = assets::bindActor(views, body, variant, art, outfit);
+                if (!bound.skin.empty()) {
+                    assets::reduceActor(bound, detail);
+                    model.rig = bound.rig;
+                    model.restScale = static_cast<float>(frame.scale) / 65536.0f;
+                    if (fingers)
+                        model.upload(bound.surface, layout, true, bound.skin, bound.fingers);
+                    else
+                        model.upload(bound.surface, layout, true, bound.skin);
+                }
+            } else if (plant) {
+                model.upload(assets::plantVolume(views.front(), *plant, variant, distant), layout, true);
+            } else if (decoration.cask) {
+                model.upload(assets::caskVolume(views.front()), layout, true);
+            } else {
+                model.upload(assets::spriteVolume(views), layout);
+            }
+            volumeBytes += model.bytes;
+        }
+        model.lastFrame = frameNumber;
+        return model.valid() ? &model : nullptr;
+    }
+
+    std::unordered_map<std::size_t, Decoration> decorations;
 
     const Picture& picture(const std::string& sprite, int paletteId) {
         auto [it, fresh] = pictures.try_emplace(std::format("{}#{}", sprite, paletteId));
@@ -120,6 +681,8 @@ struct SpriteBillboards::State {
                 it->second.size = IVec2(static_cast<int>(image.width()), static_cast<int>(image.height()));
                 it->second.drawn = Vec2(loaded.size.x > 0 ? loaded.size : it->second.size);
                 it->second.fallingWater = loaded.fallingWater;
+                it->second.fixture = loaded.fixture;
+                it->second.replacement = loaded.size.x > 0;
                 // One byte a pixel, filled at once (a vector<bool> pushed bit by bit
                 // took a third of a second for a tree in a debug build).
                 const auto& pixels = image.pixels();
@@ -134,7 +697,8 @@ struct SpriteBillboards::State {
 
 SpriteBillboards::SpriteBillboards(std::unique_ptr<State> state) : m_state(std::move(state)) {}
 
-core::Result<std::unique_ptr<SpriteBillboards>> SpriteBillboards::create(SpriteLoader loadSprite) {
+core::Result<std::unique_ptr<SpriteBillboards>> SpriteBillboards::create(SpriteLoader loadSprite,
+                                                                         const assets::ResidentArt* art) {
     auto program = loadProgram(shaders::kShader_vs_world, shaders::kShader_fs_world);
     if (!program) {
         return program.error();
@@ -144,8 +708,25 @@ core::Result<std::unique_ptr<SpriteBillboards>> SpriteBillboards::create(SpriteL
         bgfx::destroy(program.value());
         return outline.error();
     }
+    auto fountain = loadProgram(shaders::kShader_vs_world, shaders::kShader_fs_world_fountain);
+    if (!fountain) {
+        bgfx::destroy(outline.value());
+        bgfx::destroy(program.value());
+        return fountain.error();
+    }
     auto state = std::make_unique<State>();
+    state->fountain = fountain.value();
     state->loadSprite = std::move(loadSprite);
+    state->art = art;
+    auto skin = loadProgram(shaders::kShader_vs_skin, shaders::kShader_fs_world);
+    if (skin) {
+        state->skin = skin.value();
+        state->boneSampler = bgfx::createUniform("s_bones", bgfx::UniformType::Sampler);
+        state->boneRow = bgfx::createUniform("u_boneRow", bgfx::UniformType::Vec4);
+    } else {
+        core::logger("render")->warn("Using actor billboards: {} ({})", skin.error().message,
+                                     skin.error().context);
+    }
     state->program = program.value();
     state->outline = outline.value();
     state->outlineStep = bgfx::createUniform("u_step", bgfx::UniformType::Vec4);
@@ -176,7 +757,60 @@ SpriteBillboards::~SpriteBillboards() {
     bgfx::destroy(m_state->sampler);
     bgfx::destroy(m_state->outlineStep);
     bgfx::destroy(m_state->outline);
+    if (bgfx::isValid(m_state->bones)) {
+        bgfx::destroy(m_state->bones);
+    }
+    if (bgfx::isValid(m_state->skin)) {
+        bgfx::destroy(m_state->boneSampler);
+        bgfx::destroy(m_state->boneRow);
+        bgfx::destroy(m_state->skin);
+    }
     bgfx::destroy(m_state->program);
+    bgfx::destroy(m_state->fountain);
+}
+
+void SpriteBillboards::addGround(const assets::MeshBatch& batch, const core::Image& tile) {
+    m_state->ground.add(batch, tile);
+}
+
+void SpriteBillboards::beginFrame(const Camera& camera, IVec2 viewport, bool models3D, bool culling,
+                                  const assets::Atmosphere& air, const ActorFocus& focus) {
+    auto& state = *m_state;
+    state.air = air;
+    // A replacement view starts with the same speaker's existing history.
+    const bool changed = state.frameNumber != 0 && state.focus.monster != focus.monster;
+    state.focus = focus;
+    state.drops = {};
+    state.drops.back() = focus.counterDrop;
+    if (!state.focus.track)
+        state.focus.track = &state.localAttention;
+    if (!models3D || changed)
+        *state.focus.track = {};
+    state.focus.track->expire(focus.to.mode, focus.seconds);
+    state.eye = camera.position;
+    state.models3D = models3D;
+    state.culling = culling;
+    ++state.frameNumber;
+    state.transforms.clear();
+    state.palettes.clear();
+    state.bonesPrepared = false;
+    const auto height = static_cast<float>(std::max(1, viewport.y));
+    state.aspect = static_cast<float>(viewport.x) / height;
+    state.focalLength = 0.5f * height / std::tan(0.5f * camera.fieldOfView);
+    state.updateGround(assets::GroundCover::cell(camera.position));
+    // Keep recent poses warm. Reclaim older ones between frames, never
+    // between the shadow, reflection and visible passes.
+    constexpr std::size_t kBudget = 96 * 1024 * 1024;
+    if (state.volumeBytes > kBudget || (!models3D && !state.volumes.empty())) {
+        std::erase_if(state.volumes, [&](const auto& entry) {
+            const auto& model = entry.second;
+            if (models3D && model.lastFrame + 2 >= state.frameNumber) {
+                return false;
+            }
+            state.volumeBytes -= model.bytes;
+            return true;
+        });
+    }
 }
 
 void SpriteBillboards::draw(const Camera& camera, std::span<const assets::SpritePlacement> sprites,
@@ -184,11 +818,17 @@ void SpriteBillboards::draw(const Camera& camera, std::span<const assets::Sprite
                             const std::vector<bool>& sectors, const IndoorLighting& lighting,
                             bool reflection) {
     m_state->drawn = 0;
+    m_state->drawnVolumes = 0;
+    m_state->drawnActors = 0;
     m_state->last.clear();
+    m_state->prepareBones(sprites);
     // Upright, turned to the camera around the world z axis.
     Vec3 right = camera.right();
     right.z = 0.0f;
     if (glm::length(right) < 1e-4f) {
+        if (!reflection) {
+            m_state->uploadBones();
+        }
         return;
     }
     right = glm::normalize(right);
@@ -196,6 +836,39 @@ void SpriteBillboards::draw(const Camera& camera, std::span<const assets::Sprite
 
     constexpr u64 kState = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z |
                            BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_MSAA;
+    const auto submitMesh = [&](const Volume& model, std::array<float, 4> params, u64 state) {
+        bgfx::setTexture(0, m_state->sampler, bgfx::TextureHandle{model.texture.handle()});
+        m_state->modelLighting.set(lighting);
+        bgfx::setUniform(m_state->color, kWhite.data());
+        bgfx::setUniform(m_state->uvOffset, params.data());
+        bgfx::setState(state);
+        render::submit(reflection ? kReflectionView : kWorldView,
+                       model.rig ? m_state->skin : m_state->program);
+    };
+    const Frustum viewVolume(camera, m_state->aspect);
+    if (!m_state->patches.empty()) {
+        for (const auto& [cell, ground] : m_state->patches) {
+            if (!ground.mesh.valid())
+                continue;
+            const float radius = ground.radius;
+            // Outside the shader's last visible ring, even on a turn.
+            if (glm::length(Vec2(ground.centre - m_state->eye)) > 1490.0f + radius)
+                continue;
+            if (!viewVolume.intersects(ground.centre, radius))
+                continue;
+            ground.mesh.bind(Vec3(0), 0, 1);
+            submitMesh(ground.mesh, {m_state->eye.x, m_state->eye.y, 0, -2}, kState);
+        }
+    }
+    struct Transparent {
+        float depth;
+        const Volume* model;
+        const assets::SpritePlacement* sprite;
+        Vec3 base;
+        float scale;
+        std::array<float, 4> params;
+    };
+    std::vector<Transparent> translucent;
     for (std::size_t index = 0; index < sprites.size(); ++index) {
         const auto& sprite = sprites[index];
         if (!sectors.empty() && sprite.sector != 0 &&
@@ -240,6 +913,48 @@ void SpriteBillboards::draw(const Camera& camera, std::span<const assets::Sprite
         if (sprite.modelled) {
             continue;
         }
+        if (const auto* model = m_state->volume(sprite, frames, seconds, picture)) {
+            if (m_state->culling && !viewVolume.intersects(base, model->reach(image.scale, sprite.size)))
+                continue;
+            // Match the listed lights in frameData. Zero accepts any sector.
+            const float sector = sprite.sector == 0 ? 0.0f : static_cast<float>(sprite.sector) + 1.0f;
+            const auto veil = lighting.modern ? veilOf(*model) : Veil::Solid;
+            if (veil == Veil::Solid) {
+                m_state->bind(*model, sprite, base, image.scale, frames, seconds);
+                // Skinned draws reserve positive u_uvOffset.z for veils.
+                // Its negative sign marks only the host of a room visit.
+                const bool host = model->rig && lighting.modern && lighting.room.active &&
+                                  !lighting.daylight.on && lighting.uniformDarkness < 0 &&
+                                  sprite.kind == assets::SpritePlacement::Kind::Monster &&
+                                  sprite.monster == m_state->focus.monster;
+                submitMesh(*model,
+                           {sprite.darkness, sector, host ? -1.0f : 0.0f,
+                            model->rig     ? -0.75f
+                            : model->plant ? -1.25f
+                                           : -1.0f},
+                           kState);
+            } else {
+                const auto phase = std::sin(static_cast<float>(std::fmod(seconds, 3600.0)) * 2.7f +
+                                            static_cast<float>(sprite.monster) * 1.7f);
+                const auto kind = static_cast<float>(veil) + 0.24f + 0.22f * phase;
+                translucent.push_back({glm::dot(base - camera.position, camera.forward()),
+                                       model,
+                                       &sprite,
+                                       base,
+                                       image.scale,
+                                       {sprite.darkness, sector, kind, -0.75f}});
+            }
+            if (model->rig)
+                ++m_state->drawnActors;
+            ++m_state->drawnVolumes;
+            ++m_state->drawn;
+            continue;
+        }
+        // Retain the board above for picking and the automap, even when
+        // this camera (including a reflected one) cannot see its pixels.
+        const auto middle = base + up * (0.5f * height);
+        if (m_state->culling && !viewVolume.intersects(middle, 0.5f * glm::length(Vec2(width, height))))
+            continue;
         const float u0 = image.mirrored ? 1.0f : 0.0f;
         const float u1 = 1.0f - u0;
 
@@ -265,7 +980,6 @@ void SpriteBillboards::draw(const Camera& camera, std::span<const assets::Sprite
         Vec4 shade(1.0f);
         Vec4 firePoint(0.0f);
         if (lighting.enabled && !image.luminous) {
-            const Vec3 middle = base + (up * (height * 0.5f));
             const float depth = glm::dot(middle - camera.position, camera.forward());
             if (lighting.daylight.on) {
                 constexpr float kDark = 31.0f;
@@ -293,10 +1007,12 @@ void SpriteBillboards::draw(const Camera& camera, std::span<const assets::Sprite
             firePoint = Vec4(middle, std::max(width, height));
         }
         m_state->lighting.set({.enabled = false,
+                               .modern = lighting.modern,
                                .lights = {},
                                .fires = lighting.fires,
                                .fireShadows = lighting.fireShadows,
                                .firePoint = firePoint,
+                               .uniformDarkness = lighting.uniformDarkness,
                                .fog = lighting.fog,
                                .fogEdge = lighting.fogEdge,
                                .mist = lighting.mist,
@@ -317,8 +1033,35 @@ void SpriteBillboards::draw(const Camera& camera, std::span<const assets::Sprite
         constexpr std::array<float, 4> kNoOffset{};
         bgfx::setUniform(m_state->uvOffset, kNoOffset.data());
         bgfx::setState(kState);
-        render::submit(reflection ? kReflectionView : kWorldView, m_state->program);
+        const bool fountain = picture.fallingWater && lighting.enabled && lighting.daylight.on;
+        render::submit(reflection ? kReflectionView : kWorldView,
+                       fountain ? m_state->fountain : m_state->program);
         ++m_state->drawn;
+    }
+    // The world and its reflection use sequential views. For each translucent
+    // body blend just the visible shell, even where layers of cloth overlap.
+    std::ranges::stable_sort(translucent, std::greater{}, &Transparent::depth);
+    for (const auto& item : translucent) {
+        const auto pass = [&](u64 state) {
+            m_state->bind(*item.model, *item.sprite, item.base, item.scale, frames, seconds);
+            submitMesh(*item.model, item.params, state | BGFX_STATE_MSAA);
+        };
+        pass(BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS);
+        pass(BGFX_STATE_WRITE_RGB | BGFX_STATE_DEPTH_TEST_EQUAL | BGFX_STATE_BLEND_ALPHA);
+    }
+    if (!reflection) {
+        m_state->uploadBones();
+        // Wait for the final hand pose. Submit the particles once,
+        // after opaque geometry, never in a shadow view.
+        if (std::ranges::any_of(m_state->drops, [](const auto& drop) { return drop.radius > 0; })) {
+            if (!m_state->triedWater) {
+                m_state->triedWater = true;
+                if (auto pass = PrecipitationPass::create())
+                    m_state->water = std::move(pass).value();
+            }
+            if (m_state->water)
+                m_state->water->draw(camera, m_state->drops, m_state->air);
+        }
     }
 }
 
@@ -373,6 +1116,7 @@ void SpriteBillboards::drawShadows(const ShadowMap& shadows,
                                    const std::array<ShadowCascade, kShadowCascades>& cascades,
                                    std::span<const assets::SpritePlacement> sprites,
                                    const data::SpriteFrameTable& frames, double seconds, Vec3 towardsLight) {
+    m_state->prepareBones(sprites);
     // Upright, across the light's way over the ground; with the light
     // straight above, any way.
     Vec3 right(-towardsLight.y, towardsLight.x, 0.0f);
@@ -400,31 +1144,40 @@ void SpriteBillboards::drawShadows(const ShadowMap& shadows,
         const float height = picture.drawn.y * image.scale * sprite.size;
         const bool centred = image.centred && sprite.kind == assets::SpritePlacement::Kind::Object;
         const Vec3 base = centred ? sprite.position - (up * (height * 0.5f)) : sprite.position;
-        const Vec3 left = base - (right * (width * 0.5f));
-        const Vec3 rightEdge = base + (right * (width * 0.5f));
-        const float u0 = image.mirrored ? 1.0f : 0.0f;
-        const float u1 = 1.0f - u0;
+        const auto* model = m_state->volume(sprite, frames, seconds, picture);
+        if (model && (veilOf(*model) == Veil::Spirit || veilOf(*model) == Veil::Flame))
+            continue;
         bgfx::TransientVertexBuffer vertices{};
-        bgfx::allocTransientVertexBuffer(&vertices, 4, m_state->layout);
-        auto* v = reinterpret_cast<Vertex*>(vertices.data);
-        const auto corner = [](Vec3 p, float u, float tv) {
-            return Vertex{.x = p.x, .y = p.y, .z = p.z, .u = u, .v = tv, .darkness = 0.0f};
-        };
-        v[0] = corner(left, u0, 1.0f);
-        v[1] = corner(rightEdge, u1, 1.0f);
-        v[2] = corner(rightEdge + (up * height), u1, 0.0f);
-        v[3] = corner(left + (up * height), u0, 0.0f);
-        // Into the squares it may cast into: near enough to their middle.
-        const float size = std::max(width, height);
+        if (!model) {
+            const Vec3 left = base - (right * (width * 0.5f));
+            const Vec3 rightEdge = base + (right * (width * 0.5f));
+            const float u0 = image.mirrored ? 1.0f : 0.0f;
+            const float u1 = 1.0f - u0;
+            bgfx::allocTransientVertexBuffer(&vertices, 4, m_state->layout);
+            auto* v = reinterpret_cast<Vertex*>(vertices.data);
+            const auto corner = [](Vec3 p, float u, float tv) {
+                return Vertex{.x = p.x, .y = p.y, .z = p.z, .u = u, .v = tv, .darkness = 0.0f};
+            };
+            v[0] = corner(left, u0, 1.0f);
+            v[1] = corner(rightEdge, u1, 1.0f);
+            v[2] = corner(rightEdge + (up * height), u1, 0.0f);
+            v[3] = corner(left + (up * height), u0, 0.0f);
+        }
+        const auto centre = model ? base : base + up * (0.5f * height);
+        const float radius =
+            model ? model->reach(image.scale, sprite.size) : 0.5f * glm::length(Vec2(width, height));
         for (std::size_t cascade = 0; cascade < kShadowCascades; ++cascade) {
-            const Vec3 off = sprite.position - cascades[cascade].centre;
-            const float reach = (kShadowReach[cascade] * 1.5f) + (size * 4.0f);
-            if ((off.x * off.x) + (off.y * off.y) > reach * reach) {
+            if (!cascades[cascade].intersects(centre, radius)) {
                 continue;
             }
-            bgfx::setVertexBuffer(0, &vertices);
-            bgfx::setIndexBuffer(m_state->quad);
-            shadows.submit(cascade, texture.handle());
+            if (model) {
+                m_state->bind(*model, sprite, base, image.scale, frames, seconds);
+                shadows.submit(cascade, model->texture.handle(), model->rig.has_value());
+            } else {
+                bgfx::setVertexBuffer(0, &vertices);
+                bgfx::setIndexBuffer(m_state->quad);
+                shadows.submit(cascade, texture.handle());
+            }
         }
     }
 }
@@ -432,6 +1185,7 @@ void SpriteBillboards::drawShadows(const ShadowMap& shadows,
 void SpriteBillboards::drawFireShadows(const FireShadows& shadows,
                                        std::span<const assets::SpritePlacement> sprites,
                                        const data::SpriteFrameTable& frames, double seconds) {
+    m_state->prepareBones(sprites);
     const Vec3 up(0.0f, 0.0f, 1.0f);
     for (std::size_t fire = 0; fire < shadows.count(); ++fire) {
         const auto& light = shadows.light(fire);
@@ -461,6 +1215,15 @@ void SpriteBillboards::drawFireShadows(const FireShadows& shadows,
             const float height = picture.drawn.y * image.scale * sprite.size;
             const bool centred = image.centred && sprite.kind == assets::SpritePlacement::Kind::Object;
             const Vec3 base = centred ? sprite.position - (up * (height * 0.5f)) : sprite.position;
+            if (const auto* model = m_state->volume(sprite, frames, seconds, picture)) {
+                if (veilOf(*model) == Veil::Spirit || veilOf(*model) == Veil::Flame)
+                    continue;
+                for (std::size_t side = 0; side < kFireShadowSides; ++side) {
+                    m_state->bind(*model, sprite, base, image.scale, frames, seconds);
+                    shadows.submit(fire, side, model->texture.handle(), model->rig.has_value());
+                }
+                continue;
+            }
             const Vec3 left = base - (right * (width * 0.5f));
             const Vec3 rightEdge = base + (right * (width * 0.5f));
             const float u0 = image.mirrored ? 1.0f : 0.0f;
@@ -499,6 +1262,14 @@ std::vector<SpriteBillboards::Board> SpriteBillboards::boards() const {
 
 std::size_t SpriteBillboards::drawnSprites() const {
     return m_state->drawn;
+}
+
+std::size_t SpriteBillboards::drawnActors() const {
+    return m_state->drawnActors;
+}
+
+std::size_t SpriteBillboards::drawnVolumes() const {
+    return m_state->drawnVolumes;
 }
 
 void SpriteBillboards::preload(std::span<const assets::SpritePlacement> sprites,

@@ -3,6 +3,8 @@ find_package(nlohmann_json REQUIRED CONFIG)
 mm6r_add_module(game
     SOURCES
         aim.cpp
+        building.cpp
+        exposure.cpp
         collision.cpp
         doors.cpp
         event_timers.cpp
@@ -24,6 +26,8 @@ mm6r_add_module(game
         party_motion.cpp
         save_file.cpp
         saved_world.cpp
+        settlement.cpp
+        story.cpp
         way_search.cpp
         world.cpp
     DEPS

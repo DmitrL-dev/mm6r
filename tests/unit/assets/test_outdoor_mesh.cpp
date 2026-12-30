@@ -141,6 +141,25 @@ TEST_CASE("buildOutdoorMesh makes a textured quad per cell and the model faces")
     CHECK(mesh.invisibleTriangles.size() == 3); // the trigger, kept apart
 }
 
+TEST_CASE("buildOutdoorMesh tracks active clickable faces within a shared texture batch") {
+    auto map = sampleMap();
+    auto& faces = map.models.front().faces;
+    auto panel = faces.front();
+    panel.attributes = mm6r::data::OdmFace::kClickable;
+    faces.push_back(panel); // no event
+    panel.event = 7;
+    faces.push_back(panel);
+    panel.attributes |= mm6r::data::OdmFace::kInvisible;
+    faces.push_back(panel);
+    const auto mesh = buildOutdoorMesh(map, tiles(), sizes);
+    REQUIRE(mesh.batches.size() == 2);
+    CHECK(mesh.batches[0].clickableFaces.empty());
+    const auto& batch = mesh.batches[1];
+    REQUIRE(batch.vertices.size() == 9);
+    REQUIRE(batch.clickableFaces.size() == 1);
+    CHECK(batch.clickableFaces.front() == 6);
+}
+
 TEST_CASE("buildOutdoorMesh keeps a cell of land to its tile where the next cell has another") {
     auto map = sampleMap();
     map.models.clear();

@@ -16,6 +16,8 @@
 
 namespace mm6r::render {
 
+class Camera;
+
 // The graphics APIs mm6r draws with.
 enum class GraphicsApi { Any, Direct3D12, Direct3D11, Vulkan, OpenGL, Metal };
 
@@ -89,6 +91,9 @@ public:
 
     // Starts a frame cleared to `rgba` (0xRRGGBBAA); layers draw after it.
     void beginFrame(u32 rgba) const;
+    // After beginFrame and before drawing the map. Returns false if the
+    // device cannot render to the additional colour and depth targets.
+    [[nodiscard]] static bool enhanceWorld(const Camera& camera, bool outdoors);
     // Submits the frame.
     static void endFrame();
 

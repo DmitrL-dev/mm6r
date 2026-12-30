@@ -1,22 +1,25 @@
 #include "mm6r/render/map_view.h"
 
 #include "mm6r/assets/fire_sprites.h"
-#include "mm6r/assets/made_images.h"
 #include "mm6r/assets/model.h"
 #include "mm6r/assets/outdoor_lighting.h"
 #include "mm6r/assets/outdoor_mesh.h"
+#include "mm6r/assets/surface.h"
 #include "mm6r/assets/texture_flow.h"
 #include "mm6r/assets/water_sprites.h"
+#include "mm6r/assets/waystation.h"
 #include "mm6r/core/log.h"
 #include "mm6r/data/dlv.h"
 #include "mm6r/data/odm.h"
 #include "mm6r/render/portal_visibility.h"
+#include "mm6r/render/renderer.h"
 #include "mm6r/render/shadow_cascades.h"
 
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <filesystem>
@@ -97,42 +100,78 @@ namespace {
 // Decodes each texture of a map once, for both its size and its levels.
 class TextureCache {
 public:
+    const assets::ArchitectureArt& architecture() const { return m_catalog.architecture(); }
     explicit TextureCache(const assets::AssetCatalog& catalog) : m_catalog(catalog) {}
 
     const std::vector<core::Image>& levels(std::string_view texture, bool colorKey = false) {
-        auto [it, fresh] = m_textures.try_emplace({std::string(texture), colorKey});
-        if (fresh) {
-            it->second = m_catalog.textureLevels(texture, colorKey);
-        }
-        return it->second;
+        return load(texture, colorKey).levels;
+    }
+
+    [[nodiscard]] std::vector<std::array<Vec3, 3>>
+    addOutdoorArchitecture(assets::WorldMesh& mesh, std::vector<std::array<Vec3, 3>>& roofs) {
+        const auto& art = architecture();
+        const auto hasWindow = [&](std::string_view texture) {
+            if (art.street.width() < 32 || art.street.height() < 32 || art.detail.width() < 32 ||
+                art.detail.height() < 32) {
+                return false;
+            }
+            std::string key(texture);
+            std::ranges::transform(key, key.begin(),
+                                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            const auto finish = art.finishes.find(key);
+            if (finish == art.finishes.end() || finish->second != assets::StreetFinish::Window) {
+                return false;
+            }
+            // An art-pack replacement or a transparent pane keeps its own
+            // design. Its openings need not align with streetMap's windows.
+            const auto& images = levels(texture);
+            return images.size() > 1 && !images.front().empty() &&
+                   std::max(images.front().width(), images.front().height()) <= 256 &&
+                   std::ranges::all_of(images.front().pixels(), [](auto p) { return p.a == 255; });
+        };
+        roofs.clear();
+        std::vector<std::array<Vec3, 3>> canopies;
+        assets::addArchitecture(mesh, {}, hasWindow, &roofs, &canopies);
+        return canopies;
     }
 
     // A picture of our own (a model's) under `texture`, its levels made.
     void put(std::string_view texture, core::Image picture) {
+        const IVec2 size(static_cast<int>(picture.width()), static_cast<int>(picture.height()));
         std::vector<core::Image> levels;
         levels.push_back(std::move(picture));
         while (levels.back().width() > 1 || levels.back().height() > 1) {
             levels.push_back(core::downsample(levels.back()));
         }
-        m_textures.insert_or_assign({std::string(texture), false}, std::move(levels));
+        m_textures.insert_or_assign({std::string(texture), false},
+                                    assets::AssetCatalog::WorldTexture{size, std::move(levels)});
     }
 
     std::optional<IVec2> size(std::string_view texture) {
-        const auto& l = levels(texture);
-        if (l.empty()) {
+        const auto& entry = load(texture, false);
+        if (entry.levels.empty()) {
             return std::nullopt;
         }
-        return IVec2(static_cast<int>(l[0].width()), static_cast<int>(l[0].height()));
+        return entry.size;
     }
 
 private:
+    const assets::AssetCatalog::WorldTexture& load(std::string_view texture, bool colorKey) {
+        auto [it, fresh] = m_textures.try_emplace({std::string(texture), colorKey});
+        if (fresh) {
+            it->second = m_catalog.worldTexture(texture, colorKey);
+        }
+        return it->second;
+    }
+
     const assets::AssetCatalog& m_catalog;
-    std::map<std::pair<std::string, bool>, std::vector<core::Image>> m_textures;
+    std::map<std::pair<std::string, bool>, assets::AssetCatalog::WorldTexture> m_textures;
 };
 
 core::Result<std::unique_ptr<IndoorScene>> createScene(const assets::WorldMesh& mesh, TextureCache& cache) {
     return IndoorScene::create(
-        mesh, [&cache](std::string_view texture, bool colorKey) { return cache.levels(texture, colorKey); });
+        mesh, [&cache](std::string_view texture, bool colorKey) { return cache.levels(texture, colorKey); },
+        cache.architecture());
 }
 
 // `surf`: the pictures whose surf is taken out, with their groups' pictures
@@ -151,67 +190,67 @@ core::Result<std::unique_ptr<SpriteBillboards>> createBillboards(const assets::A
                                                                  const GroupPictures* falling = nullptr,
                                                                  const GroupPictures* flames = nullptr,
                                                                  const SteadyFlames* steady = nullptr) {
-    return SpriteBillboards::create([&catalog, surf, falling, flames, steady](std::string_view sprite,
-                                                                              int paletteId) {
-        auto image = catalog.sprite(sprite, paletteId);
-        SpriteBillboards::SpritePicture picture{.image = image ? std::move(image).value() : core::Image{}};
-        // The group's pictures of `sprite`, if `pictures` names it.
-        const auto group = [&](const GroupPictures* pictures) {
-            std::vector<core::Image> out;
-            if (pictures == nullptr || picture.image.empty()) {
-                return out;
-            }
-            if (const auto found = pictures->find(sprite); found != pictures->end()) {
-                for (const auto& name : found->second) {
-                    if (auto frame = catalog.sprite(name, paletteId)) {
-                        out.push_back(std::move(frame).value());
+    return SpriteBillboards::create(
+        [&catalog, surf, falling, flames, steady](std::string_view sprite, int paletteId) {
+            auto image = catalog.sprite(sprite, paletteId);
+            SpriteBillboards::SpritePicture picture{.image =
+                                                        image ? std::move(image).value() : core::Image{}};
+            // The group's pictures of `sprite`, if `pictures` names it.
+            const auto group = [&](const GroupPictures* pictures) {
+                std::vector<core::Image> out;
+                if (pictures == nullptr || picture.image.empty()) {
+                    return out;
+                }
+                if (const auto found = pictures->find(sprite); found != pictures->end()) {
+                    for (const auto& name : found->second) {
+                        if (auto frame = catalog.sprite(name, paletteId)) {
+                            out.push_back(std::move(frame).value());
+                        }
                     }
                 }
+                return out;
+            };
+            if (const auto frames = group(surf); !frames.empty()) {
+                picture.image = assets::withoutSurf(picture.image, frames);
             }
-            return out;
-        };
-        if (const auto frames = group(surf); !frames.empty()) {
-            picture.image = assets::withoutSurf(picture.image, frames);
-        }
-        if (const auto frames = group(falling); !frames.empty()) {
-            picture.image = assets::withFallingWater(picture.image, frames);
-            picture.fallingWater = true;
-        }
-        if (const auto frames = group(flames); !frames.empty()) {
-            const auto found = steady != nullptr ? steady->find(sprite) : SteadyFlames::const_iterator{};
-            if (steady != nullptr && found != steady->end() && found->second->top) {
-                const auto& kind = *found->second;
-                const float middle = kind.x.value_or(static_cast<float>(picture.image.width()) / 2.0f);
-                auto steadyImage = assets::steadyWithoutFlame(frames, *kind.top);
-                // Under a pot: the pot and its tripod as each frame shows
-                // them, only the flame under it taken out, within the pile.
-                const float reach =
-                    kind.ceiling ? kind.spread.value_or(0.0f) / 2.0f : std::numeric_limits<float>::infinity();
-                picture.image = kind.ceiling ? assets::underPot(picture.image, steadyImage, *kind.ceiling,
-                                                                *kind.top, middle, reach)
-                                             : std::move(steadyImage);
-                if (kind.notch && kind.stick) {
-                    picture.image =
-                        assets::notchedTop(std::move(picture.image), *kind.top, *kind.notch, *kind.stick,
-                                           middle, kind.ceiling.value_or(0.0f), reach);
+            if (const auto frames = group(falling); !frames.empty()) {
+                picture.image = assets::withFallingWater(picture.image, frames);
+                picture.fallingWater = true;
+            }
+            if (const auto frames = group(flames); !frames.empty()) {
+                picture.fixture = true;
+                const auto found = steady != nullptr ? steady->find(sprite) : SteadyFlames::const_iterator{};
+                if (steady != nullptr && found != steady->end() && found->second->top) {
+                    const auto& kind = *found->second;
+                    const float middle = kind.x.value_or(static_cast<float>(picture.image.width()) / 2.0f);
+                    auto steadyImage = assets::steadyWithoutFlame(frames, *kind.top);
+                    // Under a pot: the pot and its tripod as each frame shows
+                    // them, only the flame under it taken out, within the pile.
+                    const float reach = kind.ceiling ? kind.spread.value_or(0.0f) / 2.0f
+                                                     : std::numeric_limits<float>::infinity();
+                    picture.image = kind.ceiling ? assets::underPot(picture.image, steadyImage, *kind.ceiling,
+                                                                    *kind.top, middle, reach)
+                                                 : std::move(steadyImage);
+                    if (kind.notch && kind.stick) {
+                        picture.image =
+                            assets::notchedTop(std::move(picture.image), *kind.top, *kind.notch, *kind.stick,
+                                               middle, kind.ceiling.value_or(0.0f), reach);
+                    }
+                } else {
+                    picture.image = assets::withoutFlame(picture.image, frames);
                 }
-            } else {
-                picture.image = assets::withoutFlame(picture.image, frames);
             }
-        }
-        // The art pack's picture in the original's place and size (07).
-        const auto* file = catalog.artPack().sprite(sprite);
-        if (file != nullptr && !picture.image.empty()) {
-            if (auto ours = assets::readPngFile(*file)) {
-                picture.size =
-                    IVec2(static_cast<int>(picture.image.width()), static_cast<int>(picture.image.height()));
-                picture.image = std::move(*ours);
-            } else {
-                core::logger("render")->warn("art pack: cannot read {}", file->string());
+            // The art pack's picture in the original's place and size (07).
+            if (!picture.image.empty()) {
+                if (auto ours = catalog.artPacks().sprite(sprite)) {
+                    picture.size = IVec2(static_cast<int>(picture.image.width()),
+                                         static_cast<int>(picture.image.height()));
+                    picture.image = std::move(*ours);
+                }
             }
-        }
-        return picture;
-    });
+            return picture;
+        },
+        &catalog.residents());
 }
 
 } // namespace
@@ -386,10 +425,28 @@ void MapViewLoad::addSprites() {
     }
 }
 
+void MapView::addEntrances(std::span<const std::array<Vec3, 3>> canopies) {
+    assets::addDoorPanels(m_mesh, m_panels);
+    if (!m_stations.empty()) {
+        assets::addDoorPanels(m_mesh, m_stations);
+        auto hulls = assets::addWaystations(m_mesh, m_stations);
+        m_roofs.insert(m_roofs.end(), hulls.begin(), hulls.end());
+    }
+    m_solidRoofs = m_roofs.size();
+    m_roofs.insert(m_roofs.end(), canopies.begin(), canopies.end());
+    assets::addStreetMarks(m_mesh, m_streetMarks);
+}
+
 std::unique_ptr<MapViewLoad> MapViewLoad::outdoor(const assets::AssetCatalog& catalog,
-                                                  const data::OutdoorMapFiles& map, float edge) {
+                                                  const data::OutdoorMapFiles& map, float edge,
+                                                  std::span<const assets::DoorPanel> panels,
+                                                  std::span<const assets::DoorPanel> stations,
+                                                  std::span<const assets::StreetMark> marks) {
     std::unique_ptr<MapViewLoad> load(new MapViewLoad(catalog));
     auto* view = load->m_view.get();
+    view->m_panels.assign(panels.begin(), panels.end());
+    view->m_stations.assign(stations.begin(), stations.end());
+    view->m_streetMarks.assign(marks.begin(), marks.end());
     constexpr float kTerrainHalf =
         static_cast<float>(data::kOdmCells) * static_cast<float>(data::kOdmCellSize) / 2.0f;
     view->m_fog = edge > 0.0f && edge < kTerrainHalf;
@@ -409,6 +466,7 @@ std::unique_ptr<MapViewLoad> MapViewLoad::outdoor(const assets::AssetCatalog& ca
         view->m_mesh = assets::buildOutdoorMesh(
             map.geometry, catalog.tiles(), [cache](std::string_view texture) { return cache->size(texture); },
             &catalog.textureFrames());
+        view->addEntrances(cache->addOutdoorArchitecture(view->m_mesh, view->m_roofs));
         // The art pack's models of decorations, lit and shaded as the world.
         std::ranges::move(*models, std::back_inserter(view->m_mesh.batches));
         models->clear();
@@ -465,6 +523,11 @@ std::unique_ptr<MapViewLoad> MapViewLoad::outdoor(const assets::AssetCatalog& ca
         view->m_low = Vec3(std::numeric_limits<float>::max());
         view->m_high = Vec3(std::numeric_limits<float>::lowest());
         for (const auto& batch : view->m_mesh.batches) {
+            // Keep the original shadow depth range in both modes. The
+            // mouldings fit inside the margin added by shadowCascades.
+            if (batch.texture == assets::kTrimTexture) {
+                continue;
+            }
             for (const auto& vertex : batch.vertices) {
                 const Vec3 at(vertex.x, vertex.y, vertex.z);
                 view->m_low = glm::min(view->m_low, at);
@@ -488,6 +551,20 @@ std::unique_ptr<MapViewLoad> MapViewLoad::outdoor(const assets::AssetCatalog& ca
     load->placeModels();
     view->m_drawList = view->m_sprites;
     load->addSprites();
+    load->m_work.add(1, [view, cache] {
+        if (view->m_billboards) {
+            for (const auto& batch : view->m_mesh.batches) {
+                if (!batch.terrain || batch.water || batch.colorKey) {
+                    continue;
+                }
+                const auto& levels = cache->levels(batch.texture);
+                if (!levels.empty()) {
+                    view->m_billboards->addGround(batch, levels.front());
+                }
+            }
+        }
+        return core::Result<void>{};
+    });
     return load;
 }
 
@@ -706,23 +783,18 @@ void MapViewLoad::lightFires() {
 }
 
 void MapViewLoad::placeModels() {
-    const auto& pack = m_catalog->artPack();
-    if (pack.empty()) {
+    const auto& packs = m_catalog->artPacks();
+    if (packs.empty()) {
         return;
     }
     std::map<std::filesystem::path, std::optional<assets::Model>> models;
-    for (auto& sprite : m_view->m_sprites) {
-        const auto* art =
-            sprite.kind == assets::SpritePlacement::Kind::Decoration ? pack.decoration(sprite.name) : nullptr;
-        if (art == nullptr) {
-            continue;
-        }
-        auto [found, fresh] = models.try_emplace(art->file);
+    const auto usable = [&models](const std::filesystem::path& file) {
+        auto [found, fresh] = models.try_emplace(file);
         if (fresh) {
-            std::ifstream in(art->file, std::ios::binary);
+            std::ifstream in(file, std::ios::binary);
             const std::vector<char> text((std::istreambuf_iterator<char>(in)),
                                          std::istreambuf_iterator<char>());
-            auto model = assets::parseGlb(std::as_bytes(std::span(text)), art->file.string());
+            auto model = assets::parseGlb(std::as_bytes(std::span(text)), file.string());
             if (model) {
                 found->second = std::move(model).value();
             } else {
@@ -730,7 +802,14 @@ void MapViewLoad::placeModels() {
                                              model.error().context);
             }
         }
-        if (!found->second) {
+        return found->second.has_value();
+    };
+    for (auto& sprite : m_view->m_sprites) {
+        if (sprite.kind != assets::SpritePlacement::Kind::Decoration) {
+            continue;
+        }
+        const auto* art = packs.decoration(sprite.name, usable);
+        if (art == nullptr) {
             continue;
         }
         // As tall as the sprite's picture seen from the front, unless the
@@ -742,9 +821,9 @@ void MapViewLoad::placeModels() {
                 height = static_cast<float>(picture.value().height()) * image.scale * sprite.size;
             }
         }
-        auto placed =
-            assets::placeModel(*found->second, std::format("art:decor/{}/{}", sprite.name, sprite.decoration),
-                               sprite.position, sprite.yaw + art->yaw, height);
+        auto placed = assets::placeModel(*models.at(art->file),
+                                         std::format("art:decor/{}/{}", sprite.name, sprite.decoration),
+                                         sprite.position, sprite.yaw + art->yaw, height);
         for (std::size_t i = 0; i < placed.batches.size(); ++i) {
             m_textures->cache.put(placed.batches[i].texture, std::move(placed.pictures[i]));
             m_modelBatches.push_back(std::move(placed.batches[i]));
@@ -754,7 +833,8 @@ void MapViewLoad::placeModels() {
 }
 
 std::unique_ptr<MapViewLoad> MapViewLoad::indoor(const assets::AssetCatalog& catalog,
-                                                 const data::IndoorMapFiles& map) {
+                                                 const data::IndoorMapFiles& map,
+                                                 std::optional<assets::FurnishingRoom> room) {
     std::unique_ptr<MapViewLoad> load(new MapViewLoad(catalog));
     auto* view = load->m_view.get();
     const auto named = assets::buildIndoorMesh(
@@ -763,7 +843,7 @@ std::unique_ptr<MapViewLoad> MapViewLoad::indoor(const assets::AssetCatalog& cat
     const auto textures = load->addTextures(meshTextures(named));
     auto* cache = &load->m_textures->cache;
     // The edge points found once (the most of a build).
-    load->m_work.add(meshWeight(named), [view, cache, &map, &catalog, points = named.edgePoints] {
+    load->m_work.add(meshWeight(named), [view, cache, &map, &catalog, points = named.edgePoints, room] {
         auto* sizes = &view->m_textureSizes;
         view->m_mesh = assets::buildIndoorMesh(
             map.geometry, data::startingVertexPositions(map.geometry, &map.state),
@@ -774,6 +854,11 @@ std::unique_ptr<MapViewLoad> MapViewLoad::indoor(const assets::AssetCatalog& cat
             },
             &catalog.textureFrames(), {}, &map.state, &points);
         assets::markStillWater(view->m_mesh, catalog.stillWater(), &map.geometry);
+        if (room) {
+            (void)assets::addFurnishings(view->m_mesh, *room);
+        } else {
+            assets::addArchitecture(view->m_mesh, map.state.doors);
+        }
         return core::Result<void>{};
     });
     load->m_work.add(textures, [view, cache] {
@@ -793,6 +878,23 @@ std::unique_ptr<MapViewLoad> MapViewLoad::indoor(const assets::AssetCatalog& cat
     view->m_monsterCount = map.state.monsters.size();
     view->m_lights = assets::indoorLights(geometry);
     load->lightFires();
+    if (room) {
+        for (const auto& flame : assets::furnishingFires(*room)) {
+            const bool hearth = flame.height > 20;
+            view->m_fireFeet.push_back(flame.base);
+            view->m_fires.push_back({.base = flame.base,
+                                     .head = hearth ? 24.0f : 2.2f,
+                                     .flame = flame.height,
+                                     .sector = 1,
+                                     .seed = static_cast<float>(view->m_fires.size()) * 7.31f,
+                                     .pileDepth = hearth ? 6.0f : 0.0f,
+                                     .pileWidth = hearth ? 61.0f : 0.0f,
+                                     .mouth = hearth ? 40.0f : 2.4f,
+                                     .pace = hearth ? 0.91f : 0.62f,
+                                     .light = hearth ? 540.0f : 214.0f,
+                                     .rag = hearth});
+        }
+    }
     view->m_drawList = view->m_sprites;
     const auto decorationLights = assets::spriteLights(view->m_sprites);
     view->m_lights.insert(view->m_lights.end(), decorationLights.begin(), decorationLights.end());
@@ -818,8 +920,9 @@ core::Result<std::unique_ptr<MapView>> MapView::createOutdoor(const assets::Asse
 }
 
 core::Result<std::unique_ptr<MapView>> MapView::createIndoor(const assets::AssetCatalog& catalog,
-                                                             const data::IndoorMapFiles& map) {
-    return loadAll(MapViewLoad::indoor(catalog, map));
+                                                             const data::IndoorMapFiles& map,
+                                                             std::optional<assets::FurnishingRoom> room) {
+    return loadAll(MapViewLoad::indoor(catalog, map, room));
 }
 
 void MapView::moveFaces(std::span<const Vec3> vertices, std::span<const std::size_t> faces,
@@ -849,9 +952,30 @@ std::optional<IVec2> MapView::sizeOf(std::string_view texture) {
 }
 
 void MapView::remakeScene() {
-    m_scene->remake(m_mesh, [this](std::string_view texture, bool colorKey) {
-        return m_catalog->textureLevels(texture, colorKey);
-    });
+    m_scene->remake(
+        m_mesh,
+        [this](std::string_view texture, bool colorKey) {
+            return m_catalog->worldTexture(texture, colorKey).levels;
+        },
+        m_catalog->architecture());
+}
+
+bool MapView::refreshClue(const assets::FurnishingRoom& room) {
+    if (!m_indoor || !m_scene)
+        return false;
+    const auto furniture =
+        std::ranges::find(m_mesh.batches, assets::kFurnishingsTexture, &assets::MeshBatch::texture);
+    if (furniture == m_mesh.batches.end())
+        return false;
+    assets::WorldMesh changed;
+    (void)assets::addFurnishings(changed, room);
+    if (changed.batches.size() != 1 || changed.batches.front().texture != furniture->texture)
+        return false;
+    // Folding cloth, breaking wax or removing a part can change the index
+    // count. A vertex-only update would leave the old topology on the GPU.
+    *furniture = std::move(changed.batches.front());
+    remakeScene();
+    return true;
 }
 
 void MapView::refreshIndoor(const data::IndoorMapFiles& map, std::span<const Vec3> vertices,
@@ -869,6 +993,7 @@ void MapView::refreshIndoor(const data::IndoorMapFiles& map, std::span<const Vec
         *m_indoor, vertices, [this](std::string_view texture) { return sizeOf(texture); },
         &m_catalog->textureFrames(), shifts, &map.state, same ? &m_mesh.edgePoints : nullptr);
     assets::markStillWater(m_mesh, m_catalog->stillWater(), &*m_indoor);
+    assets::addArchitecture(m_mesh, map.state.doors);
     remakeScene();
     m_lights = assets::indoorLights(map.geometry);
     const auto decorationLights = assets::spriteLights(m_sprites);
@@ -893,6 +1018,8 @@ void MapView::refreshOutdoor(const data::OutdoorMapFiles& map) {
     m_mesh = assets::buildOutdoorMesh(
         map.geometry, m_catalog->tiles(), [this](std::string_view texture) { return sizeOf(texture); },
         &m_catalog->textureFrames());
+    addEntrances(TextureCache(*m_catalog).addOutdoorArchitecture(m_mesh, m_roofs));
+    m_roofsVisible = false;
     remakeScene();
 }
 
@@ -972,13 +1099,24 @@ Vec3 nearestInBox(Vec3 point, const data::BlvBox& box) {
 
 void MapView::draw(const Camera& camera, IVec2 viewport, double seconds, float hour,
                    const MapViewOptions& options) {
+    const bool modern = options.modernGraphics && options.lighting && options.textured &&
+                        !options.wireframe && Renderer::enhanceWorld(camera, outdoor());
+    m_roofsVisible = modern && outdoor();
+    if (m_billboards) {
+        m_billboards->beginFrame(camera, viewport, options.models3D, options.culling,
+                                 modern && outdoor() ? options.sky.atmosphere : assets::Atmosphere{},
+                                 options.focus);
+    }
     if (m_background) {
         const float brightness = options.lighting ? outdoorBrightness(hour, options) : 1.0f;
-        m_background->draw(camera, viewport, seconds, options.sky, m_waterFlow, brightness,
+        auto sky = options.sky;
+        sky.modern = modern;
+        m_background->draw(camera, viewport, seconds, sky, m_waterFlow, brightness,
                            Vec4(assets::kFogColour, m_fog ? 1.0f : 0.0f), m_fogEdge, options.mist,
                            options.mistRange);
     }
     IndoorLighting light = lighting(hour, options);
+    light.modern = modern;
     // Our fires' lights for the frame, the nearest of the sectors seen.
     m_fireLights.clear();
     for (std::size_t index = 0; index < m_fires.size(); ++index) {
@@ -1073,7 +1211,7 @@ void MapView::draw(const Camera& camera, IVec2 viewport, double seconds, float h
             for (std::size_t fire = 0; fire < m_fireShadows->count(); ++fire) {
                 reach.push_back(m_fireShadows->light(fire).id - 1);
             }
-            m_scene->drawFireReach(*m_fireShadows, seconds, reach);
+            m_scene->drawFireReach(*m_fireShadows, seconds, reach, modern);
         }
         // Indoors each fire's sectors: those whose box its reach meets.
         std::vector<std::vector<bool>> near;
@@ -1086,7 +1224,7 @@ void MapView::draw(const Camera& camera, IVec2 viewport, double seconds, float h
             }
         }
         if (m_indoor) {
-            m_scene->drawFireShadows(*m_fireShadows, seconds, near);
+            m_scene->drawFireShadows(*m_fireShadows, seconds, near, modern);
         }
         if (options.sprites && m_billboards) {
             m_billboards->drawFireShadows(*m_fireShadows, m_drawList, m_catalog->frames(), seconds);
@@ -1094,6 +1232,16 @@ void MapView::draw(const Camera& camera, IVec2 viewport, double seconds, float h
         light.fireShadows = m_fireShadows->look();
     }
     light.sky = options.sky;
+    light.room = options.room;
+    if (modern && (!m_streetMarks.empty() || !m_stations.empty()) && options.sky.atmosphere.active) {
+        const auto& air = options.sky.atmosphere;
+        light.room.active = true;
+        light.room.clue = {options.sky.wet, air.frost, air.airflow.x, air.events.x};
+        // Outside a wagon, the direction relative to each individual pane
+        // is calculated from its normal. Lightning already lights the street.
+        light.room.outside = {air.weather.x, air.weather.y, air.airflow.x, air.sun.z};
+        light.room.glass = {options.sky.wet, air.frost, air.airflow.y, -1.0f};
+    }
     light.eye = camera.position;
     light.waterSeconds = waterSeconds(seconds);
     light.stillWater = m_indoor.has_value();
@@ -1158,7 +1306,7 @@ void MapView::draw(const Camera& camera, IVec2 viewport, double seconds, float h
         const auto cascades = shadowCascades(camera.position, camera.forward(), sun.direction, m_low, m_high,
                                              ShadowMap::kResolution, ShadowMap::homogeneousDepth());
         m_shadows->begin(cascades);
-        m_scene->drawShadows(*m_shadows, seconds);
+        m_scene->drawShadows(*m_shadows, seconds, modern);
         if (options.sprites && m_billboards) {
             m_billboards->drawShadows(*m_shadows, cascades, m_drawList, m_catalog->frames(), seconds,
                                       sun.direction);
@@ -1192,6 +1340,7 @@ void MapView::draw(const Camera& camera, IVec2 viewport, double seconds, float h
             mirrored.position.z = (2.0f * kWaterLevel) - camera.position.z;
             mirrored.pitch = -camera.pitch;
             IndoorLighting under = light;
+            under.eye = mirrored.position;
             under.clip = Vec2(1.0f, kWaterLevel);
             m_scene->draw(mirrored, half,
                           {.seconds = seconds,
@@ -1342,16 +1491,15 @@ void MapView::poseMonsters(std::span<const MonsterLook> looks) {
             return;
         }
         const auto& look = looks[sprite.monster];
-        if (const auto& group = sprite.poses[static_cast<std::size_t>(look.pose)]) {
-            sprite.firstFrame = *group;
-        }
         sprite.position = look.position;
         if (look.sector != 0) {
             sprite.sector = look.sector;
         }
         sprite.yaw = look.yaw;
-        sprite.seconds = look.seconds;
-        sprite.size = look.size;
+        sprite.setPose(look.pose, look.seconds, look.size, look.walkSpeed);
+        sprite.speechSeconds = look.speechSeconds;
+        sprite.speaking = look.speaking;
+        sprite.skyExposure = look.skyExposure;
     };
     std::ranges::for_each(m_sprites, pose);
     std::ranges::for_each(m_drawList, pose);
@@ -1429,6 +1577,14 @@ void MapView::makeDrawList() {
 
 std::size_t MapView::drawnSprites() const {
     return m_billboards ? m_billboards->drawnSprites() : 0;
+}
+
+std::size_t MapView::drawnActors() const {
+    return m_billboards ? m_billboards->drawnActors() : 0;
+}
+
+std::size_t MapView::drawnVolumes() const {
+    return m_billboards ? m_billboards->drawnVolumes() : 0;
 }
 
 std::vector<MapView::SpriteBoard> MapView::spriteBoards() const {

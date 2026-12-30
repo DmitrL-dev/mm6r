@@ -2,7 +2,47 @@
 
 ## Principle
 
-Every visual resource has a **stable key** derived from the original data. `assets::Resolver` looks the key up in the art pack; if not found, it takes the original from the player's data. So the game works at any stage of art readiness, and replacement progress is measurable.
+The **stable key** of a replaceable asset comes from the original data. `assets::Resolver` checks the art pack first and falls back to the player's installation. The mm6r package excludes the original game data. [The package checker](../../scripts/check_package.py) flags known game file extensions and LOD and Smacker signatures.
+
+### Skinned actors
+
+With `Models3D=1`, a nearby actor keeps one mesh in its standing frame's coordinates. The renderer picks the standing group for the bind pose even when the current action has a different scale. Each vertex follows up to two joints. The forward axis is +X, the vertical axis +Z. Standing, walking, melee, ranged, hit, dying, dead and fidget use the game's pose and local time. Death ends at the held dead pose. Shadows and reflections use the same transforms as the main view. This changes neither the simulation nor the saved state.
+
+The engine looks up names from the optional [creature catalogue](../../ui/models/creatures.json) in the local game data to identify standing frame groups. For each of the 14 creature families, [the registry](../../src/assets/actor_models.h) pairs a procedural mesh builder with its own skeletal animation code. A name's position in its list selects the variant. The standing sprite supplies the reference height.
+
+The renderer builds human figures for street residents listed in the rules. For actors without a dedicated model, it estimates a volume from the available sprite views and binds a skeleton according to body proportions. This is approximate, especially for joined limbs or a single view. If no usable mesh can be built, the sprite remains.
+
+Residents use a twenty-bit face code derived from their place in the map and their home position, independently of the camera and animation. Four settings for each of ten proportions give 1,048,576 combinations. These control the jaw, chin, cheeks, nose length, projection and width, spacing and opening of the eyes, mouth width and brow arch. The skin, hair and iris colours do not count towards the total. The renderer builds the head and its atlas on demand. Different codes can look similar at gameplay distance.
+
+For each human face, the renderer fits one of the eight skin textures from `ui/images/resident_faces.png` to facial landmarks. It builds the eyes, eyelids and lower jaw as movable geometry. The face code sets the blink timing. During conversation the [speech animation](../../src/assets/actor_speech.cpp) moves the jaw, head and hands.
+
+For residents, spiders and rats the gait follows distance at the game's current speed and scale. A stop, a slow spell or a size change preserves the phase of the planted foot. The pose clock remains available to the original sprites. If a particular action has no frame group, the rig keeps the action and uses the standing group as a fallback.
+
+The catalogue assigns clothing independently of the face code. Within each of its 17 outfit groups, the list position selects one of three variants. The renderer fits clothing, armour and equipment to the figure and binds them to its skeleton. `ui/images/resident_fabrics.png` supplies hair, leather, linen and brocade detail.
+
+### Street materials
+
+The C2PA metadata in `ui/images/quarry.png` identifies ChatGPT (`gpt-image`) as the image generator. The four tiles, in reading order, contain slate, pale limestone, aged oak and grit. On a mixed roof, the renderer can assign slate to slopes, limestone to flared supports and oak to upright faces.
+
+With `ModernGraphics=1`, `ui/street.json` assigns finishes by texture name, ignoring case. The four quadrants of `ui/images/architecture.png` supply limestone, oak, roof tiles and plaster. The corresponding quadrants of `ui/images/street.png` supply door leaves, leaded windows, paving and lime render. At map load, the renderer fits each finish to the original UV layout and generates a material map and mip levels. Animated textures, transparent faces and replacement artwork keep their own appearance.
+
+Frames, sills and supports follow complete window bays. Paving is restricted to level cells near multiple entrances. The same ground texture in open country keeps its earlier treatment. Large roof additions and wagons supply extra collision faces. Other eligible walls and roofs use a detail overlay or their base texture when the atlases are unavailable.
+
+For [house visits](visits.md), the engine fits doors and frames to selected entrances and builds walkable rooms from their floor plans. The walls, windows, floor and furniture use local material keys such as `#room-window` and `#furnishings`. They share the street palette and have fallback colours if the atlases are missing. The game archives remain unchanged.
+
+### Local 3D preview
+
+With `Models3D=1` in `[mm6r]`, nearby scenery and items can also use meshes reconstructed in memory from the player's frame views. A mesh follows the animation frame, position, size and facing of the object. It is shared across placements and used for reflections and shadows. The original targeting and collision rules stay in force. A single view gives only an estimate of depth.
+
+This applies indoors and outdoors, up to 6400 map units. Trees, flowers and cacti identified by their English decoration descriptions grow from procedural geometry. When the fire system separates a flame from its fixture, the fixture can use a mesh while the flame keeps its effect. Outside, a small patch of grass and stones follows the triangles under the camera. Its distribution depends on tile colours and slope. It skips water and shore tiles. Small ground details receive shadows but do not cast them.
+
+Trees use several stable branching patterns per frame. Distant crowns keep the same forks and fewer leaf sprays. The main view, reflections and shadows use the same orientation and detail level. Grass blades bend above fixed roots. Actor meshes use a finer sampling grid and smooth the surface while keeping the painted views separate at projection seams.
+
+The renderer caches ground cover a cell at a time within three terrain cells of the eye. Crossing a cell boundary keeps the meshes in the overlapping area. Distance and the local height variation of the grass soften the edge. Cells outside the current view skip drawing.
+
+Decorations labelled `barrel` or `keg` use a curved stave mesh with a recessed lid, raised hoops and rivets. The source image sets the size and wood tint.
+
+Authored replacements take priority. Effects, distant objects and frames without a usable surface keep their sprites. Set `Models3D=0` and restart to disable reconstruction and ground detail. No images or meshes from the installation are exported.
 
 ## Keys
 
@@ -48,15 +88,17 @@ artpack/
 }
 ```
 
-Several packs are loaded by priority (the last one wins) — this allows partial packs.
+At startup `assets::Resolver` reads `art/manifest.json` first (the original single pack, ADR-0017), then `art/packs/<folder>/manifest.json` in ascending folder name order. On macOS the root is `~/Library/Application Support/mm6r/art/`. Use names such as `10-base` and `20-detail` to set the order. The last working entry wins **per key**. A missing manifest is fine. A bad manifest is skipped, a missing or unreadable asset falls back to the previous pack and finally to the original. Keys ignore case. File paths are relative to their pack and cannot go through parent directories or symbolic links.
 
-What is read so far (`assets::ArtPack`, `assets::parseGlb`, `assets::placeModel`): one pack, in `art/` among mm6r's own files beside the program (`mm6r\art\manifest.json`, ADR-0017), and of its entries the decorations' models, `"decor/<ddeclist.bin name>": {"model": ..., "yaw": degrees, "height": map units}`. Such a model stands for the decoration's sprite on an outdoor map: its triangles join the world's mesh as batches of their own pictures, so they are lit, shaded, cast shadows and mirror in the water as the world does; it is scaled alike every way to the height given, else to the height of the sprite's front view, the middle of its box's bottom where the decoration stands, turned as the decoration faces and by the yaw given. The sprite is not drawn nor casts a shadow, but is still what is pointed at. A pack with no manifest is none; a model that does not load leaves the sprite.
+World textures already accept PNG albedo, for example `"tex/brick": {"albedo": "textures/brick.png"}`. The PNG must be the original size or the same integer multiple in both dimensions. Map coordinates and repeats use the original size. Keyed pixels stay transparent, so a fully opaque replacement cannot fill in the water along a shore. Mip levels are made from the replacement. KTX2 and the other material channels above are planned.
+
+For decoration models (`assets::parseGlb`, `assets::placeModel`), use `"decor/<ddeclist.bin name>": {"model": ..., "yaw": degrees, "height": map units}`. Such a model stands for the decoration's sprite on an outdoor map: its triangles join the world's mesh as batches of their own pictures, so they are lit, shaded, cast shadows and mirror in the water as the world does; it is scaled alike every way to the height given, else to the height of the sprite's front view, the middle of its box's bottom where the decoration stands, turned as the decoration faces and by the yaw given. The sprite is not drawn nor casts a shadow, but is still what is pointed at. A pack with no manifest is none; a model that does not load leaves the sprite.
 
 The pack's pictures of sprites, `"sprite/<sprites.lod name>": {"picture": ...}`, stand for one picture of a sprite each (one view of one frame): a PNG framed as the original's whole picture, any number of times larger, drawn in the original's place and at its size, with mip levels of its own; the mirrored views mirror it as they do the original. The first tried: the five views of the ship, redrawn sharp by an image generator from the original's views four times enlarged, their white background made transparent and each stretched over what shows of the original's view (scripts beside the generator, outside the repository).
 
 ## Images the game makes (a working set)
 
-What the overlay draws itself (the portraits' rings and tubes, the round buttons, the map's mask, the clock's face, moon and the surface maps of its hands) is made once and kept as PNG files in `mm6r-ui/v<n>/` among mm6r's own written files (`mm6r\` beside the program, ADR-0017; beside the program for a build) (`assets::MadeImages`, `AssetCatalog::made()`): later runs only read them, nothing of it is drawn while playing. A file is named by what it depends on, its size included (`_ring_195x255_9.png`), so another screen size makes its own. `n` (`kMadeVersion`) is raised whenever the drawing of one or what it is made from changes, so that old files are not shown. Some are made from the original's pictures (the round buttons), so they stay out of the repository, as the player's data. They are loose working files while the interface is being worked on; once it is settled they are to be packed with the art pack.
+What the overlay draws itself (the portraits' rings and tubes, the round buttons, the map's mask, the clock's face, moon and the surface maps of its hands) is made once and kept as PNG files in `mm6r-ui/v<n>/` among mm6r's own written files (`mm6r\` beside the program, ADR-0017; beside the program for a build) (`assets::MadeImages`, `AssetCatalog::made()`): later runs only read them, nothing of it is drawn while playing. A file is named by what it depends on, its size included (`_ring_195x255_9.png`), so another screen size makes its own. `n` (`kMadeVersion`) is raised whenever the drawing of one or what it is made from changes, so that old files are not shown. Some are made from the original's pictures (the round buttons), so they stay out of the repository, as the player's data.
 
 ## Formats
 
@@ -88,7 +130,7 @@ What the overlay draws itself (the portraits' rings and tubes, the round buttons
 
 ## 3D models from sprites
 
-Monsters, NPCs and sprite decorations are modelled after their sprites (ADR-0011): same silhouette, colours, equipment, poses and timing.
+ADR-0011 describes a separate workflow for artists preparing glTF replacements from sprite references. Its goal is to match the silhouette, colours, equipment, poses and timing.
 
 1. `mm6tool` exports reference sheets per monster: the five views of a representative frame and the frames of every state with palettes applied (locally).
 2. A generative image-to-3D model (Hunyuan3D / TRELLIS class, on a local GPU) builds the mesh and textures; the result is cleaned up and rigged.

@@ -1,4 +1,5 @@
 #include "mm6r/assets/asset_catalog.h"
+#include "mm6r/core/vfs.h"
 #include "mm6r/data/ddm.h"
 #include "mm6r/data/dlv.h"
 #include "mm6r/data/item_table.h"
@@ -270,6 +271,49 @@ mm6r::game::MapScript doorScript() {
 
 } // namespace
 
+TEST_CASE("World: landing surfaces follow the active outdoor roofs and never cross a map change") {
+    FakeMaps maps;
+    World world(maps, kTravel);
+    REQUIRE(world.enter("oute3.odm", {.position = {10, 10, 523}}).ok());
+    const std::array<std::array<Vec3, 3>, 2> roof{{
+        {Vec3(-150, -150, 500), Vec3(150, -150, 500), Vec3(0, 150, 500)},
+        {Vec3(-150, -150, 500), Vec3(-150, -150, 220), Vec3(150, -150, 500)},
+    }};
+    const auto initial = world.collider().floorCount();
+    const auto walls = world.collider().wallCount();
+    const auto marker = world.faceChanges();
+    for (int i = 0; i < 2; ++i) {
+        world.setRoofs(roof);
+        CHECK(world.collider().floorCount() == initial + 1);
+        CHECK(world.collider().wallCount() == walls + 1);
+        CHECK_FALSE(world.collider().clear({-50, -220, 410}, {-50, -100, 410}));
+        CHECK(world.collider().floorUnder({10, 10, 520}, 520) == 500.0f);
+    }
+    mm6r::rules::Movement motion;
+    motion.gravity = 640;
+    motion.radius = 30;
+    motion.height = 150;
+    motion.stepHeight = 32;
+    for (int i = 0; i < 90; ++i)
+        REQUIRE(world.step({}, motion, 1.0f / 60).ok());
+    CHECK(world.body().onGround);
+    CHECK(world.party().position.z == doctest::Approx(500));
+    world.setRoofs({});
+    CHECK(world.faceChanges() == marker);
+    CHECK(world.collider().floorCount() == initial);
+    CHECK(world.collider().wallCount() == walls);
+    CHECK(world.collider().clear({-50, -220, 410}, {-50, -100, 410}));
+    world.setRoofs(roof);
+    REQUIRE(world.enter("outd3.odm", {}).ok());
+    CHECK(world.collider().floorCount() == initial);
+    CHECK(world.collider().wallCount() == walls);
+    maps.indoorMap = doorRoom(0);
+    REQUIRE(world.enter("d01.blv", {}).ok());
+    const auto floors = world.collider().floorCount();
+    world.setRoofs(roof);
+    CHECK(world.collider().floorCount() == floors);
+}
+
 TEST_CASE("World runs the event of a clickable face and shows its hint") {
     FakeMaps maps;
     maps.indoorMap = doorRoom(mm6r::data::BlvFace::kClickable);
@@ -524,7 +568,43 @@ TEST_CASE("World: the trigger runs the event of a building's face, clickable or 
     World world(maps, kTravel);
     REQUIRE(world.enter("oute3.odm", {}).ok());
     CHECK(world.actNearest({.eye = {200.0f, 0.0f, 100.0f}, .forward = {-1.0f, 0.0f, 0.0f}}, 512.0f));
+    CHECK(world.actedFace() == World::OutdoorFace{0, 0, 6});
     CHECK(said(world) == std::vector<std::string>{"Water"});
+    CHECK_FALSE(world.act({200, 0, 100}, {-1, 0, 0}, 512));
+    CHECK_FALSE(world.actedFace());
+}
+
+TEST_CASE("World: a house and its sign sharing an event keep distinct physical targets") {
+    using mm6r::data::EvtOp;
+    FakeMaps maps;
+    mm6r::data::OdmModel model;
+    mm6r::data::OdmFace wall;
+    wall.normal = {65536, 0, 0};
+    wall.event = 6;
+    wall.attributes = mm6r::data::OdmFace::kClickable;
+    model.vertices = {{0, -100, 0}, {0, 0, 0}, {0, 0, 200}, {0, -100, 200}, {0, 100, 0}, {0, 100, 200}};
+    wall.vertices = {0, 1, 2, 3};
+    model.faces.push_back(wall);
+    wall.vertices = {1, 4, 5, 2};
+    model.faces.push_back(wall);
+    maps.models = {{}, model};
+    std::vector<std::byte> bytes;
+    addRecord(bytes, 6, 0, EvtOp::StatusText, {0, 0, 0, 0});
+    maps.scripts.emplace_back(
+        "oute3", mm6r::game::MapScript{.events = mm6r::data::EvtScript::parse(bytes, "oute3.evt").value(),
+                                       .strings = {"Water"}});
+    World world(maps, kTravel);
+    REQUIRE(world.enter("oute3.odm", {}).ok());
+    const Vec3 west(-1, 0, 0);
+    for (std::size_t f : {0u, 1u}) {
+        const Vec3 eye(200, f == 0 ? -50 : 50, 100);
+        CHECK(world.act(eye, west, 384));
+        CHECK(world.actedFace() == World::OutdoorFace{1, f, 6});
+        CHECK(world.actNearest({.eye = eye, .forward = west}, 384));
+        CHECK(world.actedFace() == World::OutdoorFace{1, f, 6});
+        CHECK_FALSE(world.actNearest({.eye = eye, .forward = west}, 5));
+        CHECK_FALSE(world.actedFace());
+    }
 }
 
 TEST_CASE("World runs the event of a face the party steps onto, once") {
@@ -1529,6 +1609,64 @@ mm6r::data::DlvObject groundItem(std::uint16_t kind, std::int32_t item,
 }
 
 } // namespace
+
+TEST_CASE("World: added outdoor surfaces block hints and clicks behind them but keep nearer items") {
+    using mm6r::data::EvtOp;
+    FakeMaps maps;
+    auto& house = maps.models.emplace_back();
+    house.vertices = {{400, -100, 0}, {400, -100, 200}, {400, 100, 200}, {400, 100, 0}};
+    auto& door = house.faces.emplace_back();
+    door.vertices = {0, 1, 2, 3};
+    door.normal = {-65536, 0, 0};
+    door.attributes = mm6r::data::OdmFace::kClickable;
+    door.event = 6;
+    std::vector<std::byte> bytes;
+    addRecord(bytes, 6, 0, EvtOp::Hint, {0});
+    addRecord(bytes, 6, 0, EvtOp::StatusText, {1, 0, 0, 0});
+    maps.scripts.emplace_back(
+        "oute3", mm6r::game::MapScript{.events = mm6r::data::EvtScript::parse(bytes, "oute3.evt").value(),
+                                       .strings = {"Shop", "Open"}});
+    maps.itemTable = mm6r::data::ItemTable::parse(
+        mm6r::data::TabTable::parse("42\tbow1\tLongbow\t100\t\t\t\t\t\t\tBow\t12\r\n", "ITEMS.TXT").value());
+    maps.objectKinds = objectKind(12);
+    maps.savedLand.objects = {groundItem(12, 42, {120, 0, 0}), groundItem(12, 42, {300, 0, 0})};
+    World world(maps, kTravel);
+    REQUIRE(world.enter("oute3.odm", {}).ok());
+    const Vec3 eye(0, 0, 100), east(1, 0, 0);
+    const auto panel = [](float x) { return std::array{Vec3(x, -150, 0), Vec3(x, 150, 0), Vec3(x, 0, 300)}; };
+    const std::array flat{Vec3(40, -50, 100), Vec3(40, 0, 100), Vec3(40, 50, 100)};
+    const std::array hull{panel(250), panel(200), flat};
+
+    // A distant hint extends beyond reach. Neither item is at the party's feet yet.
+    CHECK(world.hint(eye, east, 64) == "Shop");
+    world.setRoofs(hull);
+    const auto blocked = world.pointed(eye, east * 2.f, 64);
+    CHECK(blocked.distance == doctest::Approx(200));
+    CHECK_FALSE(blocked.hint);
+    CHECK_FALSE(blocked.event);
+    CHECK(world.pointed({350, 0, 100}, -east, 64).distance == doctest::Approx(100));
+
+    REQUIRE(world.groundItems().size() == 2);
+    CHECK(world.hint(eye, east, 512) == "Longbow");
+    REQUIRE(world.act(eye, east, 512));
+    REQUIRE(world.groundItems().size() == 1);
+    CHECK(world.groundItems().front().position.x == 300);
+    CHECK_FALSE(world.pointed(eye, east, 512).item);
+    CHECK_FALSE(world.act(eye, east, 512));
+    CHECK_FALSE(world.pickUpNearest({.eye = eye, .forward = east}, 512));
+    world.setRoofs({});
+    REQUIRE(world.act(eye, east, 512));
+    CHECK(world.groundItems().empty());
+
+    // The original door owns the click when the new surface is flush with it.
+    world.setRoofs(hull);
+    CHECK_FALSE(world.act(eye, east, 512));
+    CHECK_FALSE(world.actedFace());
+    world.setRoofs(std::array{panel(400), flat});
+    CHECK(world.hint(eye, east, 512) == "Shop");
+    CHECK(world.act(eye, east, 512));
+    CHECK(world.actedFace() == World::OutdoorFace{0, 0, 6});
+}
 
 TEST_CASE("World picks up the items on the ground and takes the items of a chest") {
     using mm6r::data::EvtOp;
@@ -3375,20 +3513,23 @@ TEST_CASE(
     CHECK(tomb->house.has_value());
 }
 
-TEST_CASE("game: with GrayFace's patch, Silver Cove's two alike buildings lead to two houses, each its own" *
+TEST_CASE("game: Silver Cove's duplicate house is fixed only with the map patch" *
           doctest::skip(!mm6r::test::hasData())) {
+    mm6r::core::Vfs vfs;
+    REQUIRE(vfs.mountDirectory(*mm6r::test::dataPath()).ok());
+    const bool patched = vfs.exists("data/00 patch.games.lod");
     const auto maps = mm6r::game::LodMapSource::open(*mm6r::test::dataPath());
     REQUIRE(maps.ok());
     World world(maps.value(), kTravel);
     REQUIRE(world.enter("outd1.odm", {}).ok());
     // The stock map has the door of house 406 on both and none to house 405
-    // (the patch's "Duplicated house"); the test's copy has the patch.
+    // (the patch's "Duplicated house"). The list counts each house once.
     const auto& places = world.buildingPlaces();
     const auto of = [&places](std::uint32_t house) {
         return std::ranges::count_if(
             places, [house](const World::BuildingPlace& place) { return place.house == house; });
     };
-    CHECK(of(405) == 1);
+    CHECK(of(405) == (patched ? 1 : 0));
     CHECK(of(406) == 1);
 }
 

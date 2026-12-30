@@ -1,5 +1,9 @@
 #pragma once
 
+#include "mm6r/assets/actor.h"
+#include "mm6r/assets/actor_attention.h"
+#include "mm6r/assets/actor_gesture.h"
+#include "mm6r/assets/atmosphere.h"
 #include "mm6r/assets/indoor_sprites.h"
 #include "mm6r/core/image.h"
 #include "mm6r/core/result.h"
@@ -7,9 +11,11 @@
 #include "mm6r/data/sprite_frames.h"
 #include "mm6r/render/camera.h"
 #include "mm6r/render/indoor_scene.h"
+#include "mm6r/render/precipitation.h"
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -18,6 +24,30 @@
 #include <vector>
 
 namespace mm6r::render {
+
+// A speaker can redirect their attention without moving the party, turning
+// the whole character, or restarting the animation of a line mid-sentence.
+struct ActorFocus {
+    enum class Hands { Palms, Fists, RevealLeft };
+    struct Target {
+        assets::Attention mode = assets::Attention::None;
+        Vec3 point{0}; // in the same world coordinates as the actor
+        bool operator==(const Target&) const = default;
+    };
+    std::size_t monster = 0;
+    Target to;
+    double seconds = 0;
+    std::uint32_t revision = 0; // increment on each change, including release to None
+    // Optional history owned by the speaker. Keep it alive through all passes of this frame.
+    assets::AttentionTrack* track = nullptr;
+    double gestureSeconds = -1; // time from the start of the line, independent of speech length
+    Hands hands = Hands::Palms;
+    double offeredFor = 1; // duration of the preceding offer when a fist opens
+    assets::FeatherFlight* feather = nullptr;
+    float draught = 0;
+    assets::PalmDrops* drops = nullptr;  // same lifetime as track
+    PrecipitationParticle counterDrop{}; // world space, independent of the hands
+};
 
 // Where a ray from `eye` along `direction` (unit) meets an upright billboard
 // whose bottom edge runs from `left` along `right` (unit, level) for `width`
@@ -52,16 +82,27 @@ public:
         core::Image image;
         IVec2 size{0};
         bool fallingWater = false; // pixels marked as a fountain's water (water_sprites.h)
+        bool fixture = false;      // the flame has been separated from the solid part
     };
     // A sprite of sprites.lod coloured with palette pal<paletteId>, or what
     // stands for it; empty if it cannot be loaded (it is then not drawn).
     using SpriteLoader = std::function<SpritePicture(std::string_view sprite, int paletteId)>;
 
-    static core::Result<std::unique_ptr<SpriteBillboards>> create(SpriteLoader loadSprite);
+    // The optional resident atlases belong to the same catalogue as loadSprite
+    // and must remain available for this view's lifetime.
+    static core::Result<std::unique_ptr<SpriteBillboards>> create(SpriteLoader loadSprite,
+                                                                  const assets::ResidentArt* art = nullptr);
     ~SpriteBillboards();
 
     SpriteBillboards(const SpriteBillboards&) = delete;
     SpriteBillboards& operator=(const SpriteBillboards&) = delete;
+
+    // At load time, while the tile's pixels are still available.
+    void addGround(const assets::MeshBatch& batch, const core::Image& tile);
+
+    // Choose the level of detail from the player's eye once for all passes.
+    void beginFrame(const Camera& camera, IVec2 viewport, bool models3D, bool culling,
+                    const assets::Atmosphere& air = {}, const ActorFocus& focus = {});
 
     // Between Renderer::beginFrame and Renderer::endFrame, after the view
     // transform of the world view is set (IndoorScene::draw). `sectors` as in
@@ -108,6 +149,8 @@ public:
 
     // Of the last draw.
     [[nodiscard]] std::size_t drawnSprites() const;
+    [[nodiscard]] std::size_t drawnVolumes() const;
+    [[nodiscard]] std::size_t drawnActors() const;
 
     // The sprite of the last draw a ray from `eye` along `direction` meets
     // first on a pixel that is not transparent: its index in the sprites

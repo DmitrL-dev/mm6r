@@ -19,10 +19,41 @@ namespace {
 constexpr std::size_t kFileHeaderSize = 48;
 constexpr std::size_t kMaxSize = std::numeric_limits<uLong>::max();
 
-} // namespace
+// Two maps of the Steam edition use a zlib header and a gzip trailer
+// (03-data-formats.md). Find the trailer at the end of DEFLATE: the rest
+// of the original entry can be padding. Verify both fields before use.
+bool steamMap(std::span<const std::byte> packed, std::span<std::byte> out) {
+    constexpr auto kLimit = std::numeric_limits<uInt>::max();
+    if (packed.size() < 2 || packed[0] != std::byte{0x78} || packed[1] != std::byte{0x9c} ||
+        packed.size() > kLimit || out.size() > kLimit) {
+        return false;
+    }
+    const auto body = packed.subspan(2);
+    z_stream stream{};
+    if (inflateInit2(&stream, -MAX_WBITS) != Z_OK) {
+        return false;
+    }
+    // zlib's default declarations predate const input pointers.
+    stream.next_in = const_cast<Bytef*>(reinterpret_cast<const Bytef*>(body.data()));
+    stream.avail_in = static_cast<uInt>(body.size());
+    stream.next_out = reinterpret_cast<Bytef*>(out.data());
+    stream.avail_out = static_cast<uInt>(out.size());
+    const int status = ::inflate(&stream, Z_FINISH);
+    const auto consumed = stream.total_in;
+    const auto written = stream.total_out;
+    inflateEnd(&stream);
+    if (status != Z_STREAM_END || written != out.size()) {
+        return false;
+    }
+    BinaryReader trailer(body.subspan(consumed));
+    const auto crc = trailer.read<std::uint32_t>();
+    const auto size = trailer.read<std::uint32_t>();
+    return crc && size && size.value() == written &&
+           crc.value() == crc32(0, reinterpret_cast<const Bytef*>(out.data()), static_cast<uInt>(written));
+}
 
-Result<std::vector<std::byte>> inflate(std::span<const std::byte> compressed, std::size_t unpackedSize,
-                                       std::string_view name) {
+Result<std::vector<std::byte>> decompress(std::span<const std::byte> compressed, std::size_t unpackedSize,
+                                          std::string_view name, bool map) {
     if (compressed.size() > kMaxSize || unpackedSize > kMaxSize) {
         return makeError("compressed data too large", std::string(name));
     }
@@ -31,6 +62,9 @@ Result<std::vector<std::byte>> inflate(std::span<const std::byte> compressed, st
     const int status =
         uncompress(reinterpret_cast<Bytef*>(out.data()), &outSize,
                    reinterpret_cast<const Bytef*>(compressed.data()), static_cast<uLong>(compressed.size()));
+    if (map && status == Z_DATA_ERROR && steamMap(compressed, out)) {
+        return out;
+    }
     if (status != Z_OK) {
         return makeError(std::format("zlib error {} ({} bytes expected)", status, unpackedSize),
                          std::string(name));
@@ -40,6 +74,13 @@ Result<std::vector<std::byte>> inflate(std::span<const std::byte> compressed, st
                          std::string(name));
     }
     return out;
+}
+
+} // namespace
+
+Result<std::vector<std::byte>> inflate(std::span<const std::byte> compressed, std::size_t unpackedSize,
+                                       std::string_view name) {
+    return decompress(compressed, unpackedSize, name, /*map=*/false);
 }
 
 Result<std::vector<std::byte>> unpackMapEntry(std::span<const std::byte> entry, std::string_view name) {
@@ -58,7 +99,7 @@ Result<std::vector<std::byte>> unpackMapEntry(std::span<const std::byte> entry, 
     if (!packed) {
         return packed.error();
     }
-    return inflate(packed.value(), unpackedSize.value(), name);
+    return decompress(packed.value(), unpackedSize.value(), name, /*map=*/true);
 }
 
 Result<std::vector<std::byte>> unpackDataFile(std::span<const std::byte> entry, std::string_view name) {

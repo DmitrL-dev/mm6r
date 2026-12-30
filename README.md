@@ -21,7 +21,8 @@ original's executable and written anew to behave the same way.
 
 - **Saves are shared with the original.** mm6r reads and writes the original's save format:
   a game saved in mm6r loads in `MM6.exe` and the other way round, in the same list.
-- **Settings are shared too.** mm6r adds its own `[mm6r]` section to the game's `mm6.ini`.
+- **Settings.** mm6r adds its own `[mm6r]` section to the game's `mm6.ini`.
+  On macOS it keeps a separate `mm6r.ini` in Application Support.
 - **Where the original has an obvious bug, it is fixed**, and every such case is written
   down with the original's behaviour and the decision taken:
   [`docs/en/deviations.md`](docs/en/deviations.md). The main kinds:
@@ -68,6 +69,9 @@ keep the original's layout and contents and are drawn over the world.
 
 ## What is new around the game
 
+- **Visits** in modern graphics add two optional investigations and shorter stories across
+  all 15 outdoor maps. Press L, Enter, then Esc to follow the arrow to Meret's wagon.
+  See the field guide in [English](docs/en/visits.md) or [Russian](docs/ru/visits.md).
 - **Sky:** the air coloured by the sun's height, the sun on its arc, the moon in its phase,
   stars that turn with the sky, clouds that follow the weather.
 - **Light and shadows:** the sun and the moon light the outdoor world. Houses, hills, trees
@@ -83,11 +87,13 @@ keep the original's layout and contents and are drawn over the world.
 - **Turn-based mode runs faster:** the four characters shoot one after another without
   waiting for each arrow, and monsters in close combat strike together.
 - **Keys:** quick save and load on F5 and F9, free look that follows Caps Lock, full screen on
-  F11, every command's keys set in `mm6.ini`.
+  F11, every command's keys set in the settings file.
 - **Art pack:** HD pictures and 3D models for sprites can be put beside the program; the game
   picks them up in place of the original's (the art itself is not in this repository).
 
 ## Playing
+
+### Windows
 
 1. Download the zip from [Releases](../../releases).
 2. Unpack it into the folder of the installed game, next to `MM6.exe`.
@@ -95,6 +101,20 @@ keep the original's layout and contents and are drawn over the world.
 
 Nothing of the original is changed or removed. `MM6.exe` still runs as before. Back up your
 saves before playing a beta. The zip's `mm6r-readme.txt` lists the keys and how to report a bug.
+
+### macOS (experimental)
+
+Unzip the local build described below and open `mm6r.app`. Choose the installed
+game's folder **containing** `Data`. It must contain `Bitmaps.lod`, `Games.lod`,
+`Icons.lod` and `Sprites.lod` in that directory. The app uses Metal.
+The app remembers the selected folder. No Windows runtime is needed to run
+the engine. You still need the original game files.
+
+Back up `Saves` before testing. The app shares that directory with the original
+when writable. Settings, logs and the selected path live in
+`~/Library/Application Support/mm6r/`. Put optional art packs in the `art/`
+subfolder there. Remove just `game-path` there to choose
+another installation. See [the macOS layout](docs/en/adr/0020-macos-bundle.md).
 
 ## Building
 
@@ -104,6 +124,26 @@ C++20, CMake presets, Conan 2, bgfx and SDL3.
 conan install . -pr:a conan/profiles/release --output-folder=build/release --build=missing
 cmake --preset release && cmake --build --preset release
 ```
+
+For a local app, use macOS 26 or newer, Xcode, Python 3, CMake, Ninja and
+Conan 2. The table reader uses floating-point `std::from_chars` in libc++.
+Run `conan profile detect` once if there is no default profile. Use these
+commands from the repository root.
+
+```bash
+export MACOSX_DEPLOYMENT_TARGET=26.0
+export CFLAGS="-ffile-prefix-map=$HOME=." CXXFLAGS="-ffile-prefix-map=$HOME=."
+conan install . -pr:b conan/profiles/release -pr:h conan/profiles/macos --output-folder=build/ci --build=missing
+cmake --preset ci
+cmake --build --preset ci
+ctest --preset ci
+python3 -B scripts/package_macos.py
+```
+
+The packager reads the resource list from the Git index. When applying a patch
+to a clean checkout, use `git apply --index` so the new stories and textures
+are included. The zip in `dist/` is built for the current architecture and signed ad hoc for
+local testing. It has no Developer ID signature or Apple notarization.
 
 Running and testing: [`CLAUDE.md`](CLAUDE.md) and [`docs/en/10-testing.md`](docs/en/10-testing.md).
 Plan: [`docs/en/09-roadmap.md`](docs/en/09-roadmap.md). The next milestones are HD textures and a

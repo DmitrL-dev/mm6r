@@ -1,6 +1,8 @@
 #include "mm6r/render/fire_shadows.h"
 
+#include "mm6r/core/log.h"
 #include "mm6r/shaders/fireshadow.h"
+#include "mm6r/shaders/skin.h"
 
 #include <bgfx/bgfx.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -95,6 +97,7 @@ FireShadowPlace fireShadowPlace(std::size_t fire, Vec3 seen, bool fromBottom) {
 
 struct FireShadows::State {
     bgfx::ProgramHandle program = BGFX_INVALID_HANDLE;
+    bgfx::ProgramHandle skin = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle sampler = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle at = BGFX_INVALID_HANDLE; // u_fireShadowAt
     bgfx::TextureHandle texture = BGFX_INVALID_HANDLE;
@@ -118,6 +121,13 @@ core::Result<std::unique_ptr<FireShadows>> FireShadows::create() {
         return program.error();
     }
     auto state = std::make_unique<State>();
+    auto skin = loadProgram(shaders::kShader_vs_skin_fire, shaders::kShader_fs_fireshadow);
+    if (skin) {
+        state->skin = skin.value();
+    } else {
+        core::logger("render")->warn("Skipping skinned fire shadows: {} ({})", skin.error().message,
+                                     skin.error().context);
+    }
     state->program = program.value();
     state->sampler = bgfx::createUniform("s_texture", bgfx::UniformType::Sampler);
     state->at = bgfx::createUniform("u_fireShadowAt", bgfx::UniformType::Vec4);
@@ -137,6 +147,8 @@ FireShadows::~FireShadows() {
     bgfx::destroy(m_state->texture);
     bgfx::destroy(m_state->at);
     bgfx::destroy(m_state->sampler);
+    if (bgfx::isValid(m_state->skin))
+        bgfx::destroy(m_state->skin);
     bgfx::destroy(m_state->program);
 }
 
@@ -176,7 +188,11 @@ const assets::FireLight& FireShadows::light(std::size_t fire) const {
     return m_state->lights[fire];
 }
 
-void FireShadows::submit(std::size_t fire, std::size_t side, u16 texture) const {
+void FireShadows::submit(std::size_t fire, std::size_t side, u16 texture, bool skinned) const {
+    if (skinned && !bgfx::isValid(m_state->skin)) {
+        bgfx::discard();
+        return;
+    }
     const auto& light = m_state->lights[fire];
     const std::array<float, 4> at{light.position.x, light.position.y, light.position.z,
                                   fireShadowReach(light.radius)};
@@ -184,7 +200,7 @@ void FireShadows::submit(std::size_t fire, std::size_t side, u16 texture) const 
     bgfx::setTexture(0, m_state->sampler, bgfx::TextureHandle{texture});
     bgfx::setState(BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS);
     render::submit(static_cast<bgfx::ViewId>(kFirstFireShadowView + (fire * kFireShadowSides) + side),
-                   m_state->program);
+                   skinned ? m_state->skin : m_state->program);
 }
 
 FireShadowLook FireShadows::look() const {

@@ -1,0 +1,181 @@
+# Visits and the field journal
+
+## 1. Find the first two doors
+
+Use modern graphics for these visits and enable 3D models to see the speakers’ gestures. The extra doors, rooms and field journal are unavailable in Classic graphics mode. You can still use the Classic key preset with modern graphics.
+
+On the starting map (`oute3.odm`), look near town for **two post wagons**. Each has a curved roof, a mail sign on the side and steps up to the door. The game chooses clear, level ground near the houses. Use the journal to find the right door.
+
+- **The Last Post** starts with Meret Wick. Look for a clothes peg on the right doorpost. A courier’s coat came back soaking wet. Ask her about the seams and examine the coat in her wagon.
+- **The Thawing Shadow** starts with Runa. A float hangs from a line by the door. For the first riddle, talk to the pilot before examining her lamp or any other clues in this investigation. Watch her hands. If you’ve already discovered the edge of the light, she’ll start there instead.
+
+Both investigations are optional stories written for mm6r. The Last Post has 15 addresses and The Thawing Shadow has six. You can follow both at once, visit homes along the way, examine objects before talking and come back later. **Through the Wall** adds 22 more residents in ordinary houses. These neighbours remember your answers and stay off the contact list.
+
+In six homes the third answer gives you time to look a little closer. Bess will wait with you by the stove, Pella can compare footprints and Issa remembers where the widow stood. You can stay for the end of Mell’s song, trade places with Fenla or test Bramm’s apprentice by ear. The first two answers still let you offer advice straight away.
+
+Choose `3` at Bramm’s. He dips two pennies in a cup and lays them on a striped towel. Drop them wet (`1`), then dry them and try again (`1`). Compare the bounce and the sound of each coin. On a rainy day Bramm offers a hint about the towel. The experiment works on a dry day too. Press `Esc` before you decide and you can start the experiment again next time.
+
+At Fenla’s, choose `3` to rest your palm on the lid. Listen for the patter of rain inside the jar, a rumble of thunder and then rain again. Press `3` again to trade places with Fenla. Now you can put the storm to bed or lift the lid a little.
+
+In the Frozen Highlands (`outc1.odm`), people beat a hanging plank to guide travellers home when the snow hides the road. Old Wirt, Fenla, Roan and Luff each know a different part of **The Snow Bell**. After finishing an investigation, visit them again. If you have finished both, try the smith’s door. You can hear these stories in clear weather too.
+
+Watch the party portraits on a rainy walk to the wagon. They dry gradually under cover. Inside, look for streaks of rain on the glass. Step through the door between a flash and the roll of thunder and you’ll hear the rumble muffled by the walls. Next time you speak to the owner, a short line above the greeting may recall your choice. The line depends on the weather. You can reach every ending without waiting for rain.
+
+### Four doors on the road from New Sorpigal
+
+Head west from New Sorpigal (`oute3.odm`) to Castle Ironfist (`outd3.odm`), then north to `outd2.odm`. Cross each map boundary on foot over dry land and confirm the journey. The prompt won’t appear in flight or over water. You can visit all four neighbours before finishing either investigation. Their addresses stay out of the journal, so look for a token on the right doorpost. The resident’s name appears inside. The numbers suggest one path if you haven’t given these neighbours advice yet. You can speak again as soon as the conversation ends. Any weather will do.
+
+| Map and token | First visit | Why go back |
+| --- | --- | --- |
+| `oute3` · goose foot | Take the noisy bit of luck from **Tann Goosefoot** (`1`). | Choose `1` again to put your luck to the test. |
+| `outd3` · mirror shard with two pins | In the rain, **Inna Two-Pins** may tell you which way the drops fall in the mirror. Suggest passing the needle through (`3`). | Find out what changed on the sleeve. |
+| `outd2` · crossed drumsticks | **Perrin Vale** shows his empty palms. In a storm he even judges the sky’s sense of rhythm. Suggest a quieter job (`2`). | Find out how the neighbours slept. |
+| `outd2` · woven hive | At **Mell’s**, choose `3` → `3` → `1`. The dialogue describes the song outside. You’ll see the honey pot and spoon up close. You can also suggest honey straight away (`1`). | Find out how the groom got on with the bees. |
+
+## 2. Controls and directions
+
+Both default key presets use `Space` for interaction, `L` for the field journal and `F3` for weather. If you’ve changed the bindings, follow the prompts on screen. Observations require an active atmosphere on an outdoor map. Inside a wagon, the journal reports conditions outside.
+
+| Default key | Action |
+| --- | --- |
+| `L` | Open or close the field journal outdoors or in a room. Finish any conversation or inspection first. |
+| `Tab`, `←` / `→` | Switch investigations in the journal. |
+| `↑` / `↓`, mouse wheel | Select a contact and read the address hint in the journal, or select an answer in conversation. |
+| `Enter` / `Space` in the journal | Track the selected contact. Select the same contact again to stop tracking. |
+| `Space` near a target | Get close to a door, person or object, face it and press the key to interact. |
+| `1`–`3` | Choose an answer by its number on screen. Numbering skips hidden answers. With no answers left, number keys leave the final line open. |
+| Left mouse button | Double-clicking an answer in conversation counts as a single choice. |
+| `Enter` / `Space` | Confirm the selected answer or finish a conversation when there are no choices left. |
+| `F2` | In the journal or a conversation, switch English and Russian where Cyrillic type is available. |
+| `F3` | Outdoors, show or hide live weather. In the journal, switch between investigations and observations. |
+| `Esc` | Step back from the conversation or inspection, close the journal or leave the room. |
+
+At the start of a new game, press `L`. Meret is already selected. Press `Enter` to track her address, then `Esc` to close the journal. In the journal, the first click selects a contact and the second starts or stops tracking. If the row is already selected, one click is enough. Outdoors, look for the name at the top of the screen. For a distant contact you’ll see the map name. On the right map an arrow points to the door and the number shows the straight-line distance. Read the latest entry after examining an object. A resident may have something new to say even if the journal already marks them as visited.
+
+## 3. Add a story
+
+Add one UTF-8 JSON file to [ui/stories](../../ui/stories). Write original lines in both languages. Use outdoor filenames for addresses and leave the player's maps, scripts and service tables intact. This small example illustrates a choice that changes the next greeting.
+
+```json
+{
+  "id": "button",
+  "local": true,
+  "title": {"en": "One Button", "ru": "Одна пуговица"},
+  "residents": [{
+    "id": "ada",
+    "map": "outc2.odm",
+    "name": {"en": "Ada", "ru": "Ада"},
+    "female": true,
+    "nodes": [
+      {"id": "later", "when": ["ada_sewn"],
+       "text": {"en": "The coat fits the scarecrow.", "ru": "Пугалу пальто впору."}},
+      {"id": "first", "when": [],
+       "text": {"en": "One button left. Where?", "ru": "Осталась пуговица. Куда её?"},
+       "choices": [
+         {"say": {"en": "On the cuff.", "ru": "На обшлаг."},
+          "set": ["ada_sewn"], "next": "thanks"},
+         {"say": {"en": "Let me think.", "ru": "Дайте подумать."}},
+         {"say": {"en": "Try a cord first.", "ru": "Примерить шнурок."},
+          "next": "try_cord"}
+       ]},
+      {"id": "thanks",
+       "text": {"en": "Hold the sleeve for me.", "ru": "Подержите рукав."}},
+      {"id": "try_cord", "foley": "cord",
+       "text": {"en": "Ada pulls the cord tight. It slips.", "ru": "Ада затягивает шнурок. Он скользит."},
+       "choices": [
+         {"say": {"en": "Sew it on the cuff.", "ru": "Пришейте на обшлаг."},
+          "set": ["ada_sewn"], "next": "thanks"}
+       ]}
+    ]
+  }]
+}
+```
+
+- Give each story a unique `id`, a bilingual `title` and a nonempty `residents` array. Each resident needs a unique `id` within the story, a `map`, a bilingual `name` and `nodes`. Optional `female` and `type` select appearance and furnishings. Identifiers start with a lowercase ASCII letter and contain up to 48 lowercase letters, digits or underscores.
+- For an investigation, omit `local`. The first resident is known from the start. [Settlement placement](../../src/game/settlement.cpp) tries a wagon for that contact, then assigns safe vacant rooms. It can try another wagon if a region runs out of rooms. Stories with `"local": true` take the remaining rooms. Check capacity before adding a neighbour.
+- Each node needs its own `id` and bilingual `text`. A conversation opens at the first matching node with `when`. Include a required fallback greeting with `"when": []` after all conditional greetings. Omit `when` for replies reached only by `next`. All listed conditions must hold. `"key"` requires the flag, `"!key"` requires its absence.
+- Give a conversation or inspection node a `look` to cue a brief response from the host. Use `player` for the party, `clue` for the host’s object or `away` to turn aside. A node with `"look": "clue"` requires the resident to have a `clue` object. Omit the field for an ordinary line.
+- On a dialogue node, `gesture` controls the speaker’s hands. Gestures are unavailable during inspections or counter close-ups (`"look": "counter"`).
+  - With `"gesture": "wet_left"` in `pilot.cold`, Runa holds out both palms. Drops fall in turn from her left middle and little fingers even in clear weather. Her right palm stays dry.
+  - With `"gesture": "palms"`, both hands stay dry. Perrin shows his empty hands as he tells you his drumsticks were taken away. Nelda opens her hands when you return after choosing `2`. For Orma, choose `1` and then `2` with Enko to divide the money among the families before you first speak to her.
+  - In `luck.start`, Tann holds out two closed fists for you to choose from (`"gesture": "fists"`). Take the noisy one (`1`) and he opens his left fist in `luck.honk` (`"gesture": "reveal_left"`). A single wisp of white down rests on his palm, on your right. As it lifts off, a crosswind at the window catches it. When you return, the big goose with the red ribbon appears only in the text.
+- For a close view of the counter during an action, put `"look": "counter"` on the resulting dialogue node. Bramm has a cup, coins and a towel, Mell has honey and a spoon, and Fenla has a jar of water with a copper lid. These objects stay on the counter. The player acts through dialogue choices. There is no separate `clue` inspection here. To show the speaker’s reaction, omit `look` on the next line to return to their face.
+- The resident’s `attention` changes how they respond. With `sound`, Eik turns an ear towards a noise. With `lips`, Rupp reads the speaker’s lips. Both fields are optional and leave flags and answer choices untouched.
+- A node can have up to three entries in `choices`. Each has bilingual `say`. Its optional `when` filters visibility. `set` adds flags immediately, `leads` reveals resident IDs in this story, and `next` names a node in this conversation. Omitting `next` closes the conversation. A clue has its own node IDs and shares the story's flags. Put a final commitment on an explicit choice.
+- `clue` contains `prop`, bilingual `name` and `nodes`. Current props are `coat`, `bell`, `ledger`, `barrel`, `scope`, `lantern` and `ice`. Leave a hint with the host if an object must be examined.
+- The optional `clue.appearance` array selects a visible change. On the coat, a row such as `{"when": ["coat"], "phase": "coat"}` applies after inspection. The first match wins, so put endings first. No match means the original shape and an empty phase. Each object has a stable `specimen` key formed from the story and resident IDs, for example `last_post.washer`. Check the [direction notes](weather-direction.md) for the supported pairs. Keep the object accessible in every phase.
+- For investigations, give each contact a bilingual `note`. The story's `journal` array contains `when` and bilingual `text` per entry. The first match supplies the latest entry. Put outcomes before earlier clues and end with a fallback. For room changes, a resident's `effect` chooses `north` or `south` from the first matching `effects` row. The available states are `warm`, `frost`, `dark`, `safe` and `lost`.
+- A resident’s optional `weather` object maps `rain`, `snow`, `fog`, `dust`, `thunder`, `aurora`, `rainbow`, `eclipse`, `dawn` or `nightsky` to a bilingual aside. For the three stories in this project, the checker requires at least two observations per person and all ten in the starting region.
+
+### How the weather brings back a choice
+
+[The story selects a greeting](../../src/game/story.cpp) using the flags already set. The three collections have 246 bilingual weather lines. Of these, 166 are general observations by residents. The other 80 belong to 41 greetings across the 11 residents with clues. All 34 greetings after an ending have separate lines for rain and thunder.
+
+Visit Tiva in fog before the investigation ends. Inspect the scope after asking her to answer the driver and you’ll see a pulsing glint. If you saved the oil, you’ll see the cap. Tiva describes wiping the glass or brushing drops off the cap the next time you speak. You can make the choice in any weather.
+
+Add a nonempty `weather` object alongside `when` on a resident’s greeting. A fallback with `"when": []` also works. The order of these fields is immaterial. Give each condition both an `en` and a `ru` line. Here is Meret’s greeting after the joint pledge in [The Last Post](../../ui/stories/last_post.json).
+
+```json
+{
+  "id": "at_the_table",
+  "weather": {
+    "rain": {
+      "en": "I cover the rota when it rains. Fifteen names and only the washerwoman’s ink runs.",
+      "ru": "В дождь прикрываю расписание. Пятнадцать имён, а чернила плывут у одной прачки."
+    },
+    "thunder": {
+      "en": "Who takes the letters in a storm? All fifteen of us put a finger on the same name. Mine.",
+      "ru": "Кому в грозу нести письма? Пятнадцать пальцев ткнули в одно имя. Моё."
+    }
+  },
+  "when": ["end_bond"],
+  "look": "player",
+  "text": {
+    "en": "They gave me the first letter to carry. Three doors down, to a man who lives with his wife and hasn't spoken to her in a year. I made her come with me.",
+    "ru": "Мне доверили первое письмо. Всего через три дома. Мужу от жены. Год живут под одной крышей и молчат. Пришлось идти вместе с ней."
+  }
+}
+```
+
+The [visit controls](../../src/app/visit_controls.cpp) check conditions in this order — `eclipse`, `thunder`, `aurora`, `rainbow`, `snow`, `dust`, `fog`, `rain`, `dawn`, `nightsky`. For each active condition, the game looks first in the greeting, then in the resident’s general remarks. The first match wins. In this example rain reminds Meret of the running ink. When rain and thunder coincide, `thunder` on the same greeting wins. Meret tells you how all fifteen chose her to carry the letters.
+
+The chosen observation stays with the greeting even if the weather changes. `F2` switches languages on that same line. With no match, the greeting stands alone. Inspections and replies reached by `next` carry no aside. Weather leaves flags, available answers and outcomes unchanged.
+
+### Action sounds
+
+Put `foley` on the **result node** of a conversation or inspection. In the example, the sound belongs to `try_cord`. If several choices lead to the same result, each transition plays the effect once. Nodes with `when`, including `"when": []`, cannot carry this field. Use a value from the table. The checker rejects unknown names.
+
+| Action | Matching `foley` values in order |
+| --- | --- |
+| Dip the coins, drop them wet, dry them and drop them | `dip`, `wet_coins`, `dry_coins` |
+| Rest a palm on the jar, trade places, lift the lid | `jar_rain`, `breath`, `lid` |
+| Tap the bowl with a spoon, stamp a heel, pull the cord taut | `brass_tap`, `heel`, `cord` |
+| Move the lamp by its handle, catch the melting flame | `hinge`, `thaw` |
+| A short goose honk sounds as Tann uncurls his fingers | `honk` |
+
+The game [generates the sounds](../../src/audio/foley.cpp) on first use. Actions share one channel. The next answer replaces the previous sound or cuts it short if the new line has no sound. Ending a conversation or inspection, including with `Esc`, also cancels delayed impacts and drips. `F2` translates the line without replaying the sound. You can keep reading straight away. Without a mixer, text, choices and outcomes work the same way. Put everything the player needs to decide in the text.
+
+### Let a neighbour notice an ending
+
+Use `@story.flag` in `when` to read another story’s saved flag. For example, a choice with `"when": ["@last_post.end_bond", "@thaw.end_cross"]` appears only when both flags are present. A missing flag hides the topic. The prefix works only for a positive check. You cannot negate it with `!` or use it in `set` or `leads`.
+
+In [neighbours.json](../../ui/stories/neighbours.json), put extra topics on a return visit. Keep the original greeting and answers available whatever the order of play. Each topic leads to a line in the same home and leaves the flags alone. The checker accepts references to the ending flags declared in `FINALES`. Its `SNOW_BELL` table lists the investigations each family can talk about, in order.
+
+The [story checker](../../scripts/check_stories.py) counts characters in each translation. Allow 36 for a title or choice, 24 for a name, 240 for a line, 165 for a journal entry, 82 for a contact note and 100 for weather.
+
+## 4. Progress and checks
+
+The [story reader](../../src/game/story.cpp) scopes flags to a story. In the example the first answer immediately sets `button.ada_sewn`. The third records just the meeting, `button.met.ada`. Press `Esc` while trying the cord to defer the decision. Next time, the game picks a greeting using the saved flags. Leaving keeps any choice already made.
+
+An answer to a resident records `met`, acting on a clue records `seen`, and revealing an address through `leads` records `lead`. The save archive stores `storyFlags` in its own [mm6r.json entry](adr/0015-saves-in-the-original-format.md). These stories leave the original quest bits unchanged. Keep IDs and the meaning of existing flags stable for earlier saves. Append new answers after the old ones and check the numbering of visible choices. The optional actions at the six neighbours’ homes still lead to the same outcomes with the same flags.
+
+From the repository root, with the test binary built, run
+
+```sh
+python3 scripts/check_stories.py
+build/ci/tests/mm6r_tests --test-case='Stories:*,Settlements:*,Foley*,Mixer plays a sound once by its key*,data: a game begun here*'
+```
+
+The Python check knows the three shipped files. Add a profile and route checks when adding a new investigation. It checks both languages, action sounds, paths to each ending, journal priority and room effects. To check just the neighbours, run `python3 scripts/check_stories.py ui/stories/neighbours.json`. This covers 48 return visits across 16 combinations of unfinished and finished investigations, including nine different scenes at the smith’s.
+
+The C++ tests read stories from the directory, [check the coin sounds](../../tests/unit/audio/test_foley.cpp) and test interruption in the mixer. Set `MM6R_DATA_PATH` to the local game data for placement and save checks. Without it those tests are skipped. See [Testing](10-testing.md).

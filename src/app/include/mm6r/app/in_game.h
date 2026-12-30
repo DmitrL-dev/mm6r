@@ -86,6 +86,9 @@
 
 namespace mm6r::app {
 
+class Visits;
+class LocalWeather;
+
 // The "in game" state of the application (02-architecture.md): the party
 // walks the world from the start of a new game, opens doors and goes from
 // map to map; the world is drawn from the party's eyes with a minimal HUD
@@ -93,6 +96,7 @@ namespace mm6r::app {
 // Needs a live Renderer, `catalog` and `maps` for its whole life.
 class InGame {
 public:
+    ~InGame();
     // How a game begins. Given: the party is that of a save, brought before
     // the map is entered, at once. Create: the creation screen first, the map entered at
     // once (the options of checks). Fresh: the creation screen (or the
@@ -118,6 +122,11 @@ public:
           const rules::NewGame& newGame, Opening opening,
           const Saved& saved = {.game = nullptr, .at = std::nullopt, .behindLoading = false},
           std::uint32_t seed = std::mt19937::default_seed);
+
+    // The mixer is shared across games. Keep the current world sounding
+    // until its replacement is ready, then stop the loops only it knows.
+    static core::Result<void> replace(std::unique_ptr<InGame>& current,
+                                      core::Result<std::unique_ptr<InGame>> next);
 
     // What `rules` say of all the parts below; the sounds apart (setSounds).
     void setRules(const rules::Ruleset& rules);
@@ -336,6 +345,9 @@ public:
 
 private:
     friend struct InGameCheck; // of the tests: casts as a key or a click does
+    friend class Visits;
+    friend class LocalWeather;
+    friend struct VisitCheck;
 
     InGame(const assets::AssetCatalog& catalog, const game::MapSource& maps, const rules::Movement& movement,
            const rules::Travel& travel, const rules::Clock& clock);
@@ -618,6 +630,7 @@ private:
     game::World m_world;
     rules::Movement m_movement;
     std::unique_ptr<render::MapView> m_view;
+    std::unique_ptr<LocalWeather> m_localWeather;
     render::MapViewOptions m_options;
     Controls m_controls;
     game::FixedStep m_clock;
@@ -687,6 +700,7 @@ private:
     std::unique_ptr<render::Canvas> m_canvas;
     std::optional<assets::FontAtlas> m_font; // of the interface's texts
     render::Texture m_fontTexture;
+    std::unique_ptr<Visits> m_visits;
     std::unique_ptr<HouseScreen> m_houseScreen;  // while the party is in a house
     std::uint32_t m_screenHouse = 0;             // the house it shows
     std::string m_screenFilm;                    // the film it plays (World::houseFilm)

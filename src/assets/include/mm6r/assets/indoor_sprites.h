@@ -39,16 +39,26 @@ struct SpritePlacement {
     std::string name;           // decoration kind, monster or object name, for debugging
     std::string hint;           // what pointing at it shows: a decoration's description, a monster's name
     std::size_t monster = 0;    // a monster's index in the map's state
+    u32 face = 0;               // resident, independent of current position or pose
     // A monster's groups by data::MonsterPose (dsft.bin first frames), each
     // loaded with the map as the exe loads them; none where a pose has none.
     std::array<std::optional<std::size_t>, 8> poses{};
     // The time its animation is at, in seconds; none: the map's time.
     std::optional<double> seconds;
-    std::size_t decoration = 0; // a decoration's place among the map's decorations
-    float size = 1.0f;          // of its picture's own (a shrunk monster's, a mark's)
+    data::MonsterPose pose = data::MonsterPose::Standing;
+    float walkSpeed = 0;                 // listed speed in map units per second
+    std::optional<double> walkSeconds{}; // distance at full size expressed in seconds at the listed speed
+    std::size_t decoration = 0;          // a decoration's place among the map's decorations
+    float size = 1.0f;                   // of its picture's own (a shrunk monster's, a mark's)
     // A model of the art pack stands for it (07): its picture is not drawn,
     // nor its shadow, but still pointed at.
     bool modelled = false;
+    double speechSeconds = 0;
+    float speaking = 0;
+    float skyExposure = -1; // only for residents able to react to the weather
+
+    // The sprite clip follows its own clock. Only fitted legs follow travel.
+    void setPose(data::MonsterPose next, double elapsed, float scale, std::optional<float> speed);
 };
 
 // Sector holding a point; nullopt if none.

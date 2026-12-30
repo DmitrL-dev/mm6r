@@ -26,6 +26,8 @@ struct SkyRules {
     double newAt = 0.0;  // day of the month
     double swing = 0.0;  // degrees
     double swingDays = 1.0;
+    double anomalyDays = month; // days between perigees in the modern sky
+    double eccentricity = 0.0;
 };
 
 // The unit vector to the sun at `hour` (0 to below 24); below the horizon
@@ -41,6 +43,10 @@ struct SkyRules {
 
 // The unit vector to the moon at `days` since the first day's midnight.
 [[nodiscard]] Vec3 moonDirection(const SkyRules& rules, double days) noexcept;
+
+// The apparent direction in Modern. The calendar and lit fraction still
+// follow moonPhase, including during an eclipse.
+[[nodiscard]] Vec3 modernMoonDirection(const SkyRules& rules, double days) noexcept;
 
 // A direction seen at `hour` (x east, y north, z up) in the stars' own
 // frame, which turns round the sky's pole with the sun: the stars rise in

@@ -1,14 +1,22 @@
 #include "mm6r/app/places.h"
 
+#include "mm6r/core/vfs.h"
 #include "mm6r/platform/window.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <system_error>
+
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace mm6r::app {
 
@@ -32,6 +40,39 @@ std::optional<std::filesystem::path> childNamed(const std::filesystem::path& dir
 }
 
 } // namespace
+
+std::optional<std::filesystem::path> bundleParent(const std::filesystem::path& base) {
+    const auto contents = base.parent_path();
+    const auto app = contents.parent_path();
+    if (base.filename() == "Resources" && contents.filename() == "Contents" && app.extension() == ".app") {
+        return app.parent_path();
+    }
+    return std::nullopt;
+}
+
+OwnFiles bundleFiles(const std::filesystem::path& resources, const std::filesystem::path& support) {
+    return {.rules = resources / "rules",
+            .ui = resources / "ui",
+            .lang = resources / "lang",
+            .written = support,
+            .bundled = true};
+}
+
+bool hasGameArchives(const std::filesystem::path& dir) {
+    core::Vfs vfs;
+    return vfs.mountDirectory(dir) && vfs.exists("data/bitmaps.lod") && vfs.exists("data/icons.lod") &&
+           vfs.exists("data/sprites.lod") && vfs.exists("data/games.lod");
+}
+
+std::optional<std::filesystem::path> rememberedGame(const std::filesystem::path& support) {
+    std::ifstream input(support / "game-path", std::ios::binary);
+    const std::string saved{std::istreambuf_iterator<char>(input), {}};
+    const std::filesystem::path dir(saved);
+    if (!dir.is_absolute() || !hasGameArchives(dir)) {
+        return std::nullopt;
+    }
+    return dir;
+}
 
 OwnFiles ownFilesFor(const std::filesystem::path& programDir, const std::filesystem::path& sourceTree) {
     const auto shipped = programDir / "mm6r";
@@ -62,6 +103,11 @@ std::optional<std::filesystem::path> sourceTreeAbove(const std::filesystem::path
 const OwnFiles& ownFiles() {
     static const OwnFiles files = [] {
         const auto programDir = platform::programDirectory();
+#if defined(__APPLE__)
+        if (bundleParent(programDir)) {
+            return bundleFiles(programDir, platform::preferencesDirectory());
+        }
+#endif
         return ownFilesFor(programDir, sourceTreeAbove(programDir).value_or(programDir));
     }();
     return files;
@@ -73,17 +119,33 @@ bool holdsGame(const std::filesystem::path& dir) {
 }
 
 bool canWriteInto(const std::filesystem::path& dir) {
-    const auto probe = dir / "mm6r-write-probe.tmp";
-    bool made = false;
-    {
-        std::ofstream out(probe, std::ios::binary | std::ios::trunc);
-        out << "mm6r";
-        out.close();
-        made = !out.fail();
+    // Create exclusively and keep cleanup tied to the open file, even during concurrent starts.
+#if defined(_WIN32)
+    const auto prefix = "mm6r-write-" + std::to_string(GetCurrentThreadId()) + "-";
+    for (int attempt = 0; attempt < 16; ++attempt) {
+        const auto probe = dir / (prefix + std::to_string(attempt) + ".tmp");
+        const HANDLE file = CreateFileW(probe.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                        FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+        if (file == INVALID_HANDLE_VALUE) {
+            if (GetLastError() == ERROR_FILE_EXISTS) {
+                continue;
+            }
+            return false;
+        }
+        DWORD count = 0;
+        const bool wrote = WriteFile(file, "mm6r", 4, &count, nullptr) != 0 && count == 4;
+        return CloseHandle(file) != 0 && wrote;
     }
-    std::error_code ignored;
-    std::filesystem::remove(probe, ignored);
-    return made;
+    return false;
+#else
+    auto probe = (dir / "mm6r-write-XXXXXX").string();
+    const int file = ::mkstemp(probe.data());
+    if (file < 0) {
+        return false;
+    }
+    const bool wrote = ::unlink(probe.c_str()) == 0 && ::write(file, "mm6r", 4) == 4;
+    return ::close(file) == 0 && wrote;
+#endif
 }
 
 std::filesystem::path localAppData() {
@@ -133,7 +195,7 @@ std::filesystem::path ownWrittenFolder(const std::filesystem::path& preferred, b
 }
 
 std::filesystem::path settingsFile(const std::filesystem::path& programDir, const OwnFiles& own) {
-    if (holdsGame(programDir)) {
+    if (!own.bundled && holdsGame(programDir)) {
         return childNamed(programDir, "mm6.ini").value_or(programDir / "mm6.ini");
     }
     return own.written / "mm6r.ini";

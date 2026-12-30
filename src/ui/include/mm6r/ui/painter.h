@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mm6r/assets/asset_catalog.h"
+#include "mm6r/assets/atmosphere.h"
 #include "mm6r/assets/font_atlas.h"
 #include "mm6r/render/canvas.h"
 #include "mm6r/render/texture.h"
@@ -15,9 +16,15 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace mm6r::ui {
+
+// Only the party HUD's face bindings take outdoor light. The phase stays
+// with the slot as the character changes expression.
+[[nodiscard]] std::optional<render::Canvas::Portrait> portraitLight(std::string_view imageFrom,
+                                                                    const assets::Atmosphere& environment);
 
 // Draws placed layouts (06-ui-overlay.md): images and buttons from the icons
 // of icons.lod, labels in the player's bitmap font at a whole multiple of
@@ -30,7 +37,7 @@ public:
 
     // Draws `placed` (from arrange at `scale` pixels to a unit) in its order.
     void draw(render::Canvas& canvas, const std::vector<Placed>& placed, float scale, const Strings& strings,
-              const Bindings& bindings);
+              const Bindings& bindings, const assets::Atmosphere& environment = {});
     // A picture of the caller's, drawn where a node names it (`image` or
     // what `imageFrom` gives); `make` is called only while it is not kept.
     void provide(const std::string& name, const std::function<core::Image()>& make);

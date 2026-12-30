@@ -1,0 +1,81 @@
+#pragma once
+
+#include "mm6r/assets/indoor_mesh.h"
+#include "mm6r/core/image.h"
+
+#include <array>
+#include <functional>
+#include <map>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace mm6r::assets {
+
+enum class StreetFinish {
+    Door,
+    Window,
+    Timber,
+    Masonry,
+    Roof,
+    Paving,
+    Plaster,
+    Beam,
+    Eaves,
+    Slate,
+    Limestone,
+    Gravel,
+    Verge
+};
+
+struct ArchitectureArt {
+    core::Image detail, street;
+    std::map<std::string, StreetFinish> finishes;
+    core::Image quarry;
+};
+
+// Built-in keys from temporary interiors, or an empty image for an unknown key.
+[[nodiscard]] core::Image roomTexture(std::string_view key, const ArchitectureArt& art);
+
+struct DoorPanel {
+    Vec3 centre{0}, outward{0};
+    float width = 0, height = 0;
+};
+
+// Add the visible joinery only, without changing the original event faces.
+void addDoorPanels(WorldMesh& mesh, std::span<const DoorPanel> doors);
+
+[[nodiscard]] core::Image streetMap(StreetFinish finish, const core::Image& base, const ArchitectureArt& art);
+[[nodiscard]] core::Image streetSurfaceMap(StreetFinish finish, const core::Image& colour);
+
+// Group pitched triangles at the end of one outdoor sector. When requested,
+// the battered stone supports immediately precede them. Counts are in indices.
+[[nodiscard]] u32 partitionRoof(const WorldMesh& mesh, const MeshBatch& batch, std::vector<u32>& indices,
+                                u32* footings = nullptr);
+
+// Group whole terrain cells near entrances at the end of the index buffer.
+// Returns the number of paving indices. Zero leaves the original order intact.
+[[nodiscard]] u32 partitionPaving(const WorldMesh& mesh, const MeshBatch& batch, std::vector<u32>& indices);
+// Mark exposed sides and corners on the upload copy of complete terrain cells.
+void markPavingEdges(std::span<WorldVertex> upload, std::span<const u32> paved);
+// Mixed terrain keeps its original colour. Alpha carries the dirt coverage.
+[[nodiscard]] core::Image vergeSurfaceMap(const core::Image& base, const core::Image& dirt);
+
+// Tangent normal xy, perceptual roughness, metallic. Reserve zero so
+// image mip generation never treats the metal channel as transparency.
+[[nodiscard]] core::Image surfaceMap(const core::Image& base, bool terrain, bool trim);
+[[nodiscard]] core::Image trimAtlas();
+// Higher frequency material detail for static walls and pitched roofs.
+[[nodiscard]] core::Image facadeMap(const MeshBatch& source, const core::Image& base,
+                                    const core::Image& atlas);
+inline constexpr std::string_view kTrimTexture = "#architecture";
+// Returns the number of added triangles. Run after moving faces are known.
+// The optional lookup identifies textures actually drawn with the window finish.
+// Append flight obstacles for high roof structures to solids. Porch roofs
+// go only to shelters, for precipitation at the eye.
+std::size_t addArchitecture(WorldMesh& mesh, std::span<const data::DlvDoor> doors = {},
+                            const std::function<bool(std::string_view)>& window = {},
+                            std::vector<std::array<Vec3, 3>>* solids = nullptr,
+                            std::vector<std::array<Vec3, 3>>* shelters = nullptr);
+} // namespace mm6r::assets

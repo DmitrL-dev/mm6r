@@ -1,6 +1,7 @@
 #include "mm6r/render/shader_blob.h"
 
 #include "mm6r/shaders/fireshadow.h"
+#include "mm6r/shaders/skin.h"
 #include "mm6r/shaders/world.h"
 
 namespace mm6r::render {
@@ -107,12 +108,14 @@ std::optional<std::size_t> drawUniformBytes(const shaders::Blob* vertexTable,
 
 } // namespace
 
-std::optional<std::size_t> worldDrawUniformBytes(std::string_view profile) {
-    return drawUniformBytes(shaders::kShader_vs_world, shaders::kShader_fs_world, profile);
+std::optional<std::size_t> worldDrawUniformBytes(std::string_view profile, bool skinned) {
+    return drawUniformBytes(skinned ? shaders::kShader_vs_skin : shaders::kShader_vs_world,
+                            shaders::kShader_fs_world, profile);
 }
 
-std::optional<std::size_t> fireShadowDrawUniformBytes(std::string_view profile) {
-    return drawUniformBytes(shaders::kShader_vs_fireshadow, shaders::kShader_fs_fireshadow, profile);
+std::optional<std::size_t> fireShadowDrawUniformBytes(std::string_view profile, bool skinned) {
+    return drawUniformBytes(skinned ? shaders::kShader_vs_skin_fire : shaders::kShader_vs_fireshadow,
+                            shaders::kShader_fs_fireshadow, profile);
 }
 
 } // namespace mm6r::render

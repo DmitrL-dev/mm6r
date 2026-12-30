@@ -1,9 +1,11 @@
 #include "mm6r/ui/painter.h"
 
+#include "mm6r/assets/moonlight.h"
 #include "mm6r/rules/inventory.h"
 #include "mm6r/ui/coloured_text.h"
 #include "mm6r/ui/shapes.h"
 
+#include <glm/common.hpp>
 #include <glm/geometric.hpp>
 
 #include <algorithm>
@@ -47,6 +49,91 @@ void keepDark(core::Image& image, int below) {
 }
 
 } // namespace
+
+std::optional<render::Canvas::Portrait> portraitLight(std::string_view imageFrom,
+                                                      const assets::Atmosphere& environment) {
+    if (!environment.active) {
+        return std::nullopt;
+    }
+    constexpr std::string_view kParty = "party.";
+    constexpr std::string_view kHireling = "hud.hireling.";
+    constexpr std::string_view kFace = ".face";
+    const bool companion = imageFrom.starts_with(kHireling);
+    if (!companion && !imageFrom.starts_with(kParty)) {
+        return std::nullopt;
+    }
+    imageFrom.remove_prefix(companion ? kHireling.size() : kParty.size());
+    if (imageFrom.size() != kFace.size() + 1 || imageFrom.front() < '0' || imageFrom.front() > '3' ||
+        imageFrom.substr(1) != kFace) {
+        return std::nullopt;
+    }
+
+    render::Canvas::Portrait light;
+    light.exposure = std::clamp(environment.exposure, 0.0f, 1.0f);
+    light.temperature = environment.temperature;
+    light.humidity = std::clamp(environment.humidity, 0.0f, 1.0f);
+    light.heat = std::clamp(environment.heat, 0.0f, 1.0f);
+    light.condensation =
+        light.humidity * (1.0f - glm::smoothstep(0.2f, 2.6f, environment.temperature - environment.dewPoint));
+    // A roof intercepts new drops, not water already on the party.
+    light.damp = std::clamp(environment.damp, 0.0f, 1.0f);
+    light.frost = std::clamp(environment.frost, 0.0f, 1.0f) * std::max(light.damp, light.exposure);
+    light.weather = glm::clamp(environment.weather, 0.0f, 1.0f);
+    light.weather *= Vec4(light.exposure, light.exposure, light.exposure, 1);
+    light.cover = std::clamp(environment.cover, 0.0f, 1.0f);
+    light.flash = std::clamp(environment.events.x, 0.0f, 1.0f) * (0.25f + 0.75f * light.exposure);
+    light.aurora = std::clamp(environment.events.z, 0.0f, 1.0f) * light.exposure;
+    light.rainbow = std::clamp(environment.events.w, 0.0f, 1.0f) * light.exposure;
+    light.wind = std::clamp(environment.wind, 0.0f, 1.0f);
+    light.seconds = environment.seconds;
+    light.seed = static_cast<float>(imageFrom.front() - '0' + (companion ? 5 : 1)) * 7.37f;
+
+    const float elevation = environment.sun.z;
+    const float day = glm::smoothstep(-0.12f, 0.20f, elevation);
+    light.night = 1.0f - glm::smoothstep(-0.17f, -0.01f, elevation);
+    light.sunset =
+        glm::smoothstep(-0.20f, -0.025f, elevation) * (1.0f - glm::smoothstep(0.02f, 0.32f, elevation));
+    const float solarShadow = assets::solarEclipse(environment.sun, environment.moon);
+    const float lunarShadow = assets::lunarEclipse(environment.sun, environment.moon);
+    const float moon = light.night * std::clamp(environment.moonLit, 0.0f, 1.0f) *
+                       glm::smoothstep(-0.05f, 0.05f, environment.moon.z);
+    const float moonGlow = moon * (1.0f - lunarShadow);
+    light.stars = light.exposure * light.night * (1.0f - 0.7f * moonGlow) * (1.0f - light.cover) *
+                  (1.0f - light.weather.w);
+
+    // Keep some cool fill even on a moonless night. Cloud and rain soften
+    // the hot side of the portrait more than they dim the eye sockets.
+    const float diffuse = std::max(light.cover, std::clamp(environment.weather.x, 0.0f, 1.0f));
+    light.ambient = glm::mix(Vec3(0.65f, 0.72f, 0.86f), Vec3(0.94f, 0.94f, 0.93f), day);
+    light.ambient += Vec3(0.10f, -0.01f, -0.06f) * light.sunset * (1.0f - 0.62f * diffuse);
+    light.ambient -= Vec3(0.13f, 0.085f, 0.027f) * diffuse * (0.35f + 0.65f * day);
+    light.ambient -= Vec3(0.17f, 0.14f, 0.09f) * solarShadow;
+    const Vec3 sunColour = Vec3(0.23f, 0.21f, 0.17f) * day + Vec3(0.33f, 0.15f, 0.038f) * light.sunset;
+    const Vec3 moonColour = Vec3(0.11f, 0.16f, 0.24f) * assets::lunarTransmission(lunarShadow);
+    light.key = (sunColour * (1.0f - 0.91f * solarShadow) + moonColour * moon) * (1.0f - 0.82f * diffuse);
+    // The same thin, high cloud that catches the ice halo in skyLights.
+    const float veil =
+        glm::smoothstep(0.14f, 0.46f, light.cover) * (1.0f - glm::smoothstep(0.52f, 0.74f, light.cover));
+    light.ambient += Vec3(0.02f, 0.025f, 0.033f) * veil * (day * (1.0f - solarShadow) + moonGlow);
+    light.key *= 0.17f + 0.83f * light.exposure;
+    light.ambient *= 0.94f + 0.06f * light.exposure;
+    light.key += Vec3(0.44f, 0.55f, 0.72f) * light.flash;
+
+    // The same right vector as Camera::right. A light along the party's
+    // heading illuminates their faces; one behind them catches the rim.
+    const Vec2 right(environment.facing.y, -environment.facing.x);
+    light.north = right.y;
+    light.crosswind = std::clamp(glm::dot(right, environment.airflow), -1.0f, 1.0f) * light.exposure;
+    const float azimuth = environment.events.y;
+    const Vec3 strike(std::cos(azimuth), std::sin(azimuth), 0.65f);
+    const Vec3 sky = environment.sun * (day + light.sunset) + environment.moon * moon;
+    const Vec3 source = glm::mix(sky, strike, light.flash);
+    const Vec3 direction(glm::dot(right, Vec2(source)), source.z, glm::dot(environment.facing, Vec2(source)));
+    if (glm::dot(direction, direction) > 0.00001f) {
+        light.direction = glm::normalize(direction);
+    }
+    return light;
+}
 
 const render::Texture* Painter::icon(const std::string& name, bool colorKey, bool oval, int darkBelow,
                                      const std::optional<std::array<float, 4>>& crop, float rotate,
@@ -372,7 +459,7 @@ void Painter::drawGrid(render::Canvas& canvas, const Placed& grid, float scale, 
 }
 
 void Painter::draw(render::Canvas& canvas, const std::vector<Placed>& placed, float scale,
-                   const Strings& strings, const Bindings& bindings) {
+                   const Strings& strings, const Bindings& bindings, const assets::Atmosphere& environment) {
     // Text at a whole multiple of the font's pixels keeps its strokes whole.
     const float textScale = std::max(1.0f, std::floor(scale));
     std::map<std::string_view, float> textEnds; // of the labels with an id drawn so far
@@ -498,7 +585,14 @@ void Painter::draw(render::Canvas& canvas, const std::vector<Placed>& placed, fl
                                                      static_cast<float>(std::max(node.smooth, 1))
                                                : p.size;
                 const std::array<render::Canvas::Quad, 1> quad{{{.position = p.position, .size = size}}};
-                canvas.draw(*texture, quad, colourOf(node, bindings));
+                const u32 tint = colourOf(node, bindings);
+                if (const auto light = node.type == Node::Type::Image
+                                           ? portraitLight(node.imageFrom, environment)
+                                           : std::nullopt) {
+                    canvas.portrait(*texture, quad.front(), *light, tint);
+                } else {
+                    canvas.draw(*texture, quad, tint);
+                }
             }
             break;
         }
@@ -554,12 +648,39 @@ void Painter::draw(render::Canvas& canvas, const std::vector<Placed>& placed, fl
             if (!node.id.empty()) {
                 textEnds[node.id] = x + width;
             }
+            // A single three-slice backing follows the actual text bounds,
+            // without introducing another layout or input node.
+            const auto backing = [&](Vec2 at, Vec2 size) {
+                if (node.image.empty() && node.imageFrom.empty())
+                    return;
+                const auto name = !node.imageFrom.empty() && bindings
+                                      ? bindings(node.imageFrom).value_or(std::string())
+                                      : node.image;
+                if (name.empty())
+                    return;
+                const auto* ribbon = icon(name, node.colorKey);
+                if (!ribbon)
+                    return;
+                const float pad = 3.5f * labelScale;
+                const float h = size.y + pad * 2;
+                const float end =
+                    h * static_cast<float>(ribbon->size().x) / (3 * static_cast<float>(ribbon->size().y));
+                const Vec2 start = at - Vec2(pad);
+                const float w = size.x + pad * 2;
+                constexpr float third = 1.0f / 3;
+                const std::array<render::Canvas::Quad, 3> quads{
+                    {{start - Vec2(end, 0), {end, h}, {0, 0}, {third, 1}},
+                     {start, {w, h}, {third, 0}, {2 * third, 1}},
+                     {start + Vec2(w, 0), {end, h}, {2 * third, 0}, {1, 1}}}};
+                canvas.draw(*ribbon, quads);
+            };
+            const float step = static_cast<float>(m_font->height()) * labelScale;
             // Too wide for it: lines up from its place (wrapUp).
             if (node.wrapUp && width > p.size.x) {
                 const auto lines = wrapRuns(
                     runs, p.size.x, [&](std::string_view part) { return m_font->width(part, labelScale); });
-                const float step = static_cast<float>(m_font->height()) * labelScale;
                 float y = p.position.y - (step * static_cast<float>(lines.size() - 1));
+                backing({p.position.x, y}, {p.size.x, step * static_cast<float>(lines.size())});
                 for (const auto& line : lines) {
                     float lineWidth = 0.0f;
                     for (const auto& run : line) {
@@ -587,6 +708,7 @@ void Painter::draw(render::Canvas& canvas, const std::vector<Placed>& placed, fl
                 }
                 break;
             }
+            backing({x, p.position.y}, {width, step});
             for (const auto& run : runs) {
                 const auto glyphs =
                     m_font->layout(run.text, {std::round(x), std::round(p.position.y)}, labelScale);

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cstdint>
 #include <string_view>
@@ -368,6 +369,7 @@ std::optional<Event> translate(const SDL_Event& event) {
         return Event{.type = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? Event::Type::MouseDown
                                                                        : Event::Type::MouseUp,
                      .modifiers = translateModifiers(SDL_GetModState()),
+                     .clicks = event.button.clicks,
                      .button = *button};
     }
     case SDL_EVENT_MOUSE_WHEEL: {
@@ -500,8 +502,9 @@ std::optional<Key> keyNamed(std::string_view name) {
     return std::nullopt;
 }
 
-std::filesystem::path programDirectory() {
-    const char* base = SDL_GetBasePath();
+namespace {
+
+std::filesystem::path sdlDirectory(const char* base) {
     if (base == nullptr) {
         return {};
     }
@@ -510,6 +513,54 @@ std::filesystem::path programDirectory() {
     const std::string_view text(base);
     const std::filesystem::path dir{std::u8string(text.begin(), text.end())};
     return dir.has_filename() ? dir : dir.parent_path();
+}
+
+} // namespace
+
+std::filesystem::path programDirectory() {
+    return sdlDirectory(SDL_GetBasePath());
+}
+
+std::filesystem::path preferencesDirectory() {
+    char* base = SDL_GetPrefPath("", "mm6r");
+    const auto dir = sdlDirectory(base);
+    SDL_free(base);
+    return dir;
+}
+
+Result<std::filesystem::path> chooseFolder(const std::string& title) {
+    const auto properties = SDL_CreateProperties();
+    if (!properties || !SDL_SetStringProperty(properties, SDL_PROP_FILE_DIALOG_TITLE_STRING, title.c_str())) {
+        const auto error = makeError("Cannot prepare folder dialog", SDL_GetError());
+        SDL_DestroyProperties(properties);
+        return error;
+    }
+    // SDL can call back from a different thread. Keep pumping the main
+    // thread until the result has been copied out of SDL's file list.
+    struct Choice {
+        Result<std::filesystem::path> result{std::filesystem::path{}};
+        std::atomic<bool> done = false;
+    } choice;
+    const auto complete = [](void* data, const char* const* files, int) {
+        auto& answer = *static_cast<Choice*>(data);
+        if (files == nullptr) {
+            answer.result = makeError("Cannot open folder dialog", SDL_GetError());
+        } else if (*files != nullptr) {
+            answer.result = sdlDirectory(*files);
+        }
+        answer.done = true;
+    };
+    SDL_ShowFileDialogWithProperties(SDL_FILEDIALOG_OPENFOLDER, complete, &choice, properties);
+    SDL_DestroyProperties(properties);
+    while (!choice.done) {
+        SDL_PumpEvents();
+        SDL_Delay(10);
+    }
+    return choice.result;
+}
+
+void showError(const std::string& message) {
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "mm6r", message.c_str(), nullptr);
 }
 
 std::optional<Event> pollEvent() {

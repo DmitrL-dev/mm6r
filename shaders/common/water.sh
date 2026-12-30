@@ -92,14 +92,24 @@ vec4 seaWaves(vec2 at, vec2 dx, vec2 dy, vec2 down, float river)
 	}
 	vec2 wind = windWay();
 	vec2 side = vec2(-wind.y, wind.x);
-	vec2 p = vec2(dot(at, wind), dot(at, side));
+	// Turning the whole atlas with every gust moves a distant crest by
+	// hundreds of metres. Keep its phase on the map and steer its slopes.
+	bool modern = u_sun.w > 0.5;
+	vec2 p = modern ? at : vec2(dot(at, wind), dot(at, side));
 	// A pixel's size: between the mean of its sides and its longer side, so
 	// that the water a slanting pixel holds is neither lost nor smeared.
 	float shorter = min(length(dx), length(dy));
 	float longer = max(length(dx), length(dy));
 	float size = max(sqrt(shorter * longer), 0.25 * longer);
 	vec2 drift = vec2(u_water.y * 0.02, u_water.y * -0.013);
-	float gust = 0.55 + 0.9 * (0.65 * noise(at / 2600.0 + drift) + 0.35 * noise(at / 900.0 - drift * 1.7));
+	if (modern)
+	{
+		// Resolve short ripples through their slope variance. The gusts
+		// traverse one noise period during the same hour as the waves.
+		size = max(3.0, max(size * 1.15, 0.46 * longer));
+		drift = vec2(1.0, -1.0) * (u_water.y * (289.0 / 3600.0));
+	}
+	float gust = 0.55 + 0.9 * (0.65 * noise(at / 2600.0 + drift) + 0.35 * noise(at / 900.0 - drift * (modern ? 1.0 : 1.7)));
 	vec4 waves = waveBandSeen(0.0, p, size, u_waves.x, u_waveTurns.x, 1.0) * (1.0 - river);
 	waves.zw *= 1.0 - river;
 	if (river > 0.01)
@@ -108,7 +118,7 @@ vec4 seaWaves(vec2 at, vec2 dx, vec2 dy, vec2 down, float river)
 		const float speed = 70.0; // map units a second
 		float first = fract(u_water.y / period);
 		float second = fract(u_water.y / period + 0.5);
-		vec2 flow = vec2(dot(down, wind), dot(down, side)) * (speed * period);
+		vec2 flow = (modern ? down : vec2(dot(down, wind), dot(down, side))) * (speed * period);
 		float share = 1.0 - abs(2.0 * first - 1.0);
 		vec2 one = p - flow * first;
 		vec2 other = p - flow * second;
@@ -127,13 +137,63 @@ vec4 seaWaves(vec2 at, vec2 dx, vec2 dy, vec2 down, float river)
 		waves += waveBandSeen(2.0, p, size, u_waves.z, u_waveTurns.z, gust);
 	}
 	waves.zw += vec2_splat(0.5 * u_waves.w * gust * gust);
+	if (modern)
+	{
+		// Remove the atlas's preferred axis and restore the stronger
+		// along-wind slope. Its unresolved variance stays in wind space.
+		vec2 slope = waves.xy * vec2(0.89, 1.15);
+		waves.xy = 0.84 * slope + 0.30 * wind * dot(slope, wind);
+		return waves;
+	}
 	return vec4(wind * waves.x + side * waves.y, waves.zw);
 }
 
 // The normal of the water whose waves are `waves` (seaWaves).
 vec3 wavesNormal(vec4 waves)
 {
-	return normalize(vec3(-waves.xy, 1.0));
+	float resolved = u_sun.w > 0.5 ? inversesqrt(1.0 + 44.0 * (waves.z + waves.w)) : 1.0;
+	return normalize(vec3(-waves.xy * resolved, 1.0));
+}
+
+// A rough water surface sees a broad cone of the sky. Keep the large
+// shapes on the same cloud plane and use the sun's separate slope integral
+// below for its disc. Tiny stars and cloud fibres average into the sky.
+vec3 waterSky(vec3 ray, vec2 origin)
+{
+	if (u_sun.w <= 0.5)
+	{
+		return skyColour(ray, origin, false);
+	}
+	vec3 sun = u_sun.xyz;
+	float day = smoothstep(-0.12, 0.2, sun.z);
+	float moon = visibleMoonlight();
+	vec3 sky = scatteredAir(ray, sun, moon, day);
+	float cover = u_clouds.x;
+	float clear = 1.0 - smoothstep(0.54, 0.97, cover);
+	if (day > 0.0 && cover > 0.0)
+	{
+		vec2 at = origin + ray.xy * (u_skyPlane.x / max(ray.z, 0.08));
+		vec2 p = at * u_skyPlane.y + u_skyPlane.zw + vec2(0.0, u_clouds.w * 0.002);
+		float edge = cloudThreshold();
+		float cloud = smoothstep(edge - 0.12, edge + 0.23, fbm(p, 2));
+		float visible = smoothstep(0.08, 0.38, ray.z) * smoothstep(0.0, 0.14, cover);
+		vec3 light = sunColour(sun.z) * mix(0.83, 0.44, cover * cover);
+		sky = mix(sky, light, cloud * visible * day * 0.75);
+	}
+	if (day < 1.0)
+	{
+		float off = max(0.0, 1.0 - dot(ray, u_moon.xyz));
+		vec3 lunar = vec3(0.32, 0.41, 0.56) * (moon / (1.0 + 121.0 * off));
+		sky += (northernLights(ray, true) + lunar) * ((1.0 - day) * clear);
+	}
+	if (u_skyEvents.w > 0.001)
+	{
+		vec3 arc = (dot(ray, -sun) - vec3(0.739, 0.749, 0.759)) * 33.0;
+		sky += exp(-arc * arc) * (0.072 * u_skyEvents.w);
+	}
+	float strike = dot(ray.xy, vec2(cos(u_skyEvents.y), sin(u_skyEvents.y)));
+	sky += vec3(0.32, 0.42, 0.65) * (u_skyEvents.x / (1.0 + 8.0 * max(0.0, 1.0 - strike)));
+	return sky;
 }
 
 // The water whose own colour lit is `base`, at `at`, seen from the eye
@@ -147,9 +207,16 @@ vec3 waterSurface(vec3 base, vec3 at, vec3 towardsEye, vec3 normal, vec4 haze, v
 	vec3 mirrored = reflect(-towardsEye, normal);
 	// A wave cannot mirror what lies below the horizon: the sky just above it.
 	mirrored.z = max(abs(mirrored.z), 0.01);
-	vec3 sky = mix(skyColour(normalize(mirrored), at.xy), haze.rgb, haze.w);
+	vec3 sky = mix(waterSky(normalize(mirrored), at.xy), haze.rgb, haze.w);
 	sky = mix(sky, near.rgb, near.a);
 	float facing = clamp(dot(normal, towardsEye), 0.0, 1.0);
+	if (u_sun.w > 0.5)
+	{
+		// At grazing angles a trough is masked by neighbouring crests.
+		// Blend towards the mean normal before evaluating Fresnel.
+		float below = clamp(towardsEye.z, 0.0, 1.0);
+		facing = mix(below, facing, mix(0.26, 0.84, smoothstep(0.0, 0.55, below)));
+	}
 	float share = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
 	return mix(base * 0.75, sky, share);
 }
@@ -188,12 +255,22 @@ vec3 sunOnWater(vec3 towardsEye, vec4 waves, float light)
 	vec2 wind = windWay();
 	vec2 along = vec2(dot(off, wind), dot(off, vec2(-wind.y, wind.x)));
 	// The sun's disc is not a point.
-	vec2 spread = waves.zw + vec2_splat(0.0001);
+	vec2 spread = waves.zw + vec2_splat(u_sun.w > 0.5 ? 0.0016 : 0.0001);
 	float share = exp(-0.5 * (along.x * along.x / spread.x + along.y * along.y / spread.y)) /
 	              (6.2831853 * sqrt(spread.x * spread.y));
 	float fresnel = 0.02 + 0.98 * pow(1.0 - clamp(dot(halfway, towardsEye), 0.0, 1.0), 5.0);
 	float h2 = halfway.z * halfway.z;
 	float mirrored = min(fresnel * share / (4.0 * max(towardsEye.z, 0.05) * h2 * h2), 40.0);
+	if (u_sun.w > 0.5)
+	{
+		// The glitter path remains broad, with room for wave detail in
+		// its bright centre. Dust and a solar eclipse veil direct light.
+		float radius = mix(0.031, 0.024, smoothstep(0.0, 0.52, u_moon.z));
+		float visible = smoothstep(radius - 0.0135, radius + 0.0135, length(sun - u_moon.xyz));
+		visible *= 1.0 - 0.58 * u_atmosphere.z;
+		float highlight = (0.69 + 0.18 * sun.z) * mirrored / (0.68 + mirrored);
+		return sunColour(sun.z) * (shown * visible * highlight);
+	}
 	const float brightness = 8.0; // the sun's light against the sky's
 	return sunColour(sun.z) * brightness * shown * mirrored;
 }
@@ -246,7 +323,7 @@ vec3 fallingWater(vec3 painted, vec3 lit, vec3 at)
 	vec3 normal = normalize(towardsEye + across * (bendAcross * 1.6) + vec3(0.0, 0.0, bendUp * 0.8));
 	vec3 mirrored = reflect(-towardsEye, normal);
 	mirrored.z = abs(mirrored.z) + 0.02;
-	vec3 sky = skyColour(normalize(mirrored), at.xy);
+	vec3 sky = waterSky(normalize(mirrored), at.xy);
 	float facing = clamp(dot(normal, towardsEye), 0.0, 1.0);
 	float fresnel = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
 	float light = dot(painted, vec3(0.3, 0.59, 0.11));

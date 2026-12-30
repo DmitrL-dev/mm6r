@@ -15,7 +15,21 @@ struct OwnFiles {
     // What mm6r writes of its own (the images it makes, the notes of F6 and
     // of slow frames): mm6r\ shipped, else the program's folder.
     std::filesystem::path written;
+    // A macOS app reads from Contents/Resources and writes only outside it.
+    bool bundled = false;
 };
+
+// The directory beside a macOS app, given SDL's base path inside it.
+[[nodiscard]] std::optional<std::filesystem::path> bundleParent(const std::filesystem::path& base);
+
+[[nodiscard]] OwnFiles bundleFiles(const std::filesystem::path& resources,
+                                   const std::filesystem::path& support);
+
+// Finder needs every archive required by AssetCatalog::open, in any letter case.
+[[nodiscard]] bool hasGameArchives(const std::filesystem::path& dir);
+
+// A saved choice is usable only while the directory still holds the game.
+[[nodiscard]] std::optional<std::filesystem::path> rememberedGame(const std::filesystem::path& support);
 
 // The own files for a program in `programDir`: shipped when
 // `programDir`/mm6r/rules/mm6.json is there, else those of `sourceTree`

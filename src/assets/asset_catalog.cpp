@@ -1,14 +1,21 @@
 #include "mm6r/assets/asset_catalog.h"
 
+#include "mm6r/assets/furnishings.h"
+#include "mm6r/assets/waystation.h"
 #include "mm6r/core/vfs.h"
 #include "mm6r/data/lod_entry.h"
 #include "mm6r/data/lod_inventory.h"
 #include "mm6r/data/lod_sprite.h"
 #include "mm6r/data/pcx.h"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <format>
+#include <fstream>
 #include <utility>
+
+#include "actor_models.h"
 
 namespace mm6r::assets {
 
@@ -320,6 +327,95 @@ Result<core::Image> AssetCatalog::sprite(std::string_view name, int paletteId) c
     return data::toImage(sprite.value(), palette.value());
 }
 
+void AssetCatalog::setOwnImages(std::filesystem::path directory, const std::map<int, int>& streetKinds) {
+    m_ownImages = std::move(directory);
+    const auto image = [this](std::string_view name) {
+        auto loaded = icon(name);
+        return loaded ? std::move(loaded).value() : core::Image{};
+    };
+    m_residents = {image("resident_faces.png"), image("resident_fabrics.png"), {}, {}, {}};
+    m_architecture = {image("architecture.png"), image("street.png"), {}, image("quarry.png")};
+    std::ifstream street(m_ownImages.parent_path() / "street.json", std::ios::binary);
+    if (street) {
+        const auto manifest = nlohmann::json::parse(street, nullptr, false);
+        for (const auto& [key, finish] :
+             {std::pair{"door", StreetFinish::Door}, std::pair{"window", StreetFinish::Window},
+              std::pair{"timber", StreetFinish::Timber}, std::pair{"masonry", StreetFinish::Masonry},
+              std::pair{"roof", StreetFinish::Roof}, std::pair{"paving", StreetFinish::Paving},
+              std::pair{"plaster", StreetFinish::Plaster}, std::pair{"beam", StreetFinish::Beam},
+              std::pair{"eaves", StreetFinish::Eaves}, std::pair{"slate", StreetFinish::Slate},
+              std::pair{"limestone", StreetFinish::Limestone}, std::pair{"gravel", StreetFinish::Gravel},
+              std::pair{"verge", StreetFinish::Verge}}) {
+            const auto names = manifest.find(key);
+            if (names == manifest.end() || !names->is_array()) {
+                continue;
+            }
+            for (const auto& name : *names) {
+                if (name.is_string() && !name.get_ref<const std::string&>().empty()) {
+                    auto texture = name.get<std::string>();
+                    std::ranges::transform(texture, texture.begin(), lowerAscii);
+                    m_architecture.finishes.emplace(std::move(texture), finish);
+                }
+            }
+        }
+    }
+    // The optional art manifest names monster catalogue keys in order of
+    // appearance variation. A missing family keeps its reconstructed mesh.
+    std::ifstream input(m_ownImages.parent_path() / "models" / "creatures.json", std::ios::binary);
+    if (input) {
+        const auto manifest = nlohmann::json::parse(input, nullptr, false);
+        const auto assign = [&](std::string_view key, Body body, Outfit outfit = Outfit::Resident) {
+            const auto names = manifest.find(key);
+            if (names == manifest.end() || !names->is_array())
+                return;
+            u32 variant = 0;
+            for (const auto& name : *names) {
+                const auto slot = variant++;
+                if (!name.is_string())
+                    continue;
+                for (const auto& entry : monsters().entries()) {
+                    if (!equalsIgnoringCase(entry.name, name.get_ref<const std::string&>()))
+                        continue;
+                    const auto group = frames().findGroup(entry.sprite(data::MonsterPose::Standing));
+                    if (!group || !m_residents.groups.emplace(*group, body).second)
+                        continue;
+                    if (outfit == Outfit::Resident) {
+                        m_residents.variants.emplace(*group, slot);
+                    } else {
+                        // Clothing follows the catalogue. Faces still follow the individual placement.
+                        m_residents.costumes.emplace(*group, Costume{outfit, slot % 3});
+                    }
+                }
+            }
+        };
+        for (const auto& creature : kCreatures)
+            assign(creature.key, creature.body);
+        assign("archer", Body::Human, Outfit::Archer);
+        assign("barbarian", Body::Human, Outfit::Barbarian);
+        assign("cleric", Body::Human, Outfit::Cleric);
+        assign("druid", Body::Skirt, Outfit::Druid);
+        assign("dwarf", Body::Human, Outfit::Dwarf);
+        assign("chain", Body::Human, Outfit::Chain);
+        assign("leather", Body::Human, Outfit::Leather);
+        assign("guard", Body::Human, Outfit::Guard);
+        assign("knight", Body::Human, Outfit::Knight);
+        assign("merchant", Body::Human, Outfit::Merchant);
+        assign("monk", Body::Human, Outfit::Monk);
+        assign("noble", Body::Human, Outfit::Noble);
+        assign("sorcerer", Body::Human, Outfit::Sorcerer);
+        assign("thief", Body::Human, Outfit::Thief);
+        assign("titan", Body::Human, Outfit::Titan);
+        assign("worker", Body::Human, Outfit::Worker);
+        assign("workerSkirt", Body::Skirt, Outfit::Worker);
+    }
+    for (const auto& [kind, sex] : streetKinds) {
+        if (const auto* person = monsters().byId(static_cast<std::size_t>(kind))) {
+            if (const auto group = frames().findGroup(person->sprite(data::MonsterPose::Standing)))
+                m_residents.groups.emplace(*group, sex == 1 ? Body::Skirt : Body::Human);
+        }
+    }
+}
+
 Result<core::Image> AssetCatalog::icon(std::string_view name, bool keyIndex0) const {
     // Our own pictures (ui/images/<name>.png).
     constexpr std::string_view kPng = ".png";
@@ -383,18 +479,69 @@ Result<std::span<const std::byte>> AssetCatalog::video(std::string_view name) co
     return core::makeError("no such video in anims/*.vid", std::string(name));
 }
 
+namespace {
+
+std::vector<core::Image> originalLevels(const data::LodImage& lod, bool colorKey) {
+    std::vector<core::Image> levels;
+    levels.reserve(lod.levels.size());
+    for (std::size_t level = 0; level < lod.levels.size(); ++level) {
+        levels.push_back(
+            data::toImage(lod, level, colorKey ? data::ColorKey::Index0 : data::ColorKey::AsFlagged));
+    }
+    return levels;
+}
+
+} // namespace
+
 std::vector<core::Image> AssetCatalog::textureLevels(std::string_view name, bool colorKey) const {
     const auto lod = image(Kind::Texture, name);
     if (!lod) {
         return {};
     }
-    std::vector<core::Image> levels;
-    levels.reserve(lod.value().levels.size());
-    for (std::size_t level = 0; level < lod.value().levels.size(); ++level) {
-        levels.push_back(
-            data::toImage(lod.value(), level, colorKey ? data::ColorKey::Index0 : data::ColorKey::AsFlagged));
+    return originalLevels(lod.value(), colorKey);
+}
+
+AssetCatalog::WorldTexture AssetCatalog::worldTexture(std::string_view name, bool colorKey) const {
+    if (name.starts_with("#room-") || name == kFurnishingsTexture || name == "#waystation") {
+        auto first = name == kFurnishingsTexture ? furnishingsAtlas(m_architecture)
+                     : name == "#waystation"     ? waystationAtlas()
+                                                 : roomTexture(name, m_architecture);
+        if (first.empty())
+            return {};
+        WorldTexture local;
+        local.size = IVec2(first.width(), first.height());
+        local.levels.push_back(std::move(first));
+        while (local.levels.back().width() > 1 || local.levels.back().height() > 1)
+            local.levels.push_back(core::downsample(local.levels.back()));
+        return local;
     }
-    return levels;
+    const auto decoded = image(Kind::Texture, name);
+    if (!decoded || decoded.value().levels.empty()) {
+        return {};
+    }
+    const auto& lod = decoded.value();
+    WorldTexture result;
+    result.size = IVec2(lod.width, lod.height);
+    auto picture = m_artPacks.texture(name, lod.width, lod.height);
+    if (!picture) {
+        result.levels = originalLevels(lod, colorKey);
+        return result;
+    }
+    // Apply the same key as the original shore mask, including its palette
+    // colour test. Keep any finer transparency painted by the artist.
+    if (colorKey || (lod.flags & data::kLodImageColorKey) != 0) {
+        const auto mask = data::toImage(lod, 0, data::ColorKey::Index0);
+        const u32 scale = picture->width() / lod.width;
+        for (u32 y = 0; y < picture->height(); ++y) {
+            for (u32 x = 0; x < picture->width(); ++x) {
+                if (mask.at(x / scale, y / scale).a == 0) {
+                    picture->at(x, y).a = 0;
+                }
+            }
+        }
+    }
+    result.levels.push_back(std::move(*picture));
+    return result;
 }
 
 Result<AssetCatalog::OutdoorMap> AssetCatalog::outdoorMap(std::string_view name) const {

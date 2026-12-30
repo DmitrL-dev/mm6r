@@ -1,9 +1,11 @@
+#include "mm6r/assets/outdoor_lighting.h"
 #include "mm6r/rules/weather.h"
 
 #include <doctest/doctest.h>
 #include <glm/geometric.hpp>
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
@@ -24,6 +26,15 @@ WeatherRules mm6Weather() {
     std::stringstream text;
     text << file.rdbuf();
     return mm6r::rules::parseWeatherRules(text.str(), "mm6.json").value();
+}
+
+TEST_CASE("The visual climate follows ground shares even under a common cloud layer") {
+    const auto rules = mm6Weather();
+    const std::array<float, 4> mixed{1, 1, 4, 2};
+    const auto sample = mm6r::rules::weatherAt(rules, mixed, 42, "test.odm", 166.25);
+    CHECK(sample.arid == doctest::Approx(0.5f));
+    CHECK(sample.cold == doctest::Approx(0.25f));
+    CHECK(mm6r::rules::weatherAt(rules, {}, 1, "test.odm", 0).arid == 0);
 }
 
 // A random source giving `values` in turn (each below the count asked).
@@ -84,6 +95,68 @@ TEST_CASE(
     CHECK(half.start < 4096);
     CHECK(half.end > 4096);
     CHECK(half.end < 8192);
+}
+
+TEST_CASE("weather: modern fog fades from clear air and reaches each map range smoothly") {
+    const auto rules = mm6Weather();
+    const auto& clear = rules.steps.front();
+    const auto& light = rules.steps.at(1);
+    const auto maximum = fogShare(rules, Fog{0, 1}, 1);
+    const auto sky = mm6r::assets::daylight({0, 0, 1}, {0, 0, -1}, 0, 0);
+    // The classic profile still applies its full share at the threshold.
+    const auto classic = fogAt(rules, clear.thickness);
+    REQUIRE(classic.has_value());
+    CHECK(fogShare(rules, *classic, clear.end) == maximum);
+    const auto onset = fogProfile(rules, clear.thickness);
+    CHECK(onset.share == 0);
+    CHECK(mm6r::assets::fogged(sky, onset.share).direct == sky.direct);
+    const auto halfway = fogProfile(rules, (clear.thickness + light.thickness) * 0.5f);
+    CHECK(halfway.share == doctest::Approx(maximum * 0.5f));
+    CHECK(halfway.start == doctest::Approx((clear.start + light.start) * 0.5f));
+    CHECK(halfway.end == doctest::Approx((clear.end + light.end) * 0.5f));
+    const auto dimmed = mm6r::assets::fogged(sky, halfway.share);
+    CHECK(dimmed.direct.y < sky.direct.y);
+    CHECK(dimmed.ambient.y > sky.ambient.y);
+    for (const auto& step : rules.steps) {
+        const auto at = fogProfile(rules, step.thickness);
+        CHECK(at.start == step.start);
+        CHECK(at.end == step.end);
+        CHECK(at.share == (step.thickness == clear.thickness ? 0.0f : maximum));
+        // Both the value and its rate of change settle at each join.
+        for (const float offset : {-0.0001f, 0.0001f}) {
+            const auto side = fogProfile(rules, step.thickness + offset);
+            CHECK(std::abs(side.start - at.start) < 0.02f);
+            CHECK(std::abs(side.end - at.end) < 0.02f);
+            CHECK(std::abs(side.share - at.share) < 0.000001f);
+            const auto a = mm6r::assets::fogged(sky, at.share);
+            const auto b = mm6r::assets::fogged(sky, side.share);
+            CHECK(glm::length(a.direct - b.direct) < 0.00001f);
+            CHECK(glm::length(a.ambient - b.ambient) < 0.00001f);
+        }
+    }
+}
+
+TEST_CASE("weather: fog profiles follow the supplied forecast and custom levels") {
+    auto rules = mm6Weather();
+    const mm6r::rules::WeatherNow scripted{.cover = 1, .snow = true};
+    CHECK(fogProfile(rules, scripted.fog).share == 0);
+    rules.levels = 2;
+    rules.levelsAll = 5;
+    rules.steps = {{0.2f, 300, 500}, {0.6f, 100, 200}, {0.6f, 80, 150}, {0.8f, 10, 60}};
+    const auto quarter = fogProfile(rules, 0.3f);
+    CHECK(quarter.share == doctest::Approx(0.0625f));
+    CHECK(quarter.start == doctest::Approx(268.75f));
+    CHECK(quarter.end == doctest::Approx(453.125f));
+    CHECK(fogProfile(rules, -1).share == 0);
+    CHECK(fogProfile(rules, 2).share == doctest::Approx(0.4f));
+    CHECK(fogProfile(rules, 2).end == 60);
+    CHECK(fogProfile(rules, 0.60001f).start == doctest::Approx(100));
+    rules.steps.resize(1);
+    CHECK(fogProfile(rules, 0).share == 0);
+    CHECK(fogProfile(rules, 0.1f).share == doctest::Approx(0.2f));
+    CHECK(fogProfile(rules, 0.2f).share == doctest::Approx(0.4f));
+    rules.steps.clear();
+    CHECK(fogProfile(rules, 1).share == 0);
 }
 
 TEST_CASE("weather: the fog lies by night and morning, by day only under the rainy sky, not in wind") {

@@ -15,6 +15,7 @@
 #include "mm6r/ui/coloured_text.h"
 #include "mm6r/ui/gem_model.h"
 #include "mm6r/ui/party_model.h"
+#include "mm6r/ui/shapes.h"
 #include "mm6r/ui/spell_text.h"
 #include "mm6r/ui/text_pattern.h"
 
@@ -42,6 +43,9 @@
 #include <tuple>
 #include <utility>
 #include <vector>
+
+#include "local_weather.h"
+#include "visits.h"
 
 namespace mm6r::app {
 
@@ -360,6 +364,21 @@ const char* ofShopAll(rules::ShopAll all, const char* sell, const char* identify
 
 } // namespace
 
+InGame::~InGame() = default;
+
+core::Result<void> InGame::replace(std::unique_ptr<InGame>& current,
+                                   core::Result<std::unique_ptr<InGame>> next) {
+    if (!next)
+        return next.error();
+    if (current) {
+        current->silenceLoops();
+        if (current->m_mixer)
+            current->m_mixer->stop(StormEcho::kVoice);
+    }
+    current = std::move(next).value();
+    return {};
+}
+
 InGame::InGame(const assets::AssetCatalog& catalog, const game::MapSource& maps,
                const rules::Movement& movement, const rules::Travel& travel, const rules::Clock& clock)
     : m_catalog(&catalog), m_maps(&maps), m_world(maps, travel, clock), m_movement(movement) {}
@@ -570,6 +589,7 @@ core::Result<std::unique_ptr<InGame>> InGame::start(const assets::AssetCatalog& 
     }
     game->m_font = assets::FontAtlas::build(font.value());
     game->m_fontTexture = render::Texture(game->m_font->image(), render::Texture::Filter::Point);
+    game->m_visits = std::make_unique<Visits>(*game, ownFiles().ui / "stories");
     // The layouts and strings of the source tree until the game is packaged (M14).
     auto strings = ui::Strings::load(ownFiles().lang / "en.json");
     if (!strings) {
@@ -1174,6 +1194,15 @@ void InGame::drawParty(IVec2 viewport) {
             // with it) and the menu's buttons are shown.
             {"hud.outside", "1"},
             {"hud.menu", "1"}});
+    if (m_options.modernGraphics) {
+        m_partyPainter->provide("#location", [] { return ui::hudRibbon(true); });
+        m_partyPainter->provide("#caption", [] { return ui::hudRibbon(false); });
+        (*hud)["hud.locationBacking"] = "#location";
+        (*hud)["hud.captionBacking"] = "#caption";
+    } else {
+        (*hud)["hud.locationBacking"] = "";
+        (*hud)["hud.captionBacking"] = "";
+    }
     // The sign of the turn-based mode over the view (read from the exe,
     // FUN_00435ed0): the hand in the party's phase, the hourglass in the
     // monsters', each a group of dsft.bin turning in real time,
@@ -1209,9 +1238,14 @@ void InGame::drawParty(IVec2 viewport) {
         (*hud)[std::format("party.{}.gem", i)] =
             ui::alarmGem(rules::ready(m_world.roster().characters[i], m_characterRules), alarm);
     }
-    // The faces as their expressions show them (read from the exe).
+    // Only the HUD sees the flash. Inspection windows keep the original
+    // expression, and the same visibility test controls the portrait light.
+    const bool exposed = m_world.outdoor() && m_view && m_view->outdoorEnhancements() && !m_world.house() &&
+                         !windowOverWorld() && !m_title && !m_movie && !m_creation && !m_endingScreens &&
+                         !changingMap();
     for (std::size_t i = 0; i < m_world.roster().characters.size(); ++i) {
-        if (auto picture = facePicture(i); !picture.empty()) {
+        auto picture = m_localWeather ? m_localWeather->portrait(*this, i, exposed) : facePicture(i);
+        if (!picture.empty()) {
             (*hud)[std::format("party.{}.face", i)] = std::move(picture);
         }
     }
@@ -1374,7 +1408,8 @@ void InGame::drawParty(IVec2 viewport) {
         }
     }
     (*hud)["hud.spellbook"] = cover;
-    m_partyPainter->draw(*m_canvas, m_partyPlaced, scale, m_characterWindow->strings(), bindings);
+    m_partyPainter->draw(*m_canvas, m_partyPlaced, scale, m_characterWindow->strings(), bindings,
+                         exposed ? m_options.sky.atmosphere : assets::Atmosphere{});
 }
 
 std::optional<std::size_t> InGame::portraitAt() const {
@@ -2042,7 +2077,13 @@ std::string InGame::pointedHint() const {
     // sprite drawn nearer (a decoration or a monster, as the original: "tree",
     // "Peasant") hides it.
     const Vec3 direction = pointed();
-    const auto world = m_world.pointed(m_camera.position, direction, m_movement.reach);
+    auto world = m_world.pointed(m_camera.position, direction, m_movement.reach);
+    // Added doors have no original map face. Don't name a distant shop
+    // through a wagon while its entrance is the action under the pointer.
+    if (world.distance > m_movement.reach && m_visits && m_visits->offersEntry(direction)) {
+        world = {};
+        world.distance = m_movement.reach;
+    }
     // A house's door or sign as the house on the minimap: in the colour of
     // what it is, and who teaches or gives a quest there once the party has been in.
     std::string hint = world.hint
@@ -3593,6 +3634,8 @@ std::optional<Settings> InGame::takeSettings() {
 
 void InGame::applySettings() {
     constexpr float kPercent = 100.0f;
+    m_options.models3D = m_settings.models3D;
+    m_options.modernGraphics = m_settings.modernGraphics;
     m_controls.setKeys(m_settings.keys);
     m_controls.setLook(static_cast<float>(m_settings.mouseSpeed) / kPercent, m_settings.invertMouse);
     m_controls.setAlwaysRun(m_settings.alwaysRun);
@@ -4415,7 +4458,8 @@ void InGame::playWorldSounds() {
         // the exe); the ones that stopped fall silent.
         constexpr int kFirstDoor = kFirstDoorLoop;
         std::set<std::size_t> moving;
-        const auto doorWave = m_soundBank != nullptr ? m_soundBank->wave(m_world.doorSound()) : nullptr;
+        const auto doorWave =
+            !m_world.paused() && m_soundBank != nullptr ? m_soundBank->wave(m_world.doorSound()) : nullptr;
         for (const auto& door : doorWave ? m_world.movingDoors() : std::vector<game::World::DoorSound>{}) {
             m_mixer->loop(kFirstDoor + static_cast<int>(door.door), doorWave, 1.0f,
                           audio::Place{.at = door.at, .near = 0.0f, .far = m_soundRules.hearing});
@@ -5174,6 +5218,8 @@ bool InGame::handleCharacterWindow(const platform::Event& event) {
 }
 
 std::unique_ptr<render::MapViewLoad> InGame::viewLoad() const {
+    if (m_visits)
+        return m_visits->load();
     // Outdoors the fog beyond the line the party crosses (05-rendering.md).
     return m_world.outdoor() != nullptr
                ? render::MapViewLoad::outdoor(*m_catalog, *m_world.outdoor(), m_world.travelRules().edge)
@@ -5189,7 +5235,16 @@ core::Result<void> InGame::showMap() {
 }
 
 core::Result<void> InGame::adoptView(std::unique_ptr<render::MapView> view) {
+    if (m_mixer && m_localWeather)
+        m_mixer->stop(StormEcho::kVoice);
+    m_localWeather.reset();
+    m_options.sky.atmosphere = {};
+    m_options.sky.cloudDrift = Vec2(0);
+    m_options.sky.wet = m_wet = 0;
+    m_skyTicks = 0;
     m_view = std::move(view);
+    if (m_world.outdoor())
+        m_localWeather = std::make_unique<LocalWeather>();
     // The faces its doors move, as they are now: their textures as a door
     // moved them, not as with every door closed (the map's own, with which
     // those by an open one would stretch).
@@ -7732,6 +7787,8 @@ void InGame::drawWeather(IVec2 viewport) {
     if (m_world.outdoor() == nullptr) {
         return;
     }
+    if (m_localWeather && m_localWeather->draw(*this))
+        return;
     if (m_world.snows()) {
         // Our own pictures of the flakes: the small ones soft and round, the
         // larger snowflakes.
@@ -7923,17 +7980,35 @@ void InGame::poseMonsters() {
     m_monsterLooks.clear();
     for (std::size_t i = 0; i < monsters.size() && i < acts.size(); ++i) {
         const auto& at = monsters[i].position;
+        const auto pose = game::poseOf(acts[i].state).value_or(data::MonsterPose::Standing);
+        std::optional<float> walkSpeed;
+        if (pose == data::MonsterPose::Walking) {
+            if (m_world.spellOn(i, "stone") || m_world.spellOn(i, "paralyze")) {
+                walkSpeed = 0;
+            } else if (const auto* desc = m_catalog->monsters().byId(monsters[i].kind)) {
+                const float speed = desc->speed * (m_world.spellOn(i, "slow") ? 0.5f : 1.0f);
+                walkSpeed = game::pace(acts[i], speed, m_monsterActs);
+            }
+        }
         m_monsterLooks.push_back(
             {.position =
                  Vec3(static_cast<float>(at[0]), static_cast<float>(at[1]), static_cast<float>(at[2])),
              .sector = monsters[i].sector > 0 ? static_cast<std::size_t>(monsters[i].sector) : 0,
-             .pose = game::poseOf(acts[i].state).value_or(data::MonsterPose::Standing),
+             .pose = pose,
              .yaw = static_cast<float>(monsters[i].yaw) * kRadiansPerUnit,
              .seconds =
                  static_cast<double>(game::poseTicks(acts[i], m_world.monsterTicks(), i, m_monsterActs)) /
                  kTicksPerSecond,
              // Made smaller by Shrinking Ray, by its power (read from the exe).
-             .size = 1.0f / static_cast<float>(std::max(1, m_world.spellPower(i, "shrink")))});
+             .size = 1.0f / static_cast<float>(std::max(1, m_world.spellPower(i, "shrink"))),
+             .walkSpeed = walkSpeed});
+        const auto& air = m_options.sky.atmosphere;
+        if (air.active && m_localWeather && m_world.streetPerson(i) && !m_world.spellOn(i, "stone") &&
+            !m_world.spellOn(i, "paralyze")) {
+            auto& look = m_monsterLooks.back();
+            look.skyExposure = m_localWeather->residentExposure(
+                i, look.position + Vec3(0, 0, m_movement.eyeHeight * look.size), air.airflow);
+        }
     }
     m_view->poseMonsters(m_monsterLooks);
 }
@@ -9852,6 +9927,8 @@ Vec3 InGame::pointed() const {
 }
 
 bool InGame::relativeMouse() const {
+    if (m_visits && m_visits->active())
+        return m_visits->looking();
     return m_controls.freeLook() && !m_title && !m_creation && !m_movie && !m_endingScreens &&
            m_startMap.empty() && !changingMap() && !m_characterOpen && !m_bookOpen &&
            m_rest == Rest::Closed && !m_quickReferenceOpen && !m_menu && !m_settingsOpen &&
@@ -10012,6 +10089,8 @@ bool InGame::handleEvent(const platform::Event& event) {
     if (relativeMouse()) {
         m_pointer = Vec2(static_cast<float>(m_viewport.x), static_cast<float>(m_viewport.y)) / 2.0f;
     }
+    if (m_visits && m_visits->active())
+        return m_visits->handle(event);
     if (m_loadOpen) {
         return handleLoad(event);
     }
@@ -10216,6 +10295,11 @@ bool InGame::handleEvent(const platform::Event& event) {
         return true;
     }
     if (m_world.house() == nullptr || !m_houseScreen) {
+        if (m_visits &&
+            (m_controls.keys().localJournal.pressedBy(event) ||
+             m_controls.keys().liveWeather.pressedBy(event)) &&
+            m_visits->handle(event))
+            return true;
         if (scrollCompanions(event)) {
             return true;
         }
@@ -10496,6 +10580,17 @@ core::Result<void> InGame::update(float seconds) {
     auto& held = m_world.held();
     stepSaves();
     stepLoad(seconds);
+    if (m_visits && !m_visits->active() && !m_title && !m_creation && !m_movie)
+        m_visits->update(seconds);
+    if (m_visits && m_visits->active()) {
+        silenceLoops();
+        m_visits->update(seconds);
+        if (m_visits->active())
+            return {};
+        // Restore street exposure or open the keeper's screen before drawing.
+        // The room has already advanced the weather for this frame.
+        seconds = 0;
+    }
     // The world waits behind the screens before the game.
     if (m_title) {
         silenceLoops();
@@ -10738,6 +10833,8 @@ core::Result<void> InGame::update(float seconds) {
                                             m_camera.position);
         } else if (!taken) {
             taken = m_world.act(m_camera.position, direction, m_movement.reach);
+            if (m_visits && m_visits->tryDoor(direction, taken))
+                return {};
         }
         // With an item in the hand a click that does nothing else throws it
         // towards the pointer (the exe's).
@@ -10781,8 +10878,12 @@ core::Result<void> InGame::update(float seconds) {
                                             .decorationPicture = lookUp(decorations),
                                             .searchDead = [this](std::size_t m) { return searchMonster(m); },
                                             .framed = shownAim()};
-        (void)m_world.actNearest(view, m_movement.reach,
-                                 triggered ? game::World::Nearest::Anything : game::World::Nearest::Lying);
+        if (triggered && m_visits && m_visits->tryFocused(forward))
+            return {};
+        const bool used = m_world.actNearest(
+            view, m_movement.reach, triggered ? game::World::Nearest::Anything : game::World::Nearest::Lying);
+        if (triggered && m_visits && m_visits->tryDoor(forward, used))
+            return {};
     }
     mark("trigger");
     if (m_controls.takeAttack(seconds) && !inside && !m_world.paused()) {
@@ -11164,6 +11265,8 @@ core::Result<void> InGame::update(float seconds) {
     if (m_world.faceChanges() != m_shownFaces) {
         if (const auto* land = m_world.outdoor()) {
             m_view->refreshOutdoor(*land);
+            if (m_localWeather)
+                m_localWeather->refreshShelter();
         } else if (const auto* map = m_world.indoor(); map != nullptr && m_world.doors() != nullptr) {
             std::vector<assets::TextureShift> shifts;
             for (const auto& moved : m_world.doors()->textureShifts()) {
@@ -11199,14 +11302,17 @@ core::Result<void> InGame::update(float seconds) {
         std::chrono::duration<double>(std::chrono::steady_clock::now() - m_swayClock).count(), 1.0));
     // Our own sky: the sun and the moon where they stand, the clouds of the
     // weather drifting with its wind.
+    const auto weather = m_world.weatherNow();
     {
         constexpr auto kTicksPerDay =
             static_cast<double>(game::GameClock::kTicksPerMinute * game::GameClock::kMinutesPerDay);
         const double days = static_cast<double>(m_world.clock().ticks()) / kTicksPerDay;
-        const auto weather = m_world.weatherNow();
         auto& sky = m_options.sky;
+        const bool modernSky = m_localWeather && m_options.modernGraphics && m_options.lighting &&
+                               m_options.textured && !m_options.wireframe && m_world.outdoor();
         sky.sun = rules::sunDirection(m_skyRules, m_world.clock().hour());
-        sky.moon = rules::moonDirection(m_skyRules, days);
+        sky.moon =
+            modernSky ? rules::modernMoonDirection(m_skyRules, days) : rules::moonDirection(m_skyRules, days);
         const double phase = rules::moonPhase(m_skyRules, days);
         sky.moonLit = static_cast<float>(rules::moonLight(phase));
         sky.moonLight = moonLitFrom(sky.moon, sky.sun, phase);
@@ -11223,28 +11329,41 @@ core::Result<void> InGame::update(float seconds) {
                                   ? static_cast<double>(ticks - m_skyTicks) / kGameTicksPerSecond
                                   : 0.0;
         m_skyTicks = ticks;
-        render::driftClouds(sky, weather.cloudSize, weather.cover, weather.wind * kWindSpeed, passed);
-        // The ground wets under the rain and dries after it (not under snow).
-        m_wet = wetness(m_wet, m_world.snows() ? 0.0f : weather.rain, passed);
-        sky.wet = m_wet;
-        // The waves run with the wind, higher under clouds.
-        sky.wind = weather.wind * (0.5f + (0.7f * weather.cover));
-        m_options.daylight = assets::daylight(sky.sun, sky.moon, sky.moonLit, sky.cover);
+        if (modernSky) {
+            m_localWeather->update(*this, weather, static_cast<double>(ticks) / kGameTicksPerSecond, passed);
+        } else {
+            sky.atmosphere = {};
+            render::driftClouds(sky, weather.cloudSize, weather.cover, weather.wind * kWindSpeed, passed);
+            m_wet = wetness(m_wet, m_world.snows() ? 0.0f : weather.rain, passed);
+            sky.wet = m_wet;
+            sky.wind = weather.wind * (0.5f + (0.7f * weather.cover));
+        }
+        m_options.daylight = modernSky ? assets::modernDaylight(sky.sun, sky.moon, sky.moonLit, sky.cover)
+                                       : assets::daylight(sky.sun, sky.moon, sky.moonLit, sky.cover);
     }
     // The fog of our own weather, by night too, darkened with the light
     // (deviations W21).
-    const auto fog = m_world.fog();
-    if (fog) {
+    rules::FogProfile fog;
+    if (m_options.sky.atmosphere.active) {
+        fog = rules::fogProfile(m_weatherRules, weather.fog);
+    } else if (const auto classic = m_world.fog()) {
+        fog.start = static_cast<float>(classic->start);
+        fog.end = static_cast<float>(classic->end);
+        fog.share = rules::fogShare(m_weatherRules, *classic, fog.end);
+    }
+    if (fog.share > 0) {
         const auto& colour = m_weatherRules.colour;
         constexpr float kFull = 255.0f;
         m_options.mist = Vec4(static_cast<float>(colour[0]) / kFull, static_cast<float>(colour[1]) / kFull,
-                              static_cast<float>(colour[2]) / kFull,
-                              rules::fogShare(m_weatherRules, *fog, static_cast<float>(fog->end)));
-        m_options.mistRange = Vec2(static_cast<float>(fog->start), static_cast<float>(fog->end));
+                              static_cast<float>(colour[2]) / kFull, fog.share);
+        m_options.mistRange = Vec2(fog.start, fog.end);
         m_options.daylight = assets::fogged(m_options.daylight, m_options.mist.a);
     } else {
         m_options.mist = Vec4(0.0f);
+        m_options.mistRange = Vec2(0.0f, 1.0f);
     }
+    if (m_localWeather)
+        m_localWeather->light(*this);
     m_view->update(m_camera, m_aspect, m_world.clock().hour(), vertices, m_options);
     // What is on screen of an indoor map is seen for its map (the exe's).
     if (!m_view->facesOnScreen().empty()) {
@@ -11459,6 +11578,14 @@ void InGame::draw(IVec2 viewport, IVec2 origin) {
     if (!m_pointerMoved || relativeMouse()) {
         m_pointer = Vec2(static_cast<float>(viewport.x), static_cast<float>(viewport.y)) / 2.0f;
     }
+    if (m_visits && m_visits->active()) {
+        // The opening action can end update() early and Escape can leave
+        // before the next one. Even a single room frame hides the street.
+        if (m_localWeather)
+            m_localWeather->hidePortraits();
+        m_visits->draw(viewport);
+        return;
+    }
     if (m_title) {
         m_title->draw(*m_canvas, viewport);
         if (m_loadOpen) {
@@ -11511,11 +11638,19 @@ void InGame::draw(IVec2 viewport, IVec2 origin) {
     // The party is at the bottom of every screen, in houses too.
     // The way out of a dungeon and a hireling's talk are over the view of it.
     // Once a frame: drawn again, its sky would cover the sprites drawn first.
-    const bool worldDrawn = overWorld();
-    if (worldDrawn) {
+    const auto drawMap = [&] {
         m_view->draw(m_camera, viewport, m_mapSeconds, m_world.clock().hour(), m_options);
+        // A device falling back to the original pass must never leave
+        // invisible walls. The departing view above belongs to the old map.
+        m_world.setRoofs(m_view->roofs());
         drawWeather(viewport);
         drawDarkness(viewport);
+        if (m_visits && !windowOverWorld() && !overWorld())
+            m_visits->street(viewport);
+    };
+    const bool worldDrawn = overWorld();
+    if (worldDrawn) {
+        drawMap();
     }
     if (m_world.house() != nullptr && m_houseScreen && m_font) {
         // Under the character window only the house's name stays (and the
@@ -11532,9 +11667,7 @@ void InGame::draw(IVec2 viewport, IVec2 origin) {
         }
     } else {
         if (!worldDrawn) {
-            m_view->draw(m_camera, viewport, m_mapSeconds, m_world.clock().hour(), m_options);
-            drawWeather(viewport);
-            drawDarkness(viewport);
+            drawMap();
         }
         // The map at the top right, under the gold; outdoors and in.
         if (m_minimap && !windowOverWorld() &&

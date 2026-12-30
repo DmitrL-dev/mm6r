@@ -10,8 +10,8 @@ $input v_ndc
 // moon, hiding what lies behind them. Below it an endless sea, its water
 // texture darkened by the hour, under waves that mirror the sky (water.sh); beyond the square the party walks it fades
 // into the fog, and the sky at the horizon (assets/outdoor_lighting.h). In
-// the map's own fog the sky is all its colour and the sea fades into it by
-// its distance (rules/weather.h; found in the exe: 0x47a2d9).
+// the map's own fog the sea fades into it by its distance. The classic
+// sky takes the fog's colour (rules/weather.h; found in the exe: 0x47a2d9).
 
 #include <bgfx_shader.sh>
 
@@ -31,16 +31,25 @@ void main()
 {
 	vec4 far = mul(u_inverseViewProjection, vec4(v_ndc, 1.0, 1.0));
 	vec3 ray = normalize(far.xyz / far.w - u_eye.xyz);
+	// Project the actual pixel footprint before the horizon branch.
+	float pixel = u_sun.w > 0.5 ? max(length(dFdx(ray)), length(dFdy(ray))) : 0.0015;
 	vec3 color;
 	if (ray.z > 0.0)
 	{
-		color = skyColour(ray, u_eye.xy);
+		color = skyColour(ray, u_eye.xy, u_sun.w > 0.5);
 		// The sky at the horizon, a band of u_fogEdge.z (the sine of its height).
 		float t = clamp(1.0 - ray.z / u_fogEdge.z, 0.0, 1.0);
-		color = mix(color, u_fog.rgb * u_eye.w, t * t * (3.0 - 2.0 * t) * u_fog.w);
+		if (t > 0.0 && u_fog.w > 0.0)
+		{
+			color = mix(color, horizonFog(ray.xy, u_fog.rgb * u_eye.w), t * t * (3.0 - 2.0 * t) * u_fog.w);
+		}
 		if (u_mist.w > 0.0)
 		{
-			color = u_mist.rgb * u_eye.w;
+			// Match the sea and land at the horizon from the very first
+			// trace of haze. The classic map fog still fills the whole sky.
+			float horizon = u_sun.w > 0.5 ? u_mist.w : 1.0;
+			float haze = mix(horizon, skyMistShare(u_mist.w), smoothstep(0.0, 0.34, ray.z));
+			color = mix(color, u_mist.rgb * u_eye.w, haze);
 		}
 	}
 	else
@@ -52,11 +61,10 @@ void main()
 		// The waves and the sky in them.
 		vec3 surface = vec3(hit, u_seaPlane.x);
 		float far = distance(surface, u_eye.xyz);
-		vec4 haze = vec4(u_mist.rgb * u_eye.w, u_mist.w > 0.0 ? 1.0 : 0.0);
+		vec4 haze = vec4(u_mist.rgb * u_eye.w, skyMistShare(u_mist.w));
 		// A pixel's sides there from its distance and how low the eye looks
 		// (no derivatives in this branch): across the view as far as a
 		// pixel's angle, along it longer the lower the eye looks.
-		const float pixel = 0.0015; // radians
 		vec2 ahead = length(ray.xy) > 0.0001 ? normalize(ray.xy) : vec2(1.0, 0.0);
 		vec2 alongView = ahead * (far * pixel / max(-ray.z, 0.02));
 		vec2 acrossView = vec2(-ahead.y, ahead.x) * (far * pixel);
@@ -70,7 +78,10 @@ void main()
 		float light = (1.0 - 0.92 * cloudDensity(under)) * (1.0 - 0.7 * clamp(u_mist.w, 0.0, 1.0));
 		color += sunOnWater((u_eye.xyz - surface) / max(far, 1.0), waves, light) * u_eye.w;
 		float t = clamp((max(abs(hit.x), abs(hit.y)) - u_fogEdge.x) / u_fogEdge.y, 0.0, 1.0);
-		color = mix(color, u_fog.rgb * u_eye.w, t * t * (3.0 - 2.0 * t) * u_fog.w);
+		if (t > 0.0 && u_fog.w > 0.0)
+		{
+			color = mix(color, horizonFog(ray.xy, u_fog.rgb * u_eye.w), t * t * (3.0 - 2.0 * t) * u_fog.w);
+		}
 		if (u_mist.w > 0.0)
 		{
 			float m = clamp((far - u_mistRange.x) / max(u_mistRange.y - u_mistRange.x, 1.0), 0.0, 1.0);

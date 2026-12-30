@@ -25,6 +25,9 @@ struct ShadowCascade {
     glm::mat4 projection{1.0f};
     float texel = 0.0f;
     Vec3 centre{0.0f};
+
+    // Along the light direction even a distant object may cast into this square.
+    [[nodiscard]] bool intersects(Vec3 at, float radius) const;
 };
 
 // The squares for an eye at `eye` looking along `forward`, lit from

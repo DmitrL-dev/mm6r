@@ -85,7 +85,7 @@ void main()
 		float r = length(q.xy);
 		float h = q.z;
 		// The rag: thicker in its middle, as wound, rounded off at its top.
-		float down = clamp(-h / ragHeight, 0.0, 1.0);
+		float down = clamp(-h / max(ragHeight, 0.001), 0.0, 1.0);
 		float ragAt = ragRadius * (0.86 + 0.14 * sin(down * 3.14159265)) - clamp(h + 1.5, 0.0, 9.0) * 0.8;
 		if (h < 0.0 && h > -ragHeight && r < ragAt)
 		{
@@ -135,8 +135,12 @@ void main()
 			float heat = clamp(density * 0.9 * (1.0 - 0.45 * clamp(up, 0.0, 1.0)) + 0.3 * falloff * (1.0 - clamp(up, 0.0, 1.0)), 0.0, 1.0);
 			float soot = smoothstep(0.5, 1.0, up) * (1.0 - smoothstep(bar + 0.05, bar + 0.3, flow));
 			vec3 colour = mix(fireColour(heat), vec3(0.07, 0.045, 0.03), clamp(soot * 0.85, 0.0, 1.0));
-			light += colour * density * 0.9 * through * stride;
-			through *= exp(-density * stride * mix(0.22, 0.5, soot));
+			// Integrate emission and extinction over the same ray segment.
+			// Dense knots then stay bright without flashing on long steps.
+			float extinction = mix(0.22, 0.5, soot);
+			float absorbed = 1.0 - exp(-density * stride * extinction);
+			light += colour * (0.9 / extinction) * through * absorbed;
+			through *= 1.0 - absorbed;
 			if (through < 0.02)
 			{
 				break;
@@ -201,8 +205,9 @@ void main()
 			float heat = clamp(density * 0.95 * (1.0 - rise * 0.6) + core, 0.0, 1.0);
 			// Through a pile the ray goes a long way: each step gives less.
 			float thin = pile ? 0.45 : 1.0;
-			light += fireColour(heat) * density * 0.9 * thin * through * stride;
-			through *= exp(-density * stride * 0.22 * thin);
+			float absorbed = 1.0 - exp(-density * stride * 0.22 * thin);
+			light += fireColour(heat) * (0.9 / 0.22) * through * absorbed;
+			through *= 1.0 - absorbed;
 			if (through < 0.02)
 			{
 				break; // nothing behind shows any more

@@ -25,6 +25,24 @@ Image opaque(mm6r::u32 width, mm6r::u32 height) {
 
 } // namespace
 
+TEST_CASE("HUD: label backing fades at the ends and stretches across a flat middle") {
+    for (bool gilded : {true, false}) {
+        const auto image = mm6r::ui::hudRibbon(gilded);
+        const auto h = image.height();
+        REQUIRE(h > 0);
+        REQUIRE(image.width() == 3 * h);
+        CHECK(image.at(0, h / 2).a == 0);
+        CHECK(image.at(3 * h - 1, h / 2).a == 0);
+        CHECK(image.at(h, h / 2).a > 135);
+        CHECK(image.at(h, h / 2).a < 255);
+        for (mm6r::u32 y = 0; y < h; ++y) {
+            CHECK(image.at(h, y).a == image.at(2 * h, y).a);
+            CHECK(image.at(h, y).r == image.at(2 * h, y).r);
+        }
+        CHECK(image.at(3 * h / 2, 0).a == 0);
+    }
+}
+
 TEST_CASE("maskOval clears the corners and keeps the middle") {
     auto image = opaque(60, 80);
     mm6r::ui::maskOval(image);

@@ -21,12 +21,15 @@ mm6r_add_module(render
         graphics_api.cpp
         renderer.cpp
         outdoor_background.cpp
+        precipitation.cpp
+        precipitation_pass.cpp
         sea_waves.cpp
         shader_blob.cpp
         shader_program.cpp
         shadow_cascades.cpp
         shadow_map.cpp
         texture.cpp
+        world_pass.cpp
     DEPS
         mm6r::core
         mm6r::assets
@@ -39,7 +42,7 @@ if(WIN32)
     target_link_libraries(mm6r_render PRIVATE dxgi)
 endif()
 
-foreach(group dome fire fireshadow gem imgui lacquer outline plasma shadow sky smoke tube world)
+foreach(group dome fire fireshadow gem imgui lacquer outline plasma portrait precipitation shadow sky smoke tube world)
     set(shader_dir ${PROJECT_SOURCE_DIR}/shaders/${group})
     mm6r_add_shaders(mm6r_render
         GROUP ${group}
@@ -47,3 +50,27 @@ foreach(group dome fire fireshadow gem imgui lacquer outline plasma shadow sky s
         SHADERS ${shader_dir}/vs_${group}.sc ${shader_dir}/fs_${group}.sc
     )
 endforeach()
+
+set(shader_dir ${PROJECT_SOURCE_DIR}/shaders/finish)
+mm6r_add_shaders(mm6r_render
+    GROUP finish
+    VARYING ${shader_dir}/varying.def.sc
+    SHADERS ${shader_dir}/vs_finish.sc ${shader_dir}/fs_bloom.sc ${shader_dir}/fs_finish.sc
+)
+
+set(shader_dir ${PROJECT_SOURCE_DIR}/shaders/world)
+# Keep the sky reflection and surface BRDF out of each other's GPU program.
+# All three variants use the same varyings and lighting uniforms.
+foreach(variant waves fountain)
+    mm6r_add_shaders(mm6r_render
+        GROUP ${variant}
+        VARIANT ${variant}
+        VARYING ${shader_dir}/varying.def.sc
+        SHADERS ${shader_dir}/fs_world.sc
+    )
+endforeach()
+mm6r_add_shaders(mm6r_render
+    GROUP skin
+    VARYING ${shader_dir}/varying.def.sc
+    SHADERS ${shader_dir}/vs_skin.sc ${shader_dir}/vs_skin_depth.sc ${shader_dir}/vs_skin_fire.sc
+)

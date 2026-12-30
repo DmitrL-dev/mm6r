@@ -1,0 +1,617 @@
+#include "mm6r/app/in_game.h"
+#include "mm6r/assets/asset_catalog.h"
+#include "mm6r/audio/foley.h"
+#include "mm6r/audio/mixer.h"
+#include "mm6r/game/map_source.h"
+#include "mm6r/render/renderer.h"
+#include "mm6r/rules/ruleset.h"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <memory>
+
+#include "../../../src/app/counter_action.h"
+#include "../../../src/app/storm_echo.h"
+#include "../../../src/app/visits.h"
+#include "support/data_path.h"
+
+namespace mm6r::app {
+TEST_CASE("A flash rattles the room and sounds once, even across a doorway") {
+    StormEcho echo;
+    assets::Atmosphere air;
+    air.active = true;
+    air.events = {1.f, 2.18f, 0.f, 0.f};
+    for (int i = 0; i <= 72; ++i) {
+        air.flashAge = i * .01f;
+        air.exposure = i < 30 ? 1.f : 0.f;
+        air.facing = {std::cos(i * .25f), std::sin(i * .25f)};
+        CHECK_FALSE(echo.update(100. + air.flashAge, air));
+        CHECK(echo.impulse() == 0);
+    }
+    air.flashAge = -1;
+    air.events = Vec4(0);
+    int claps = 0;
+    for (int i = 73; i <= 360; ++i) {
+        const double now = 100. + i * .01;
+        if (const auto sound = echo.update(now, air)) {
+            ++claps;
+            CHECK(i >= 80);
+            CHECK(i <= 191);
+            CHECK(sound->variant < 3);
+            CHECK(sound->volume > 0.f);
+            CHECK(sound->volume <= 1.f);
+            CHECK(echo.impulse() > .95f);
+        }
+        const float pulse = echo.impulse();
+        CHECK_FALSE(echo.update(now, air));
+        CHECK(echo.impulse() == pulse);
+    }
+    CHECK(claps == 1);
+    CHECK(echo.impulse() == 0);
+    // Fast travel and rewinding the clock discard the old strike.
+    for (double destination : {38., 130.}) {
+        air.flashAge = .1f;
+        air.events = Vec4(1);
+        CHECK_FALSE(echo.update(105.1, air));
+        air.flashAge = -1;
+        CHECK_FALSE(echo.update(destination, air));
+        CHECK_FALSE(echo.update(106.96, air));
+        CHECK(echo.impulse() == 0);
+    }
+    // The inside clock advances in small floating point steps. Computing
+    // it afresh at the door can lose a fraction of a microsecond.
+    air.flashAge = .1f;
+    air.events = {1, 0, 0, 0};
+    CHECK_FALSE(echo.update(140.1, air));
+    air.flashAge = -1;
+    CHECK_FALSE(echo.update(141.5, air));
+    CHECK_FALSE(echo.update(141.5 - 1e-10, air));
+    // A slow frame may straddle the arrival of the sound.
+    CHECK(echo.update(142.3, air));
+    CHECK(echo.impulse() > .99f);
+}
+
+TEST_CASE("Visits: metal touches the counter on the exact sound samples even with the mixer off") {
+    using audio::Foley;
+    for (const auto action : {Foley::WetCoins, Foley::DryCoins}) {
+        const auto hits = action == Foley::WetCoins ? audio::kWetImpacts : audio::kDryImpacts;
+        // The camera stays on the counter between replies. Lift each
+        // coin from the towel instead of spawning it above the frame.
+        CHECK(counterMotion(action, 0).x == 0);
+        CHECK(counterMotion(action, 0).y == 0);
+        for (int i = 0; i < 2; ++i) {
+            const float hit = i == 0 ? hits.silver : hits.lead;
+            CHECK(counterMotion(action, hit - .11f)[i] > 4);
+            CHECK(counterMotion(action, hit - .01f)[i] > 0);
+            CHECK(counterMotion(action, hit)[i] == 0);
+            CHECK(counterMotion(action, hit + .012f)[i] > 0);
+            CHECK(counterMotion(action, hit + .24f)[i] == 0);
+            // The towel takes each print only once the coin has landed.
+            CHECK(coinContacts(action, hit - .01f) == i);
+            CHECK(coinContacts(action, hit) == i);
+            CHECK(coinContacts(action, hit + .045f) == doctest::Approx(i + .5f));
+            CHECK(coinContacts(action, hit + .1f) == i + 1);
+        }
+        for (int tick = 0; tick <= 240; ++tick) {
+            const auto motion = counterMotion(action, tick / 240.f);
+            REQUIRE(motion.x >= 0);
+            REQUIRE(motion.y >= 0);
+            REQUIRE(std::max(motion.x, motion.y) < 10);
+            CHECK(motion.z == 0);
+        }
+        CHECK(counterMotion(action, hits.silver).y == 0);
+        CHECK(counterMotion(action, hits.lead).x == 0);
+        CHECK(coinContacts(action, 10) == 2);
+    }
+    CHECK(coinContacts(Foley::Dip, 1) == 0);
+    CHECK(coinContacts(std::nullopt, 1) == 0);
+    CHECK(counterMotion(Foley::WetCoins, .6f).w == 1);
+    CHECK(counterMotion(Foley::DryCoins, .6f).w == -1);
+    CHECK(counterMotion(Foley::Lid, 0).z == 0);
+    CHECK(counterMotion(Foley::Lid, audio::kLidRelease).z > .1f);
+    CHECK(counterMotion(Foley::Lid, 1).z == 0);
+    CHECK(counterMotion(Foley::Cord, .1f) == Vec4(0));
+    CHECK(counterMotion(std::nullopt, 0) == Vec4(0));
+}
+
+TEST_CASE("Visits: the tuft clears the palm with the goose call") {
+    REQUIRE(actionCue("honk") == audio::Foley::Honk);
+    assets::Rig rig;
+    rig.body = assets::Body::Human;
+    rig.height = 165;
+    assets::BonePalette pose;
+    pose.fill(glm::mat4(1));
+    assets::FeatherFlight tuft;
+    const double release = audio::kHonkRelease;
+    CHECK(tuft.sample(pose, rig, release - .1).radius == 0);
+    const auto open = tuft.sample(pose, rig, release);
+    REQUIRE(open.radius > 0);
+    CHECK(open.alpha == doctest::Approx(1));
+    CHECK(tuft.sample(pose, rig, release + .5).position.z > open.position.z);
+    CHECK(tuft.sample(pose, rig, release + 3).radius == 0);
+}
+
+TEST_CASE("Visits: a single drop falls up when the jar lid lifts") {
+    const Vec3 edge(22, 47, 112);
+    CHECK(jarDrop(edge, audio::kLidRelease - .001f).radius == 0);
+    auto previous = jarDrop(edge, audio::kLidRelease);
+    CHECK(previous.kind == render::PrecipitationKind::Bead);
+    CHECK(previous.position == edge);
+    CHECK(previous.alpha > 0);
+    for (int frame = 1; frame <= 69; ++frame) {
+        const auto age = audio::kLidRelease + frame / 120.f;
+        const auto drop = jarDrop(edge, age);
+        CHECK(Vec2(drop.position) == Vec2(edge));
+        CHECK(drop.position.z > previous.position.z);
+        CHECK(drop.velocity.z > previous.velocity.z);
+        CHECK(drop.alpha <= previous.alpha);
+        CHECK(drop.radius == .55f);
+        CHECK(drop.position == jarDrop(edge, age).position);
+        previous = drop;
+    }
+    CHECK(previous.alpha < .1f);
+    CHECK(jarDrop(edge, .70f).radius == 0);
+    CHECK(jarDrop(edge, 30).alpha == 0);
+}
+
+struct VisitCheck {
+    static void makeParty(InGame& game) {
+        std::vector<std::string> names;
+        for (const auto& hero : game.m_creationRules.party)
+            names.emplace_back(game.m_maps->text().at(static_cast<std::size_t>(hero.nameText)));
+        game.makeParty(rules::quickStartParty(game.m_characterRules, game.m_creationRules, std::move(names)));
+        game.m_creation.reset();
+        game.m_options.modernGraphics = true;
+        REQUIRE(game.m_visits != nullptr);
+    }
+
+    static void emptyDoorEvents(InGame& play, const render::Renderer& renderer, IVec2 size) {
+        using Type = platform::Event::Type;
+        using Key = platform::Key;
+        makeParty(play);
+        auto& visits = *play.m_visits;
+        auto& world = play.m_world;
+        REQUIRE(world.outdoor());
+        play.m_aspect = static_cast<float>(size.x) / static_cast<float>(size.y);
+        const auto centre = Vec2(size) * .5f;
+        const auto draw = [&] {
+            renderer.beginFrame(0x000000ff);
+            play.draw(size);
+            render::Renderer::endFrame();
+        };
+        for (const int number : {50, 51}) {
+            CAPTURE(number);
+            const auto home = std::ranges::find_if(visits.m_town.homes, [&](const auto& entry) {
+                const auto address = entry.second;
+                return visits.m_stories.at(address.story).residents.at(address.resident).id ==
+                       (number == 50 ? "burnt" : "crumb");
+            });
+            REQUIRE(home != visits.m_town.homes.end());
+            const auto& door = visits.m_town.doors.at(home->first);
+            const auto& face = world.outdoor()->geometry.models.at(door.model).faces.at(door.face);
+            REQUIRE(face.event == number);
+            REQUIRE((face.attributes & data::OdmFace::kClickable) != 0);
+            REQUIRE(world.mapEvents().event(static_cast<u16>(number)).empty());
+            for (bool click : {true, false}) {
+                CAPTURE(click);
+                const auto delta = door.centre - door.approach;
+                play.placeParty(door.approach, std::atan2(delta.y, delta.x));
+                const auto aim = door.centre - play.m_camera.position;
+                play.m_camera.pitch = std::atan2(aim.z, glm::length(Vec2(aim)));
+                REQUIRE(play.update(1.f / 30).ok());
+                draw();
+                REQUIRE(visits.available());
+                (void)play.handleEvent({.type = Type::MouseMoved, .position = centre});
+                if (click) {
+                    (void)play.handleEvent(
+                        {.type = Type::MouseDown, .position = centre, .button = platform::MouseButton::Left});
+                    (void)play.handleEvent(
+                        {.type = Type::MouseUp, .position = centre, .button = platform::MouseButton::Left});
+                } else {
+                    (void)play.handleEvent({.type = Type::KeyDown, .key = Key::Space});
+                }
+                REQUIRE(play.update(1.f / 30).ok());
+                if (!click)
+                    (void)play.handleEvent({.type = Type::KeyUp, .key = Key::Space});
+                draw();
+                CHECK(visits.m_room != nullptr);
+                if (!visits.m_room)
+                    continue;
+                CHECK(visits.m_room->door == home->first);
+                CHECK(visits.m_room->occupant == home->second);
+                CHECK_FALSE(visits.m_room->native);
+                CHECK_FALSE(world.house());
+                (void)play.handleEvent({.type = Type::KeyDown, .key = Key::Escape});
+                (void)play.handleEvent({.type = Type::KeyUp, .key = Key::Escape});
+                draw();
+                REQUIRE_FALSE(visits.active());
+            }
+        }
+    }
+
+    static void replaceGame(const assets::AssetCatalog& catalog, const game::MapSource& maps,
+                            const rules::Ruleset& rules) {
+        const auto mixer = audio::Mixer::open(true);
+        REQUIRE(mixer);
+        const auto make = [&] {
+            std::unique_ptr<InGame> next(
+                new InGame(catalog, maps, rules.movement, rules.travel, rules.clock));
+            next->setSounds(nullptr, mixer.get(), rules.sounds);
+            return next;
+        };
+        auto current = make();
+        current->m_doorLoops.insert(7);
+        current->m_decorationLoops.insert(9);
+        const auto wave = audio::foley(audio::Foley::Dip);
+        for (int key : {0, 1007, 100009}) // footsteps, door 7, decoration 9
+            mixer->loop(key, wave);
+        REQUIRE(mixer->once(-4, wave));
+        REQUIRE(mixer->once(StormEcho::kVoice, audio::thunder(0, false)));
+        const auto* original = current.get();
+        const auto failed = InGame::replace(current, core::makeError("unreadable save"));
+        CHECK_FALSE(failed.ok());
+        CHECK(current.get() == original);
+        mixer->update(.05f);
+        REQUIRE(mixer->playing() == 5);
+        REQUIRE(InGame::replace(current, make()).ok());
+        CHECK(mixer->playing() == 1);
+        CHECK(mixer->volumeOf(-4) > 0);
+        mixer->update(1);
+        CHECK(mixer->playing() == 0);
+    }
+
+    static void walk(InGame& game) {
+        makeParty(game);
+        auto& visits = *game.m_visits;
+        REQUIRE(visits.m_pages.size() == 2);
+        const auto& first = visits.m_stories.at(visits.m_pages[0]);
+        REQUIRE_FALSE(first.residents.empty());
+        const auto index = visits.m_town.find({visits.m_pages[0], 0});
+        REQUIRE(index.has_value());
+        const auto& door = visits.m_town.doors.at(*index);
+        CHECK(door.model == std::numeric_limits<std::size_t>::max());
+        auto& world = game.m_world;
+        const auto street = world.party();
+        const auto ticks = world.clock().ticks();
+        const auto flags = world.storyFlags();
+        // An added threshold can be directly in front of an unrelated
+        // distant shop. The hover label must belong to what will open.
+        const auto originalCamera = game.m_camera;
+        game.m_camera.position = door.approach + Vec3(0, 0, game.m_movement.eyeHeight);
+        const auto aim = door.centre - game.m_camera.position;
+        game.m_camera.yaw = std::atan2(aim.y, aim.x);
+        game.m_camera.pitch = std::atan2(aim.z, glm::length(Vec2(aim)));
+        REQUIRE(game::pickBuildingDoor(visits.m_town.doors, world.collider(), game.m_camera.position,
+                                       game.pointed(), game.m_movement.reach) == index);
+        const auto behind = world.pointed(game.m_camera.position, game.pointed(), game.m_movement.reach);
+        CHECK(behind.distance > game.m_movement.reach);
+        game.m_camera = originalCamera;
+        REQUIRE(visits.open(*index, nullptr));
+        REQUIRE(visits.m_room);
+        CHECK(visits.m_room->keeper);
+        REQUIRE(visits.m_room->clue.has_value());
+        CHECK(visits.m_room->clue->x * visits.m_room->portraitEye().x < 0);
+        REQUIRE(visits.m_room->plan.map.state.monsters.size() == 1);
+        CHECK(visits.m_room->plan.map.state.monsters.front().sector == 1);
+        const auto start = visits.m_room->body.placement.position;
+        using Key = platform::Key;
+        using Type = platform::Event::Type;
+        const auto key = [&](Key k, bool down = true) {
+            return game.handleEvent({.type = down ? Type::KeyDown : Type::KeyUp, .key = k});
+        };
+        REQUIRE(key(Key::W));
+        REQUIRE(game.update(0.14f).ok());
+        CHECK(visits.m_room->body.placement.position.y > start.y);
+        const auto step = visits.m_room->body.placement.position;
+        REQUIRE(key(Key::L));
+        CHECK(visits.m_journal);
+        REQUIRE(key(Key::F3));
+        CHECK(visits.m_observations);
+        REQUIRE(key(Key::F3));
+        CHECK_FALSE(visits.m_observations);
+        REQUIRE(game.update(0.1f).ok());
+        CHECK(visits.m_room->body.placement.position == step);
+        CHECK(visits.leads().size() == 1);
+        REQUIRE(key(Key::Enter));
+        REQUIRE(visits.m_mark.has_value());
+        REQUIRE(key(Key::Tab));
+        CHECK(visits.m_page == 1);
+        REQUIRE(key(Key::Escape));
+        CHECK_FALSE(visits.m_journal);
+        REQUIRE(game.update(0.1f).ok());
+        CHECK(visits.m_room->body.placement.position.y == step.y);
+        const auto delta = *visits.m_room->clue - visits.m_room->camera.position;
+        const auto level = glm::normalize(Vec3(delta.x, delta.y, 0));
+        CHECK(visits.target(level) == Visits::Target::Clue);
+        visits.use(Visits::Target::Clue);
+        REQUIRE(visits.m_node);
+        CHECK(visits.m_inspecting);
+        const auto savedKeys = game.m_controls.keys();
+        auto remapped = savedKeys;
+        remapped.lookUp = Binding::ofKey(Key::Enter);
+        remapped.lookDown = Binding::ofKey(Key::Space);
+        remapped.zoomIn = Binding::ofKey(Key::Digit1);
+        remapped.zoomOut = Binding::ofKey(Key::Digit2);
+        game.m_controls.setKeys(remapped);
+        const auto* clue = visits.m_node;
+        for (const auto k : {Key::Enter, Key::Space, Key::Digit1, Key::Digit2}) {
+            const platform::Event repeat{.type = Type::KeyDown, .key = k, .repeat = true};
+            REQUIRE(game.m_controls.repeats(repeat));
+            REQUIRE(game.handleEvent(repeat));
+            REQUIRE(visits.m_node == clue);
+        }
+        game.m_controls.setKeys(savedKeys);
+        REQUIRE(key(Key::Escape));
+        CHECK_FALSE(visits.m_node);
+        CHECK(world.storyFlags() == flags);
+        auto& air = game.m_options.sky.atmosphere;
+        air.active = true;
+        air.weather = Vec4(0.4f, 0, 0, 0);
+        air.cover = 0.8f;
+        air.events = Vec4(0);
+        visits.use(Visits::Target::Talk);
+        REQUIRE(visits.m_node);
+        CHECK(visits.m_room->focus.to.mode == assets::Attention::Player);
+        CHECK(visits.m_room->focus.to.point == visits.m_room->portraitEye());
+        const auto& rain = visits.resident().weather.at("rain");
+        CHECK(visits.weatherLine() == rain.in(visits.m_russian));
+        // A sudden flash cannot replace the words of a greeting in progress.
+        air.events.x = 1;
+        CHECK(visits.weatherLine() == rain.in(visits.m_russian));
+        REQUIRE(key(Key::F2));
+        CHECK(visits.weatherLine() == rain.in(visits.m_russian));
+        REQUIRE(key(Key::Escape));
+        CHECK(visits.m_room->guideUntil > visits.m_room->time + 5);
+        visits.use(Visits::Target::Talk);
+        CHECK(visits.weatherLine() == visits.resident().weather.at("thunder").in(visits.m_russian));
+        REQUIRE_FALSE(visits.story().options(*visits.m_node, world.storyFlags()).empty());
+        REQUIRE(key(Key::Digit1));
+        CHECK(visits.story().met(visits.resident(), world.storyFlags()));
+        CHECK(visits.m_room->focus.to.mode == assets::Attention::Clue);
+        CHECK(visits.m_room->focus.to.point == *visits.m_room->clue);
+        CHECK(visits.m_room->focus.revision > 1);
+        if (visits.m_node)
+            REQUIRE(key(Key::Escape));
+        // With the same rain at the same address, a different outcome
+        // changes the memory. A thunderstorm still takes precedence.
+        const auto progress = world.storyFlags();
+        for (const auto& [ending, greeting] :
+             {std::pair{"end_bond", "at_the_table"}, std::pair{"end_quiet", "at_the_step"},
+              std::pair{"end_open", "at_the_hook"}}) {
+            world.storyFlags() = progress;
+            world.storyFlags().insert(std::string("last_post.") + ending);
+            const auto saved = world.storyFlags();
+            for (const std::string_view weather : {"rain", "thunder"}) {
+                air.events.x = weather == "thunder" ? 1.f : 0.f;
+                visits.use(Visits::Target::Talk);
+                REQUIRE(visits.m_node);
+                REQUIRE(visits.m_node->id == greeting);
+                const auto note = visits.m_node->weather.find(weather);
+                REQUIRE(note != visits.m_node->weather.end());
+                CHECK(visits.m_weatherNote == &note->second);
+                CHECK(visits.weatherLine() == note->second.in(visits.m_russian));
+                REQUIRE(key(Key::F2));
+                CHECK(visits.weatherLine() == note->second.in(visits.m_russian));
+                REQUIRE(key(Key::F2));
+                REQUIRE(key(Key::Escape));
+                CHECK(world.storyFlags() == saved);
+            }
+        }
+        air.events.x = 0;
+        world.storyFlags() = progress;
+        REQUIRE(key(Key::Escape));
+        CHECK_FALSE(visits.active());
+        CHECK(world.party().position == street.position);
+        CHECK(world.party().yaw == street.yaw);
+        CHECK(world.clock().ticks() == ticks);
+        CHECK(world.house() == nullptr);
+        CHECK_FALSE(game.m_controls.takeAction());
+        CHECK_FALSE(game.m_controls.takeTrigger());
+        CHECK_FALSE(game.m_controls.takeAttack(0));
+        CHECK(game.m_controls.motion().forward == 0);
+        // The lantern is on the other side of the room. Its hinge and
+        // thaw are heard once per action, never on a redraw or translation.
+        const auto pilot = visits.m_town.find({visits.m_pages[1], 0});
+        REQUIRE(pilot.has_value());
+        REQUIRE(visits.open(*pilot, nullptr));
+        REQUIRE(visits.m_room->clue);
+        CHECK(visits.m_room->clue->x * visits.m_room->portraitEye().x < 0);
+        auto mixer = audio::Mixer::open(true);
+        REQUIRE(mixer);
+        game.m_mixer = mixer.get();
+        visits.use(Visits::Target::Clue);
+        REQUIRE(visits.m_node);
+        CHECK(mixer->playing() == 0);
+        REQUIRE(key(Key::Digit2));
+        REQUIRE(visits.m_node);
+        CHECK(visits.m_node->foley == "hinge");
+        CHECK(mixer->playing() == 1);
+        const double startOfLine = visits.m_room->lineStart;
+        REQUIRE(game.update(.07f).ok());
+        mixer->update(2);
+        REQUIRE(key(Key::F2));
+        CHECK(mixer->playing() == 0);
+        CHECK(visits.m_room->lineStart == startOfLine);
+        REQUIRE(key(Key::Digit1));
+        REQUIRE(visits.m_node);
+        CHECK(visits.m_room->lineStart > startOfLine);
+        CHECK(visits.m_node->foley == "thaw");
+        CHECK(mixer->playing() == 1);
+        // There are no numbered choices on this result. Further number
+        // keys must not close the reply or cut the effect short.
+        const auto* result = visits.m_node;
+        REQUIRE(key(Key::Digit1));
+        REQUIRE(key(Key::Digit4));
+        REQUIRE(visits.m_node == result);
+        visits.m_buttons.push_back({game.m_pointer, {16, 16}, -1});
+        REQUIRE(visits.input({.type = Type::MouseDown, .clicks = 2, .button = platform::MouseButton::Left}));
+        REQUIRE(visits.m_node == result);
+        CHECK(mixer->playing() == 1);
+        REQUIRE(key(Key::Escape));
+        CHECK(mixer->playing() == 0);
+        REQUIRE(key(Key::Escape));
+        CHECK_FALSE(visits.active());
+        game.m_mixer = nullptr;
+        // A new save in this same application must not inherit a tracked
+        // resident the new party has not heard of.
+        world.storyFlags() = flags;
+        visits.m_mark = game::Address{visits.m_pages[0], 1};
+        auto load = visits.load();
+        CHECK_FALSE(visits.m_mark);
+        CHECK(load != nullptr);
+        // The temple's original house must be ready on the very frame
+        // that ends the walk to the keeper. Otherwise a street frame
+        // flashes through the doorway and Escape can open the wrong menu.
+        const auto& doors = visits.m_town.doors;
+        const auto temple = std::ranges::find_if(doors, [](const auto& d) {
+            return d.house == 69 && d.safe && d.map.empty() && !d.ambiguous && !d.sharedFace;
+        });
+        REQUIRE(temple != doors.end());
+        world.runEvent(temple->event);
+        const auto* house = world.house();
+        REQUIRE(house != nullptr);
+        REQUIRE(visits.open(static_cast<std::size_t>(temple - doors.begin()), house));
+        auto& room = *visits.m_room;
+        room.body.placement.position.y = room.decor.size.y - 170;
+        room.camera.position = room.body.placement.position + Vec3(0, 0, game.m_movement.eyeHeight);
+        REQUIRE(visits.target(room.camera.forward()) == Visits::Target::Talk);
+        const auto purse = world.roster().gold;
+        REQUIRE(key(Key::Space));
+        REQUIRE(game.update(.05f).ok());
+        REQUIRE_FALSE(visits.active());
+        CHECK(world.house() == house);
+        CHECK(world.clock().ticks() == ticks);
+        CHECK(game.m_houseScreen != nullptr);
+        CHECK(game.m_screenHouse == house->number);
+        CHECK(world.roster().gold == purse);
+        REQUIRE(key(Key::Space, false));
+        REQUIRE(key(Key::Escape));
+        CHECK(world.house() == nullptr);
+        CHECK_FALSE(game.m_menu);
+
+        // Take the door on the peak of a storm in New Sorpigal. The room
+        // advances the weather by 16 ticks while the party clock stands still.
+        constexpr auto storm = 48'649'066ULL;
+        world.clock().setTicks(storm);
+        game.m_skyTicks = game.m_wornTicks = game.m_drownTicks = storm;
+        REQUIRE(game.update(0).ok());
+        REQUIRE(air.active);
+        REQUIRE(air.exposure > 0);
+        const auto exposure = air.exposure;
+        const auto before = air.seconds;
+        const auto clouds = game.m_options.sky.cloudSeconds;
+        REQUIRE(visits.open(*index, nullptr));
+        auto& doorway = *visits.m_room;
+        doorway.body.placement.yaw = -doorway.plan.yaw;
+        REQUIRE(game.update(.0625f).ok());
+        REQUIRE(air.exposure == 0);
+        REQUIRE(visits.target(doorway.camera.forward()) == Visits::Target::Exit);
+        REQUIRE(key(Key::Space));
+        REQUIRE(game.update(.0625f).ok());
+        REQUIRE_FALSE(visits.active());
+        CHECK(air.exposure == exposure);
+        CHECK(air.seconds == before + .125f);
+        CHECK(game.m_options.sky.cloudSeconds == clouds + .125);
+        CHECK(air.events.x > .98f);
+        CHECK(world.clock().ticks() == storm);
+        CHECK(world.party().position == street.position);
+        CHECK(game.lastSteps() == 0);
+        (void)key(Key::Space, false);
+
+        // Reopen the journal on either side before the next weather tick.
+        game.m_mixer = mixer.get();
+        const auto peak = air;
+        const auto wet = game.m_wet;
+        const auto readings = [&](float expected) {
+            CHECK(air.exposure == expected);
+            visits.journal(true); // the street shortcut needs a rendered outdoor view
+            REQUIRE(key(Key::F3));
+            REQUIRE(visits.m_observations);
+            REQUIRE(game.update(0).ok());
+            CHECK(air.exposure == expected);
+            CHECK(air.seconds == peak.seconds);
+            CHECK(air.events == peak.events);
+            CHECK(air.damp == peak.damp);
+            CHECK(game.m_wet == wet);
+            CHECK(mixer->volumeOf(StormEcho::kVoice) == 0);
+            REQUIRE(key(Key::Escape));
+        };
+        REQUIRE(visits.open(*index, nullptr));
+        readings(0);
+        REQUIRE(key(Key::Escape));
+        readings(exposure);
+        CHECK(world.clock().ticks() == storm);
+        CHECK(game.m_options.sky.cloudSeconds == clouds + .125);
+
+        // The pending clap crosses the threshold once, even if the same
+        // street frame is sampled again while the clock is stopped.
+        world.clock().setTicks(storm + 90);
+        CHECK(game.update(0).ok());
+        CHECK(mixer->volumeOf(StormEcho::kVoice) == 0);
+        world.clock().setTicks(storm + 96);
+        CHECK(game.update(0).ok());
+        CHECK(mixer->volumeOf(StormEcho::kVoice) > 0);
+        mixer->stop(StormEcho::kVoice);
+        CHECK(game.update(0).ok());
+        CHECK(mixer->volumeOf(StormEcho::kVoice) == 0);
+        game.m_mixer = nullptr;
+    }
+};
+
+TEST_CASE("Replacing a game stops its world loops only after a successful load" *
+          doctest::skip(!mm6r::test::hasData())) {
+    const auto dir = *mm6r::test::dataPath();
+    const auto rules = rules::loadRuleset(std::filesystem::path(MM6R_RULES_DIR), "mm6");
+    REQUIRE(rules.ok());
+    const auto catalog = assets::AssetCatalog::open(dir);
+    REQUIRE(catalog.ok());
+    const auto maps = game::LodMapSource::open(dir);
+    REQUIRE(maps.ok());
+    VisitCheck::replaceGame(catalog.value(), maps.value(), rules.value());
+}
+
+// The Noop renderer has no outdoor enhancements, so exercise the actual input path on Metal.
+TEST_CASE("Visits: Space and left click reach both Sweet Water homes with empty map events" *
+          doctest::skip(!test::hasData() || test::environment("MM6R_TEST_METAL") != "1")) {
+    const auto dir = *test::dataPath();
+    const auto rules = rules::loadRuleset(MM6R_RULES_DIR, "mm6");
+    REQUIRE(rules.ok());
+    auto catalog = assets::AssetCatalog::open(dir);
+    REQUIRE(catalog.ok());
+    catalog.value().setOwnImages(std::filesystem::path(MM6R_UI_DIR) / "images");
+    const auto maps = game::LodMapSource::open(dir);
+    REQUIRE(maps.ok());
+    auto platform = platform::Platform::create();
+    REQUIRE(platform.ok());
+    auto window = platform::Window::create({.title = "mm6r", .size = {640, 480}, .hidden = true});
+    REQUIRE(window.ok());
+    auto renderer = render::Renderer::create(*window.value());
+    REQUIRE(renderer.ok());
+    auto start = rules.value().newGame;
+    start.map = "outa1.odm";
+    auto game = InGame::start(catalog.value(), maps.value(), rules.value(), start, InGame::Opening::Create);
+    REQUIRE(game.ok());
+    VisitCheck::emptyDoorEvents(*game.value(), *renderer.value(), window.value()->pixelSize());
+}
+
+TEST_CASE("Visits: walking, reading a clue and keeping a lead never move the party outdoors" *
+          doctest::skip(!mm6r::test::hasData())) {
+    const auto dir = *mm6r::test::dataPath();
+    const auto rules = rules::loadRuleset(std::filesystem::path(MM6R_RULES_DIR), "mm6");
+    REQUIRE(rules.ok());
+    auto catalog = assets::AssetCatalog::open(dir);
+    REQUIRE(catalog.ok());
+    catalog.value().setOwnImages(std::filesystem::path(MM6R_UI_DIR) / "images");
+    const auto maps = game::LodMapSource::open(dir);
+    REQUIRE(maps.ok());
+    const auto renderer = render::Renderer::createWithoutWindow({640, 480});
+    REQUIRE(renderer.ok());
+    const auto& r = rules.value();
+    auto game = InGame::start(catalog.value(), maps.value(), r, r.newGame, InGame::Opening::Create);
+    REQUIRE(game.ok());
+    VisitCheck::walk(*game.value());
+}
+} // namespace mm6r::app

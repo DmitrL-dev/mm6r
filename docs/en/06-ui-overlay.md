@@ -4,6 +4,8 @@
 
 The world is rendered full-screen. The windows of MM6 — character, inventory, spellbook, map, quests, house — **keep the original's layout and contents**, but are drawn as semi-transparent panels over the world (ADR-0004). The main screen keeps the original's contents without its marble frame: each of its elements is drawn on its own over the world, and the player can move and set up each of them (ADR-0012, "Main screen" below).
 
+With `ModernGraphics=1`, the location and status lines have translucent backing for contrast. A bitmap label may name a backing with `image` or `imageFrom`. The outer thirds keep their proportions and the middle stretches to the text, including wrapped lines. Empty labels draw nothing. These images have no input area.
+
 ## Principles
 
 - **The same windows, the same contents, the same navigation logic** as in the original. New windows may be added only for enhanced (e.g. a mastery cap indicator) and for settings.
@@ -77,6 +79,7 @@ Entering a house, its screen replaces the view of the world, which comes back as
 
 ## Implementation
 
+- With modern graphics, a [blink in response to lightning](weather-direction.md#faces-text-and-silence) changes only the hero’s picture on the outdoor HUD. `InGame::drawParty` selects it through `LocalWeather::portrait`. The game’s facial animations continue on their own schedule. The card under the pointer shows the hero’s current expression through `InGame::facePicture`.
 - Our own retained-mode UI on bgfx (not ImGui — that is for debugging only).
 - Layout — `ui/layouts/*.json` (the main screen's defaults among them; the player's changes are kept with the settings): a widget tree (`panel`, `image`, `label`, `button`, `portrait`, `bar`, `grid`, `list`, `scroll`), anchors, margins, data bindings (`bind: "party.member[0].hp"`).
 - State in M7 (`src/ui`): `ui::parseLayout` reads a layout — a tree of nodes `panel`, `image`, `label`, `button`, each placed against its parent by an anchor (a point of the parent), a pivot (its own point put there), an offset and a size in the units of the layout (the original's 640x480 for the windows that keep its layout; a size of 0 takes the parent's), with an icon of icons.lod, a text, alignment, colour, a command and a condition to show it; errors name the path of the field. `ui::arrange` places it on the screen at a scale, parents before children, and `ui::buttonAt` finds the button under a point; the command of a button is the app's to carry out. A label's text is `@key`, a string of `lang/<language>.json` (`ui::Strings`, keys nested by dots), or text with `{path}` bindings that a model reads (`ui::Bindings`), so that no text of the original and no string of ours is in code.

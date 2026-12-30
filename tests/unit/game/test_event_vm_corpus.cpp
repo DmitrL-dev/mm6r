@@ -20,6 +20,7 @@
 #include <utility>
 
 #include "support/data_path.h"
+#include "support/script_counts.h"
 
 using mm6r::data::EvtScript;
 using mm6r::data::LodArchive;
@@ -79,7 +80,8 @@ std::set<std::string> scriptNames(const LodArchive& icons) {
 } // namespace
 
 TEST_CASE("data: every event of every map script runs to its end" * doctest::skip(!mm6r::test::hasData())) {
-    const auto icons = LodArchive::open(*mm6r::test::dataPath() / "data" / "icons.lod");
+    const auto path = *mm6r::test::dataPath() / "data" / "icons.lod";
+    const auto icons = LodArchive::open(path);
     REQUIRE(icons.ok());
 
     std::size_t events = 0;
@@ -112,7 +114,7 @@ TEST_CASE("data: every event of every map script runs to its end" * doctest::ski
             CHECK_MESSAGE(vm.stoppedRuns() == 0, name, yes ? " yes" : " no");
         }
     }
-    CHECK(events == 2859);
+    CHECK(events == mm6r::test::scriptCounts(path).events);
     CHECK(unknown == 0);
     CHECK(missing == 0);
     CHECK(stopped == 0);

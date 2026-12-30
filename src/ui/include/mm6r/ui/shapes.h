@@ -19,6 +19,9 @@ namespace mm6r::ui {
 // the share the oval covers, so the corners are gone.
 void maskOval(core::Image& image);
 
+// Three square slices. The two ends frame a label at any text width.
+[[nodiscard]] core::Image hudRibbon(bool gilded);
+
 // The side of an oval a tube runs along.
 enum class ArcSide : std::uint8_t { Left, Right, Bottom };
 

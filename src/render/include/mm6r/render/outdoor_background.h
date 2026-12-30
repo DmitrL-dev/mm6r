@@ -1,5 +1,6 @@
 #pragma once
 
+#include "mm6r/assets/atmosphere.h"
 #include "mm6r/core/image.h"
 #include "mm6r/core/result.h"
 #include "mm6r/core/types.h"
@@ -20,6 +21,7 @@ namespace mm6r::render {
 // where east, north and up lie in the stars' own frame, turning with the
 // sky (rules::toStars).
 struct SkyLook {
+    bool modern = false;
     Vec3 sun{0.0f, 0.0f, 1.0f};
     Vec3 moon{0.0f, 0.0f, -1.0f};
     Vec3 moonLight{0.0f, 0.0f, 1.0f};
@@ -32,6 +34,7 @@ struct SkyLook {
     float wet = 0.0f; // how wet the ground is after rain, 0..1 (the world's, not the sky's)
     Vec2 wind{0.0f};  // whither the wind blows over the water, as long as it is hard (0..1 or so)
     std::array<Vec3, 3> stars{Vec3(1.0f, 0.0f, 0.0f), Vec3(0.0f, 1.0f, 0.0f), Vec3(0.0f, 0.0f, 1.0f)};
+    assets::Atmosphere atmosphere;
 };
 
 // The seconds the waves of the water run by, `seconds` since the map was

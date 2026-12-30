@@ -30,6 +30,19 @@ bool inside(const ShadowCascade& cascade, Vec3 at, bool homogeneousDepth) {
 
 } // namespace
 
+TEST_CASE("shadowCascades: low light keeps remote casters along the ray and rejects those to the side") {
+    const Vec3 eye(260, -348, 200);
+    const Vec3 light = glm::normalize(Vec3(1.0f, 0.0f, 0.05f));
+    for (const bool homogeneous : {false, true}) {
+        const auto first =
+            shadowCascades(eye, {0, 1, 0}, light, kLow, kHigh, kResolution, homogeneous).front();
+        CHECK(first.intersects(first.centre + 12000.0f * light, 60));
+        CHECK(first.intersects(first.centre + Vec3(0, 1220, 0), 25));
+        CHECK_FALSE(first.intersects(first.centre + Vec3(0, 1240, 0), 25));
+        CHECK_FALSE(first.intersects(first.centre + Vec3(0, 0, 1500), 100));
+    }
+}
+
 TEST_CASE("shadowCascades: squares round the eye, each larger and coarser, the world within their depth") {
     const Vec3 eye(1000.0f, -2000.0f, 300.0f);
     const Vec3 light = glm::normalize(Vec3(0.3f, -0.4f, 0.8f));
