@@ -127,6 +127,46 @@ TEST_CASE("Resident: the jaw narrows ahead of its angle on every width") {
     }
 }
 
+TEST_CASE("Resident: the cheek widens from the jaw to the arch without a ridge or a shelf") {
+    for (auto body : {Body::Human, Body::Skirt}) {
+        // Both extremes of the jaw, each with flat and prominent cheekbones.
+        for (u32 id : {0u, 3u, 48u, 51u}) {
+            CAPTURE(static_cast<int>(body));
+            CAPTURE(id);
+            const auto actor = resident(body, id);
+            const auto start = std::ranges::find_if(actor.skin, [](const Binding& b) {
+                return b.material == ActorMaterial::Skin && b.first != Spine;
+            });
+            REQUIRE(start != actor.skin.end());
+            // The upper half of the face begins at the lips. Follow each of
+            // its meridians over the side of the cheek, in equal steps of Z.
+            constexpr std::size_t stride = 105;
+            const auto first = static_cast<std::size_t>(start - actor.skin.begin());
+            REQUIRE(first + 18 * stride <= actor.skin.size());
+            const auto at = [&](std::size_t row, std::size_t col) {
+                return actor.surface.positions[first + row * stride + col] * (1000 / actor.rig.height);
+            };
+            int meridians = 0;
+            float bend = 0, rise = 1;
+            for (std::size_t col = 0; col < stride; ++col) {
+                if (at(0, col).x < 12 || std::abs(at(0, col).y) < 27)
+                    continue;
+                ++meridians;
+                for (std::size_t row = 1; row <= 16; ++row) {
+                    const float below = std::abs(at(row - 1, col).y), width = std::abs(at(row, col).y);
+                    const float above = std::abs(at(row + 1, col).y);
+                    bend = std::max(bend, std::abs(above - 2 * width + below));
+                    if (at(row, col).z < 898)
+                        rise = std::min(rise, width - below);
+                }
+            }
+            CHECK(meridians >= 6);
+            CHECK(rise > 0);
+            CHECK(bend < .32f);
+        }
+    }
+}
+
 TEST_CASE("Resident: the resting lower lid uncovers the iris almost to its edge") {
     for (auto body : {Body::Human, Body::Skirt}) {
         for (u32 id : {0u, kFaceCount - 1}) {

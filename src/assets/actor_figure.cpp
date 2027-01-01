@@ -1071,6 +1071,9 @@ struct Figure {
     void collar() {
         const bool linen = cut == Bodice || cut == Mantle;
         const bool shirt = style == Outfit::Resident && cut == Bodice;
+        // This collar lies over a waistcoat. At the height of the shirt
+        // the two would intersect along a ragged line.
+        const bool layered = style == Outfit::Resident && cut == Doublet;
         const auto cloth = linen ? Linen : cut == Doublet || style == Outfit::Resident ? Hem : Leather;
         const float rise = cut == Doublet || cut == Mantle ? .024f : .020f;
         for (float side : {-1.0f, 1.0f}) {
@@ -1087,10 +1090,15 @@ struct Figure {
                 const float z = line.z + rise * top * (1 - .42f * throat);
                 const float turn = ramp(0.82f, 1.0f, v);
                 const auto shoulder = glm::mix(line, neckSkin(t, z), top);
-                const float gather = 0.00084f * std::cos(9 * t + v) + 0.00056f * std::sin(6 * t - 5 * v);
+                // Keep the hem even where it rests on the waistcoat.
+                const float gather = (0.00084f * std::cos(9 * t + v) + 0.00056f * std::sin(6 * t - 5 * v)) *
+                                     (layered ? ramp(0, .45f, v) : 1.f);
                 const float roll =
                     (.0022f + .23f * point) * std::sin(kTurn * .5f * v) + .002f * ridge(span * 18);
-                const float facing = shirt ? .0065f * ramp(.29f, .65f, std::abs(s)) * ramp(.83f, .18f, v) : 0;
+                const float over = shirt     ? .0065f * ramp(.29f, .65f, std::abs(s))
+                                   : layered ? .0068f * ramp(.08f, .30f, std::abs(s))
+                                             : 0;
+                const float facing = over * ramp(.83f, .18f, v);
                 const float ease =
                     .003f + facing + roll + gather + lift - .005f * turn - .004f * ramp(.12f, 0, v);
                 return Vec3(shoulder.x + c * ease, shoulder.y + s * ease, z + 0.62f * gather - 0.001f * turn);
