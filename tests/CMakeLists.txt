@@ -229,6 +229,7 @@ add_executable(mm6r_tests
     unit/render/test_sea_waves.cpp
     unit/render/test_shadow_cascades.cpp
     unit/render/test_sprite_billboards.cpp
+    unit/render/test_visual_scene.cpp
     unit/render/test_world_3d.cpp
     unit/render/test_imgui_input.cpp
     unit/render/test_portal_visibility.cpp
