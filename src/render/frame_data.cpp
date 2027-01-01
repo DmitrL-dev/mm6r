@@ -1,6 +1,7 @@
 #include "mm6r/render/frame_data.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace mm6r::render {
 
@@ -31,7 +32,10 @@ std::optional<FrameData> frameData(const IndoorLighting& lighting) {
     for (std::size_t i = 0; i < fires; ++i) {
         const auto& fire = lighting.fires[i];
         put(data, kFrameFireLightsAt + i, fire.position.x, fire.position.y, fire.position.z, fire.radius);
-        put(data, kFrameFireColoursAt + i, fire.colour.x, fire.colour.y, fire.colour.z, 0.0f);
+        // A window's bearing, moved clear of 0, which marks a flame.
+        const auto& way = fire.outward;
+        const float bearing = way.x != 0.0f || way.y != 0.0f ? std::atan2(way.y, way.x) + 4.0f : 0.0f;
+        put(data, kFrameFireColoursAt + i, fire.colour.x, fire.colour.y, fire.colour.z, bearing);
     }
     for (std::size_t i = 0; i < kMaxDrops; ++i) {
         const auto& drop = lighting.drops.at(i);

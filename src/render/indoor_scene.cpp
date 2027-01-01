@@ -3,8 +3,10 @@
 #include "mm6r/assets/entryway.h"
 #include "mm6r/assets/furnishings.h"
 #include "mm6r/assets/surface.h"
+#include "mm6r/core/log.h"
 #include "mm6r/render/portal_visibility.h"
 #include "mm6r/render/texture.h"
+#include "mm6r/shaders/contact.h"
 #include "mm6r/shaders/waves.h"
 #include "mm6r/shaders/world.h"
 
@@ -284,6 +286,75 @@ bgfx::IndexBufferHandle indexBuffer(const std::vector<u32>& indices) {
                                    BGFX_BUFFER_INDEX32);
 }
 
+// The shade on the soil along the walls (assets::GroundContact).
+struct ContactBand {
+    bgfx::ProgramHandle program = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle look = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle range = BGFX_INVALID_HANDLE;
+    bgfx::VertexBufferHandle vertices = BGFX_INVALID_HANDLE;
+    bgfx::IndexBufferHandle indices = BGFX_INVALID_HANDLE;
+
+    // The program is made with the first band, so a room never needs it.
+    void set(const assets::GroundContact& band) {
+        if (band.indices.empty())
+            return;
+        if (!bgfx::isValid(program)) {
+            const auto made = loadProgram(shaders::kShader_vs_contact, shaders::kShader_fs_contact);
+            if (!made) {
+                core::logger("render")->warn("Walls stand without contact shade: {} ({})",
+                                             made.error().message, made.error().context);
+                return;
+            }
+            program = made.value();
+            look = bgfx::createUniform("u_contact", bgfx::UniformType::Vec4);
+            range = bgfx::createUniform("u_contactRange", bgfx::UniformType::Vec4);
+        }
+        using Vertex = assets::GroundContact::Vertex;
+        static_assert(sizeof(Vertex) == 5 * sizeof(float));
+        bgfx::VertexLayout layout;
+        layout.begin()
+            .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
+            .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
+            .end();
+        vertices = bgfx::createVertexBuffer(
+            bgfx::copy(band.vertices.data(), static_cast<u32>(band.vertices.size() * sizeof(Vertex))),
+            layout);
+        indices = indexBuffer(band.indices);
+    }
+
+    void clear() {
+        if (bgfx::isValid(vertices))
+            bgfx::destroy(vertices);
+        if (bgfx::isValid(indices))
+            bgfx::destroy(indices);
+        vertices = BGFX_INVALID_HANDLE;
+        indices = BGFX_INVALID_HANDLE;
+    }
+
+    void release() {
+        clear();
+        if (!bgfx::isValid(program))
+            return;
+        bgfx::destroy(program);
+        bgfx::destroy(look);
+        bgfx::destroy(range);
+    }
+
+    void draw(bgfx::ViewId view, const IndoorLighting& lighting) const {
+        // The map's own fog swallows the shade with the ground beneath it.
+        const float fog = std::clamp(lighting.mist.w, 0.f, 1.f);
+        const float end = glm::mix(6000.f, std::clamp(lighting.mistRange.y, 64.f, 6000.f), fog);
+        const Vec4 eye(lighting.eye, 1), fade(.45f * end, end, 0, 0);
+        bgfx::setUniform(look, glm::value_ptr(eye));
+        bgfx::setUniform(range, glm::value_ptr(fade));
+        bgfx::setVertexBuffer(0, vertices);
+        bgfx::setIndexBuffer(indices);
+        bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_DEPTH_TEST_LEQUAL | BGFX_STATE_BLEND_MULTIPLY |
+                       BGFX_STATE_MSAA);
+        render::submit(view, program);
+    }
+};
+
 } // namespace
 
 struct IndoorScene::State {
@@ -301,6 +372,7 @@ struct IndoorScene::State {
     Texture bedrock;
     std::shared_ptr<RoomFinishes> rooms;
     std::vector<GpuBatch> batches;
+    ContactBand contact;
     assets::PavedGround paving;
     bgfx::VertexBufferHandle portals = BGFX_INVALID_HANDLE;
     u32 portalVertices = 0;
@@ -499,6 +571,8 @@ void IndoorScene::makeBatches(State& state, const assets::WorldMesh& mesh, const
         state.batches.push_back(std::move(gpu));
     }
 
+    state.contact.set(assets::groundContact(mesh, soil));
+
     // Untextured points, for the debug overlays.
     const auto pointBuffer = [&layout](const std::vector<Vec3>& positions) {
         std::vector<assets::WorldVertex> points;
@@ -535,6 +609,7 @@ void IndoorScene::destroyBatches(State& state) {
         bgfx::destroy(batch.lines);
     }
     state.batches.clear();
+    state.contact.clear();
     state.paving.cells.clear();
     if (bgfx::isValid(state.portals)) {
         bgfx::destroy(state.portals);
@@ -571,6 +646,7 @@ void IndoorScene::updateVertices(const assets::WorldMesh& mesh, std::span<const 
 
 IndoorScene::~IndoorScene() {
     destroyBatches(*m_state);
+    m_state->contact.release();
     bgfx::destroy(m_state->material);
     bgfx::destroy(m_state->uvOffset);
     bgfx::destroy(m_state->color);
@@ -715,6 +791,13 @@ void IndoorScene::draw(const Camera& camera, IVec2 viewport, const IndoorDrawOpt
                 submit(kLines, kWireColor, m_state->white, uvOffset);
             }
         }
+    }
+    // After all of the ground and before the grass and the people on it. The
+    // triangles are not counted, for they belong to no face of the map.
+    if (modern && options.textured && !options.reflection && options.lighting.daylight.on &&
+        bgfx::isValid(m_state->contact.vertices)) {
+        m_state->contact.draw(into, options.lighting);
+        ++m_state->drawnCalls;
     }
     if (options.invisible && m_state->invisibleVertices > 0) {
         bgfx::setVertexBuffer(0, m_state->invisible, 0, m_state->invisibleVertices);

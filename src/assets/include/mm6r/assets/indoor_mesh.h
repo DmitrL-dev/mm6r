@@ -1,5 +1,6 @@
 #pragma once
 
+#include "mm6r/assets/fire_light.h"
 #include "mm6r/core/roof.h"
 #include "mm6r/core/types.h"
 #include "mm6r/data/blv.h"
@@ -129,6 +130,7 @@ struct WorldMesh {
     Vec3 boundsMin{0.0f};
     Vec3 boundsMax{0.0f};
     std::vector<core::RoofChimney> chimneys;
+    std::vector<WindowOpening> windows; // glazed bays that can light the street (addArchitecture)
 };
 
 // Size in pixels of a texture of bitmaps.lod; nullopt if it does not exist.

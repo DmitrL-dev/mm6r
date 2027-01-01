@@ -218,6 +218,7 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
         Vec3 low{-1536, -1536, 0};
         Vec3 high{1024, 1536, 400};
         std::optional<Vec3> moon{}; // none: below the horizon
+        std::span<const assets::WindowOpening> windows{};
     };
     const rules::SkyRules skyRules{.latitude = 34, .sunrise = 5, .sunset = 21};
 
@@ -293,6 +294,10 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
         auto average = light.daylight;
         average.direct *= 1 - .92f * sky.cover;
         const float brightness = std::min(1.f, assets::daylit(average, {0, 0, 1}).y);
+        // As MapView does after dark. By day there are no such lights.
+        const auto lamps = assets::nearestFireLights(
+            assets::windowLights(setting.windows, sky.sun.z, light.waterSeconds), {}, camera.position, 12);
+        light.fires = lamps;
 
         Renderer::captureScene();
         renderer.value()->beginFrame(0x000000ff);
@@ -581,8 +586,10 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
         Vec3 eye, target;
         float hour, fieldOfView;
         bool resident = false;
+        Vec2 stand{338, -8};
+        float turn = .35f;
     };
-    const auto prospect = [&](const Prospect& view) {
+    const auto prospect = [&](const Prospect& view, bool lamps = true) {
         const Vec3 way = view.target - view.eye;
         const float yaw = std::atan2(way.y, way.x);
         const render::Camera camera{.position = view.eye,
@@ -596,10 +603,12 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
         setting.high = {3072, 3072, 900};
         if (view.hour > 21)
             setting.moon = glm::normalize(Vec3(.58f, -.55f, .6f));
+        if (lamps)
+            setting.windows = houses.windows;
         std::vector<SpritePlacement> people;
         if (view.resident) {
-            people.push_back(subject(1, 65539, yaw + west + .35f));
-            people.front().position = {338, -8, test::kHouseGround};
+            people.push_back(subject(1, 65539, yaw + west + view.turn));
+            people.front().position = Vec3(view.stand, test::kHouseGround);
         }
         return sample(view.name, camera, view.hour, people, setting);
     };
@@ -614,6 +623,25 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
     const auto warm =
         std::ranges::count_if(lamplit.pixels(), [](core::Rgba8 p) { return p.r > 110 && p.r > p.b + 45; });
     CHECK(static_cast<std::size_t>(warm) > lamplit.pixels().size() / 100);
+
+    // Before the same window the lamp finds the wall, the soil and a person
+    // who has turned to it. Without its light they see only the moon.
+    Prospect night{"house-lamp.png", {400, -170, 262}, {300, 60, 245}, 22.4f, .84f, true, {335, 40}, -.9f};
+    const auto beside = prospect(night);
+    night.name = "house without lamps";
+    const auto moonlit = prospect(night, false);
+    std::size_t warmer = 0, colder = 0;
+    for (std::size_t i = 0; i < beside.pixels().size(); ++i) {
+        const auto a = beside.pixels()[i], b = moonlit.pixels()[i];
+        warmer += a.r > b.r + 8 && a.r - b.r > a.b - b.b;
+        colder += a.r + 8 < b.r;
+    }
+    std::cout << "Lamplight reaches " << warmer << " of " << beside.pixels().size() << " pixels\n";
+    CHECK(warmer > beside.pixels().size() / 100);
+    CHECK(colder < beside.pixels().size() / 100);
+    // The dressed corner of the hall with its gable, and the slates at hand.
+    prospect({"house-corner.png", {60, 470, 300}, {302, 740, 290}, 15.5f, .9f});
+    prospect({"house-roof.png", {520, -330, 560}, {150, -100, 470}, 10.5f, .5f});
     checkFilmFrame();
 }
 } // namespace

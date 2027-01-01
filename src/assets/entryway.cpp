@@ -309,6 +309,8 @@ core::Image roomTexture(std::string_view key, const ArchitectureArt& art) {
     if (found == keys.end())
         return {};
     const auto material = found - keys.begin();
+    const bool painted =
+        std::min({art.street.width(), art.street.height(), art.detail.width(), art.detail.height()}) >= 32;
     constexpr u32 side = 256;
     core::Image result(side, side);
     for (u32 y = 0; y < side; ++y) {
@@ -347,7 +349,7 @@ core::Image roomTexture(std::string_view key, const ArchitectureArt& art) {
                                grain);
                 break;
             case 5:
-                rgb = tile(art.street, 0, 0, u * 0.498f, v, oak(v, u) * (x % 48 < 3 ? 0.43f : 1.04f));
+                rgb = painted ? doorBay(art, u, v) : oak(v, u) * (x % 48 < 3 ? 0.43f : 1.04f);
                 break;
             case 6: {
                 const auto glass =
@@ -402,6 +404,9 @@ void addDoorPanels(WorldMesh& mesh, std::span<const DoorPanel> doors) {
         frame.timber(frames, -x - w * 1.45f, y + w, 2 * x + w * 2.9f, w, 12);
         frame.timber(frames, -x - w * 1.55f, y + 1.35f * w, 2 * x + w * 3.1f, w * 0.35f, 15);
         frame.timber(frames, -x, -y + 4, 2 * x, 4, 13);
+        // The rail between the leaf and its overlight, where doorBay has it.
+        const float rail = door.height * 12 / 256;
+        frame.timber(frames, -x, y - kDoorRail * door.height + .5f * rail, 2 * x, rail, 8);
     }
     for (auto* batch : {&frames, &leaves}) {
         if (batch->indices.empty())

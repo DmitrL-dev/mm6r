@@ -1,7 +1,8 @@
 // An exterior window. The lead and timber stay at the surface. The glass
 // mirrors the sky over the street. Behind it lies a small room, worked out
 // along the ray from the eye: walls, boards, a dresser and curtains, and at
-// night a lamp. It needs no geometry and lights nothing but the pane.
+// night a lamp. It needs no geometry. What the lamp sends out into the street
+// comes from assets::windowLights, which repeats the formula of `lamp` below.
 // Included after clouds.sh and sky.sh.
 
 // What a pane sees along `ray`, in linear light: the sky, and below it the
@@ -27,11 +28,17 @@ vec3 roomBehind(vec2 at, vec3 into, float phase, float day, float lamp, float re
 	float back = room.z / max(into.z, 0.05);
 	vec3 hit = vec3(at, 0.0) + into * min(back, min(reach.x, reach.y));
 
-	// Limewashed walls over a dark wainscot, boards below, beams above.
-	vec3 paint = vec3(0.50, 0.42, 0.32) * mix(0.42, 1.0, smoothstep(-46.0, -41.0, hit.y));
+	// Limewashed walls between oak posts over a dark wainscot, boards below,
+	// beams above.
+	vec3 paint = vec3(0.50, 0.42, 0.32) * mix(0.42, 1.0, smoothstep(-52.0, -40.0, hit.y));
+	float run = back < reach.x ? hit.x : hit.z;
+	float post = 56.0 * abs(fract(run / 56.0 + 0.31 * phase) - 0.5);
+	paint = mix(vec3(0.15, 0.09, 0.05), paint, 1.0 - 0.8 * resolved * (1.0 - smoothstep(3.5, 5.5, post)));
 	if (reach.y < min(back, reach.x))
 	{
-		paint = side.y < 0.0 ? vec3(0.20, 0.125, 0.07) : vec3(0.24, 0.16, 0.10);
+		float beam = 44.0 * abs(fract(hit.z / 44.0) - 0.5);
+		vec3 ceiling = vec3(0.24, 0.16, 0.10) * mix(1.0, 0.5 + 0.5 * smoothstep(5.0, 7.5, beam), resolved);
+		paint = side.y < 0.0 ? vec3(0.20, 0.125, 0.07) : ceiling;
 	}
 	else if (back < reach.x)
 	{
@@ -41,13 +48,14 @@ vec3 roomBehind(vec2 at, vec3 into, float phase, float day, float lamp, float re
 
 	vec3 flame = vec3(58.0 * cos(phase), 6.0 + 18.0 * sin(2.3 * phase), 92.0 + 34.0 * sin(1.7 * phase));
 	vec3 gap = hit - flame;
-	float pool = 1.0 / (1.0 + dot(gap, gap) / 5200.0);
+	// One lamp, so the corners stay dark.
+	float pool = 1.0 / (1.0 + dot(gap, gap) / 2600.0);
 	vec3 towards = flame - vec3(at, 0.0);
 	float along = dot(towards, into);
 	float miss = max(0.0, dot(towards, towards) - along * along);
 	float halo = 1.0 / (1.0 + miss / 40.0) + 0.16 / (1.0 + miss / 900.0);
 	vec3 warmth = mix(vec3(1.0, 0.34, 0.085), vec3(1.0, 0.60, 0.25), pool);
-	vec3 lit = lamp * (paint * warmth * (0.10 + 2.9 * pool) + vec3(1.5, 0.93, 0.39) * halo);
+	vec3 lit = lamp * (paint * warmth * (0.05 + 3.2 * pool) + vec3(1.5, 0.93, 0.39) * halo);
 	lit += paint * (day * (0.018 + 0.14 * exp(-hit.z / 70.0)));
 
 	// Curtains a hand behind the glass, here drawn back, there nearly shut.

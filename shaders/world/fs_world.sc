@@ -399,6 +399,26 @@ vec3 roomLight(vec3 world, Brdf m, vec3 n, float roughness, float metalness,
 	return warm + incident * (response + indirect * 0.13);
 }
 
+// The light of a lit window, which faces along `bearing`, at the point
+// `towards` short of its middle. xyz: the way to the part of the pane that
+// counts most there, w: the share of its light that arrives on a face turned
+// that way. Nothing behind its wall (assets/fire_light.cpp, paneShare).
+vec4 windowGlow(vec3 towards, float bearing, float reach)
+{
+	vec3 outward = vec3(cos(bearing), sin(bearing), 0.0);
+	vec3 right = vec3(-outward.y, outward.x, 0.0);
+	if (dot(towards, outward) >= 0.0)
+	{
+		return vec4(0.0, 0.0, 1.0, 0.0);
+	}
+	vec3 beside = right * clamp(-dot(towards, right), -40.0, 40.0) + vec3(0.0, 0.0, clamp(-towards.z, -50.0, 50.0));
+	vec3 way = towards + 0.5 * beside;
+	float distance2 = dot(way, way);
+	way *= inversesqrt(max(distance2, 0.0001));
+	float rim = 1.0 - dot(towards, towards) / (reach * reach);
+	return vec4(way, rim * rim * max(-dot(way, outward), 0.0) * 8000.0 / (3.14159 * distance2 + 8000.0));
+}
+
 // Our fires' light on `world` of a face `normal` (zero: a sprite, by half),
 // added over the rest (assets/fire_light.h has the same formula), in their
 // shadows none; in w how deep in a fire's shadow it lies (its falloff where
@@ -423,7 +443,15 @@ vec4 fireLight(vec3 world, vec3 face, vec3 normal, float reach, Brdf material)
 		if (away < fire.w)
 		{
 			float fall = 1.0 - away / fire.w;
+			float arriving = fall * fall;
 			vec3 lightDir = towards / max(away, 0.001);
+			vec4 emission = frameFireColour(i);
+			if (emission.w > 0.5)
+			{
+				vec4 glow = windowGlow(towards, emission.w - 4.0, fire.w);
+				lightDir = glow.xyz;
+				arriving = glow.w;
+			}
 			// Surface grain can tilt the shading normal past the horizon.
 			// Keep the shadow test and its bias on the geometric face or a
 			// single scratch can switch off the ambient light on a tabletop.
@@ -436,14 +464,13 @@ vec4 fireLight(vec3 world, vec3 face, vec3 normal, float reach, Brdf material)
 				float coverage = u_ambient.w < -0.5 ? smoothstep(0.0, 0.25, facing) : 1.0;
 				dark = max(dark, sqrt(fall) * (1.0 - seen) * coverage);
 			}
-			vec3 emission = frameFireColour(i).rgb;
 			if (material.alpha2 > 0.0)
 			{
-				sum += linearLight(emission) * (fall * fall * seen) * directResponse(material, normal, lightDir, front ? facing : 0.0, vec3_splat(0.0));
+				sum += linearLight(emission.rgb) * (arriving * seen) * directResponse(material, normal, lightDir, front ? facing : 0.0, vec3_splat(0.0));
 			}
 			else
 			{
-				sum += emission * (fall * fall * (facing * seen));
+				sum += emission.rgb * (arriving * (facing * seen));
 			}
 		}
 	}

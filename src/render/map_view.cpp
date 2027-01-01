@@ -133,33 +133,35 @@ public:
                        std::ranges::all_of(tile.levels.front().pixels(), [](auto p) { return p.a == 255; });
             });
         }
-        const auto drawnWith = [&](std::string_view texture, assets::StreetFinish expected) {
+        const auto drawn = [&](std::string_view texture) -> std::optional<assets::StreetFinish> {
             if (art.street.width() < 32 || art.street.height() < 32 || art.detail.width() < 32 ||
                 art.detail.height() < 32) {
-                return false;
+                return {};
             }
             std::string key(texture);
             std::ranges::transform(key, key.begin(),
                                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
             const auto finish = art.finishes.find(key);
-            if (finish == art.finishes.end() || finish->second != expected) {
-                return false;
+            if (finish == art.finishes.end()) {
+                return {};
             }
             // A transparent or replacement image can have different openings.
             const auto& images = levels(texture);
-            return images.size() > 1 && !images.front().empty() &&
-                   std::max(images.front().width(), images.front().height()) <= 256 &&
-                   std::ranges::all_of(images.front().pixels(), [](auto p) { return p.a == 255; });
+            const bool ours = images.size() > 1 && !images.front().empty() &&
+                              std::max(images.front().width(), images.front().height()) <= 256 &&
+                              std::ranges::all_of(images.front().pixels(), [](auto p) { return p.a == 255; });
+            return ours ? std::optional(finish->second) : std::nullopt;
         };
         const auto window = [&](std::string_view name) {
-            return drawnWith(name, assets::StreetFinish::Window);
+            return drawn(name) == assets::StreetFinish::Window;
         };
         const auto timber = [&](std::string_view name) {
-            return drawnWith(name, assets::StreetFinish::Timber);
+            return drawn(name) == assets::StreetFinish::Timber;
         };
         roofs.clear();
         std::vector<std::array<Vec3, 3>> canopies;
-        assets::addArchitecture(mesh, {}, window, &roofs, &canopies, {timber, panels, heights, gardenDoors});
+        assets::addArchitecture(mesh, {}, window, &roofs, &canopies,
+                                {timber, panels, heights, gardenDoors, drawn});
         return canopies;
     }
 
@@ -1221,10 +1223,10 @@ void MapView::draw(const Camera& current, IVec2 viewport, double seconds, float 
             m_fireLights.push_back(lit);
         }
     }
-    {
-        // Only those whose reach may show in the view: one behind the party
-        // would take the place of one ahead (the user saw lights come on as
-        // the party came near).
+    // Only those whose reach may show in the view: one behind the party
+    // would take the place of one ahead (the user saw lights come on as
+    // the party came near).
+    const auto keepSeen = [&camera, viewport](std::vector<assets::FireLight>& lights) {
         const float aspect =
             viewport.y > 0 ? static_cast<float>(viewport.x) / static_cast<float>(viewport.y) : 1.0f;
         const Vec3 forward = camera.forward();
@@ -1234,10 +1236,11 @@ void MapView::draw(const Camera& current, IVec2 viewport, double seconds, float 
         const float ahead = glm::dot(corner, forward);
         const float wide = glm::dot(corner, right) / ahead;
         const float high = glm::dot(corner, up) / ahead;
-        std::erase_if(m_fireLights, [&](const assets::FireLight& fire) {
+        std::erase_if(lights, [&](const assets::FireLight& fire) {
             return !assets::lightInView(fire, camera.position, forward, right, up, wide, high);
         });
-    }
+    };
+    keepSeen(m_fireLights);
     if (m_indoor) {
         // Indoors those whose reach meets a sector seen, wherever they stand
         // (a fire round a corner lights what is seen too).
@@ -1254,14 +1257,26 @@ void MapView::draw(const Camera& current, IVec2 viewport, double seconds, float 
     } else {
         m_fireLights = assets::nearestFireLights(m_fireLights, m_visible, camera.position, kMaxFireLights);
     }
+    const std::size_t flames = m_fireLights.size();
+    if (modern && !m_indoor && flames < kMaxFireLights) {
+        // After dark the lit windows light the street in the places the fires
+        // leave. They follow them in the list and take no shadow map: what
+        // lies behind a window's own wall gets none of its light.
+        constexpr std::size_t kLitWindows = 12;
+        auto lamps = assets::windowLights(m_mesh.windows, options.sky.sun.z, waterSeconds(seconds));
+        keepSeen(lamps);
+        const auto places = std::min(kLitWindows, kMaxFireLights - flames);
+        std::ranges::copy(assets::nearestFireLights(lamps, {}, camera.position, places),
+                          std::back_inserter(m_fireLights));
+    }
     light.fires = m_fireLights;
     // Outdoors the fires cast shadows only in the dark (the user's wish): by
     // day they would not show, and a fire's shadow dimming the rest of the
     // light would darken the sunlit ground.
     constexpr float kFireShadowDark = 0.3f; // the outdoor brightness under which
     const bool fireShadowsHere = m_indoor || outdoorBrightness(hour, options) < kFireShadowDark;
-    if (m_fireShadows && fireShadowsHere && options.lighting && options.shadows && !m_fireLights.empty()) {
-        m_fireShadows->begin(m_fireLights);
+    if (m_fireShadows && fireShadowsHere && options.lighting && options.shadows && flames > 0) {
+        m_fireShadows->begin(std::span(m_fireLights).first(flames));
         if (!m_indoor) {
             // Outdoors the faces within each fire's reach, picked once.
             if (!m_scene->reachesFires()) {

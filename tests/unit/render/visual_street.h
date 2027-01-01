@@ -9,6 +9,8 @@
 #include <filesystem>
 #include <initializer_list>
 #include <memory>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -26,6 +28,15 @@ inline core::Image earthTile() {
         pixel = {static_cast<u8>(112 + shade), static_cast<u8>(77 + shade), static_cast<u8>(58 + shade), 255};
     }
     return tile;
+}
+
+// The lookup by which the trim learns what each face is drawn with. Our own
+// pictures always take their finish.
+inline auto drawnFinish(const assets::ArchitectureArt& art) {
+    return [&art](std::string_view name) -> std::optional<assets::StreetFinish> {
+        const auto found = art.finishes.find(std::string(name));
+        return found == art.finishes.end() ? std::nullopt : std::optional(found->second);
+    };
 }
 
 // A detached row of bays and flat outdoor cells. Leave the +Y end open
@@ -90,7 +101,8 @@ inline core::Result<std::unique_ptr<render::IndoorScene>> visualStreet() {
             {0, 0, static_cast<u32>(batch.indices.size()), 0, static_cast<u32>(batch.lines.size())});
     const auto glass = [](std::string_view name) { return name == "glass"; };
     const auto timber = [](std::string_view name) { return name == "oak"; };
-    if (!assets::addArchitecture(mesh, {}, glass, nullptr, nullptr, {timber}))
+    if (!assets::addArchitecture(mesh, {}, glass, nullptr, nullptr,
+                                 {.matches = timber, .drawn = drawnFinish(art)}))
         return core::makeError("No exterior trim generated for the street");
 
     // Supply opaque base swatches at the size of the bays. The normal

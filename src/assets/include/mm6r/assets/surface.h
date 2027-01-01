@@ -57,6 +57,14 @@ struct DoorPanel {
 // Add the visible joinery only, without changing the original event faces.
 void addDoorPanels(WorldMesh& mesh, std::span<const DoorPanel> doors);
 
+// A door bay is as high as the storey, twice the height of a grown person.
+// Hang a leaf of a believable size in its lower part, below a rail at this
+// share of the height from the top, and glaze the rest.
+inline constexpr float kDoorRail = .30f;
+// The colour of such a bay at `u`, `v`, 0..255 a channel. Both the street
+// and the detail atlas must be at least 32 texels wide and high.
+[[nodiscard]] Vec3 doorBay(const ArchitectureArt& art, float u, float v);
+
 [[nodiscard]] core::Image streetMap(StreetFinish finish, const core::Image& base, const ArchitectureArt& art);
 [[nodiscard]] core::Image streetSurfaceMap(StreetFinish finish, const core::Image& colour);
 
@@ -96,6 +104,20 @@ private:
     std::vector<float> m_heights;
 };
 
+// A band on the soil along the feet of the walls, where less of the sky is
+// seen and the rain from the eaves keeps the ground dark. It follows the
+// terrain and turns round the corners. Drawn over the ground, never solid.
+struct GroundContact {
+    struct Vertex {
+        float x, y, z;
+        float away;  // 0 at the wall, 1 where the band ends
+        float depth; // how much a wall of this height darkens the soil, to 1
+    };
+    std::vector<Vertex> vertices;
+    std::vector<u32> indices;
+};
+[[nodiscard]] GroundContact groundContact(const WorldMesh& mesh, const GroundLevel& soil);
+
 // Mixed terrain keeps its original colour. Alpha carries the dirt coverage.
 [[nodiscard]] core::Image vergeSurfaceMap(const core::Image& base, const core::Image& dirt);
 
@@ -123,6 +145,10 @@ struct TimberWalls {
     std::span<const DoorPanel> entrances{};
     std::span<const u8> heights{};
     std::span<const Vec3> gardenDoors{}; // Centres of original house doors with permission to dress a sill.
+    // The finish a texture is actually drawn with, if any. It decides between
+    // stone and timber trim and hangs the rail over a door. Without it every
+    // wall and roof gets timber.
+    std::function<std::optional<StreetFinish>(std::string_view)> drawn{};
     static bool gardenBay(float w, float h) { return std::hypot(w - 128, h - 256) < .01f; }
 };
 std::size_t addArchitecture(WorldMesh& mesh, std::span<const data::DlvDoor> doors,

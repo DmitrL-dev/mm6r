@@ -142,7 +142,8 @@ Notation: `[ ]` — not done, `[x]` — done. Document references are in parenth
 
 - [x] `assets::Resolver`, manifest, pack priority (07)
 - [x] Generated surface normals, roughness and metallic response with GGX lighting, architectural details on eligible walls and roofs (05, 07)
-- [ ] Left from the buildings, for the eye alone: light from the windows on the sill and the ground, corner joints for masonry walls, slate courses on the roofs that still have wooden ones, soil worn bare along the foot of the walls (05)
+- [x] Light from the lit windows on the street and the people, quoins on masonry walls, loose slates, doors of a believable height, shaded ground along the foot of the walls (05)
+- [ ] Left from the buildings, for the eye alone: shadows in the light from the windows, overlights lit from inside at night, lifted tiles on clay roofs, quoins on tall towers, soil worn bare along the foot of the walls (05)
 - [ ] KTX2/Basis loading and PBR maps supplied by art packs (05, 07)
 - [ ] Modern pipeline: Forward+, lighting, shadows, sky, post-processing (05)
 - [x] Optional surface relief, atmospheric perspective, contact shading, edge smoothing and bloom before the overlay (05, 06)

@@ -1,13 +1,15 @@
 // Let the courses drift over several cells. Tighten the turn along one
 // axis as the other opens out, keeping both the stone and its normal on
-// the same continuous UVs through each bend.
+// the same continuous UVs through each bend. A sett is some twenty units
+// across, a little more than a boot is long.
 vec2 pavingCourses(vec2 at)
 {
 	vec2 p = at * vec2(1.0, -1.0) / 512.0;
 	vec3 bow = sin(vec3(dot(p, vec2(3.31, 4.72)), dot(p, vec2(2.55, -3.29)), dot(p, vec2(-0.57, 1.22))));
-	return vec2(1.625 * p.x + 0.555 * p.y, 1.47 * p.y - 0.50 * p.x)
-	       + (vec2(0.055, 0.045) + vec2(0.023, -0.018) * bow.z) * bow.xy
-	       + vec2(0.18, -0.15) * bow.z;
+	vec2 course = vec2(1.625 * p.x + 0.555 * p.y, 1.47 * p.y - 0.50 * p.x)
+	              + (vec2(0.055, 0.045) + vec2(0.023, -0.018) * bow.z) * bow.xy
+	              + vec2(0.18, -0.15) * bow.z;
+	return 1.72 * course;
 }
 
 vec3 pavingTint(vec3 granite, vec2 bed, float coarse, float fine, float value, float footprint)
@@ -18,7 +20,7 @@ vec3 pavingTint(vec3 granite, vec2 bed, float coarse, float fine, float value, f
 	// As a pixel spans a sett, leave only the broader patches of patina.
 	vec2 course = vec2(5.37 * bed.x + 1.83 * bed.y, 9.0 * bed.y - 0.5);
 	float mineral = 2.0 * noise(course) - 1.0;
-	float detail = 1.0 - smoothstep(4.0, 17.0, footprint);
+	float detail = 1.0 - smoothstep(2.5, 10.0, footprint);
 	float face = smoothstep(0.24, 0.46, value);
 	float warmth = 0.42 * coarse + detail * (mineral + 0.45 * fine);
 	float moss = smoothstep(0.06, 0.71, -coarse + 0.42 * fine);

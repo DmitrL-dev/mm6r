@@ -112,6 +112,23 @@ TEST_CASE("render: frameData puts each array of the frame where frame_data.sh re
     CHECK(texel(*data, mm6r::render::kFrameShadowsAt + 8) == Vec4(1.0f, 0.0f, 0.0f, 0.0f));
 }
 
+TEST_CASE("render: frameData tells a window by its bearing, which is never that of a flame") {
+    // fs_world.sc takes a colour's w of 0 for a flame and 4 off any other.
+    const std::array<mm6r::assets::FireLight, 4> fires{{
+        {.position = Vec3(1.0f), .radius = 600.0f, .colour = Vec3(1.0f)},
+        {.position = Vec3(2.0f), .radius = 480.0f, .colour = Vec3(1.0f), .outward = Vec3(1.0f, 0.0f, 0.0f)},
+        {.position = Vec3(3.0f), .radius = 480.0f, .colour = Vec3(1.0f), .outward = Vec3(0.0f, -1.0f, 0.0f)},
+        {.position = Vec3(4.0f), .radius = 480.0f, .colour = Vec3(1.0f), .outward = Vec3(-1.0f, 0.0f, 0.0f)},
+    }};
+    const auto data = frameData(IndoorLighting{.enabled = true, .lights = {}, .fires = fires});
+    REQUIRE(data.has_value());
+    const auto mark = [&](std::size_t i) { return texel(*data, mm6r::render::kFrameFireColoursAt + i).w; };
+    CHECK(mark(0) == 0.0f);
+    CHECK(mark(1) == doctest::Approx(4.0f));
+    CHECK(mark(2) == doctest::Approx(4.0f - 1.5707963f));
+    CHECK(mark(3) == doctest::Approx(4.0f + 3.1415927f));
+}
+
 TEST_CASE("render: frameData gives the same texels for draws of one frame lit alike") {
     const std::array<mm6r::assets::PointLight, 1> lights{{{.position = Vec3(1.0f), .radius = 50.0f}}};
     const IndoorLighting faces{.enabled = true, .lights = lights};

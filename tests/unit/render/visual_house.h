@@ -146,9 +146,11 @@ inline assets::WorldMesh houseMesh(std::span<const u8> heights) {
     return mesh;
 }
 
-// What the trim of the two buildings weighs, for the log of a build.
+// What the trim of the two buildings weighs, for the log of a build, and
+// their windows, which light the street at night.
 struct HouseCost {
     std::size_t triangles = 0, bytes = 0;
+    std::vector<assets::WindowOpening> windows;
 };
 
 inline core::Result<std::unique_ptr<render::IndoorScene>> visualHouse(HouseCost& cost) {
@@ -177,11 +179,15 @@ inline core::Result<std::unique_ptr<render::IndoorScene>> visualHouse(HouseCost&
     const std::array garden{Vec3(256, -64, kHouseGround + 128)};
     const auto glass = [](std::string_view name) { return name == "glass"; };
     const auto timber = [](std::string_view name) { return name == "oak"; };
+    const auto drawn = drawnFinish(art);
     std::vector<std::array<Vec3, 3>> solids, shelters;
     cost.triangles =
-        assets::addArchitecture(mesh, {}, glass, &solids, &shelters, {timber, {}, heights, garden});
+        assets::addArchitecture(mesh, {}, glass, &solids, &shelters, {timber, {}, heights, garden, drawn});
     if (!cost.triangles || mesh.chimneys.size() != 1 || solids.empty() || shelters.empty())
         return core::makeError("The houses miss their trim, a chimney or the porch");
+    cost.windows = mesh.windows;
+    if (cost.windows.size() != 6)
+        return core::makeError("The houses did not record each of their windows");
     const auto& trim = mesh.batches.back();
     cost.bytes = trim.vertices.size() * sizeof(assets::WorldVertex) +
                  (trim.indices.size() + trim.lines.size()) * sizeof(u32);

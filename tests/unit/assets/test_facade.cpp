@@ -4,6 +4,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <vector>
 
@@ -277,6 +278,158 @@ TEST_CASE("Facade: limewash keeps the tone of its render without the blotches or
     CHECK(streetSurfaceMap(StreetFinish::Timber, pale).at(4, 4).b == chalk.at(4, 4).b);
     const auto oak = streetSurfaceMap(StreetFinish::Timber, dark);
     CHECK(oak.at(4, 4).b == surfaceMap(dark, false, false).at(4, 4).b);
+}
+
+TEST_CASE("Facade: the relief of pale lime is damped and that of other finishes is kept") {
+    core::Image wall(8, 8);
+    for (u32 y = 0; y < 8; ++y) {
+        for (u32 x = 0; x < 8; ++x) {
+            const auto grey = static_cast<u8>(x % 4 < 2 ? 210 : 180);
+            wall.at(x, y) = {grey, grey, grey, 255};
+        }
+    }
+    const int plain = surfaceMap(wall, false, false).at(1, 4).r - 128;
+    REQUIRE(plain > 10);
+    for (auto finish : {StreetFinish::Plaster, StreetFinish::Timber, StreetFinish::Window}) {
+        const int slope = streetSurfaceMap(finish, wall).at(1, 4).r - 128;
+        CHECK(slope > 0);
+        CHECK(2 * slope < plain);
+    }
+    CHECK(streetSurfaceMap(StreetFinish::Masonry, wall).at(1, 4).r - 128 == plain);
+}
+
+TEST_CASE("Facade: a narrow door hangs its leaf below a rail and a leaded overlight") {
+    ArchitectureArt art;
+    art.detail = core::Image(128, 128);
+    art.street = core::Image(128, 128);
+    std::ranges::fill(art.detail.pixels(), core::Rgba8{80, 60, 40, 255});
+    // Red boards with a grey kick plate at their foot, and blue glass.
+    for (u32 y = 0; y < 128; ++y)
+        for (u32 x = 0; x < 128; ++x)
+            art.street.at(x, y) = x >= 64  ? core::Rgba8{32, 64, 96, 255}
+                                  : y > 58 ? core::Rgba8{90, 90, 90, 255}
+                                           : core::Rgba8{160, 40, 20, 255};
+    const auto leaf = doorBay(art, .5f, .7f), plate = doorBay(art, .5f, .995f);
+    const auto rail = doorBay(art, .5f, kDoorRail), glass = doorBay(art, .5f, .17f);
+    const auto mullion = doorBay(art, .363f, .17f);
+    CHECK(leaf.r > 4 * leaf.b);
+    CHECK(leaf.r > 120);
+    // The leaf is cut shorter in the middle and still ends at its foot.
+    CHECK(std::abs(plate.r - plate.b) < 1);
+    CHECK(rail.r == doctest::Approx(2 * rail.b));
+    CHECK(mullion.r == doctest::Approx(2 * mullion.b));
+    CHECK(glass.b > 2 * glass.r);
+    for (const float u : {.5f - .2734f, .5f + .2734f})
+        CHECK(doorBay(art, u, .17f).b > 80);
+    // A grown person is half as high as the bay and passes under the rail.
+    CHECK(256 * (1 - kDoorRail) > 1.25f * 130);
+    CHECK(256 * (1 - kDoorRail) < 1.5f * 130);
+
+    core::Image bay(128, 256), gate(256, 256);
+    std::ranges::fill(bay.pixels(), core::Rgba8{96, 80, 72, 255});
+    std::ranges::fill(gate.pixels(), core::Rgba8{96, 80, 72, 255});
+    const auto door = streetMap(StreetFinish::Door, bay, art);
+    REQUIRE(door.width() == 256);
+    REQUIRE(door.height() == 512);
+    CHECK(door.at(128, 86).b > door.at(128, 86).r);
+    CHECK(door.at(128, 360).r > door.at(128, 360).b);
+    // A wide gate keeps its leaf up to the head.
+    const auto wide = streetMap(StreetFinish::Door, gate, art);
+    REQUIRE(wide.width() == 512);
+    CHECK(wide.at(256, 86).r > wide.at(256, 86).b);
+
+    // The glass gleams, flat and without transmission: no room lies behind.
+    const auto finish = streetSurfaceMap(StreetFinish::Door, door);
+    CHECK(finish.at(128, 86).b <= 80);
+    CHECK(finish.at(128, 86).r == 128);
+    CHECK(finish.at(128, 360).b > 150);
+    CHECK(std::ranges::all_of(finish.pixels(), [](auto p) { return p.a == 1; }));
+}
+
+TEST_CASE("Facade: the shade at the foot of a house follows the soil and turns round its corners") {
+    constexpr float d = data::kOdmCellSize;
+    WorldMesh mesh;
+    // Level in the west. In the east the ground climbs by one unit in four.
+    MeshBatch land;
+    land.terrain = true;
+    for (const float x : {-d, 0.f, d})
+        for (const float y : {-d, 0.f, d})
+            land.vertices.push_back({x, y, x > 0 ? 64 + x / 4 : 64.f});
+    mesh.batches.push_back(land);
+    const GroundLevel soil(mesh);
+    CHECK(groundContact(mesh, soil).indices.empty());
+    // A house sunk into the ground, 400 by 200 and with four equal walls.
+    const auto wall = [](Vec2 left, Vec2 right) {
+        MeshBatch b;
+        const Vec2 along = (right - left) / std::hypot(right.x - left.x, right.y - left.y);
+        for (const float z : {40.f, 320.f})
+            for (const auto p : {z < 100 ? left : right, z < 100 ? right : left})
+                b.vertices.push_back({p.x, p.y, z, 0, 0, 0, along.y, -along.x, 0});
+        b.lines = {0, 1, 1, 2, 2, 3, 3, 0};
+        b.indices = {0, 1, 2, 0, 2, 3};
+        b.sectors.push_back({0, 0, 6, 0, 8});
+        return b;
+    };
+    const std::array<Vec2, 4> plan{{{-200, -100}, {200, -100}, {200, 100}, {-200, 100}}};
+    for (std::size_t i = 0; i < plan.size(); ++i)
+        mesh.batches.push_back(wall(plan.at(i), plan.at((i + 1) % 4)));
+
+    const auto band = groundContact(mesh, soil);
+    REQUIRE(!band.indices.empty());
+    REQUIRE(band.indices.size() % 3 == 0);
+    for (const auto& p : band.vertices) {
+        const float x = std::max(std::abs(p.x) - 200, 0.f), y = std::max(std::abs(p.y) - 100, 0.f);
+        CHECK(std::hypot(x, y) == doctest::Approx(60 * p.away).epsilon(1e-4));
+        CHECK(p.depth == doctest::Approx(1));
+        REQUIRE(soil.at({p.x, p.y}).has_value());
+        CHECK(p.z == doctest::Approx(*soil.at({p.x, p.y}) + .8f));
+    }
+    // It lies on the ground between its corners too, and covers every part
+    // of it once: four strips and a quarter turn at each corner.
+    float area = 0;
+    for (std::size_t i = 0; i < band.indices.size(); i += 3) {
+        const auto& a = band.vertices.at(band.indices[i]);
+        const auto& b = band.vertices.at(band.indices[i + 1]);
+        const auto& c = band.vertices.at(band.indices[i + 2]);
+        const float part = .5f * ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
+        CHECK(part > 0);
+        area += part;
+        const auto ground = soil.at({(a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3});
+        REQUIRE(ground.has_value());
+        CHECK((a.z + b.z + c.z) / 3 == doctest::Approx(*ground + .8f));
+    }
+    CHECK(area == doctest::Approx(1200 * 60 + 4 * 3600 * std::sin(.7853982f)));
+
+    SUBCASE("A single wall ends in a half turn on either side") {
+        mesh.batches.resize(2);
+        const auto alone = groundContact(mesh, soil);
+        REQUIRE(!alone.vertices.empty());
+        const auto ends = std::ranges::minmax_element(alone.vertices, {}, &GroundContact::Vertex::x);
+        CHECK(ends.min->x == doctest::Approx(-260));
+        CHECK(ends.max->x == doctest::Approx(260));
+    }
+    SUBCASE("An upper storey casts none") {
+        for (auto& b : mesh.batches)
+            for (auto& v : b.vertices)
+                v.z += b.terrain ? 0.f : 200.f;
+        CHECK(groundContact(mesh, soil).indices.empty());
+    }
+    SUBCASE("Nor does a wall that rises from the water") {
+        MeshBatch lake;
+        lake.terrain = lake.water = true;
+        for (const float x : {-d, 0.f})
+            for (const float y : {0.f, d}) {
+                const auto first = static_cast<u32>(lake.vertices.size());
+                lake.vertices.push_back({x, y, 64});
+                lake.indices.insert(lake.indices.end(), 6, first);
+            }
+        mesh.batches.push_back(lake);
+        CHECK(groundContact(mesh, soil).indices.empty());
+    }
+    SUBCASE("Nor anything indoors") {
+        mesh.faces.emplace_back();
+        CHECK(groundContact(mesh, soil).indices.empty());
+    }
 }
 
 TEST_CASE("Facade: walls learn their height above the soil unless the ground under them is uneven") {

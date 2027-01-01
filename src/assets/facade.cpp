@@ -5,8 +5,11 @@
 #include <glm/geometric.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
+#include <map>
+#include <numbers>
 #include <numeric>
 #include <set>
 #include <utility>
@@ -16,6 +19,13 @@ namespace mm6r::assets {
 namespace {
 constexpr float kWindowLeft = 0.095f, kWindowTop = 0.115f, kWindowWidth = 0.81f, kWindowHeight = 0.505f;
 constexpr int kCorners = data::kOdmCells + 1; // of the terrain's cells, along one side
+
+// The cool glass is crossed by dark or neutral lead strips. Compute their
+// coverage before filtering so the lattice survives at distance.
+float clearGlass(core::Rgba8 c) {
+    const float hue = std::min((c.b - c.r) / 7.0f, (c.g - c.r) / 4.0f);
+    return glm::smoothstep(0.0f, 1.0f, hue) * glm::smoothstep(24.0f, 49.0f, static_cast<float>(c.g));
+}
 
 float windowPane(float u, float v, core::Rgba8 c, core::Rgba8& material) {
     // Use the same two pointed openings for the carved glazing beads and
@@ -49,11 +59,17 @@ float windowPane(float u, float v, core::Rgba8 c, core::Rgba8& material) {
         }
         return 0;
     }
+    return clearGlass(c);
+}
 
-    // The cool glass is crossed by dark or neutral lead strips. Compute
-    // their coverage before filtering so the lattice survives at distance.
-    const float hue = std::min((c.b - c.r) / 7.0f, (c.g - c.r) / 4.0f);
-    return glm::smoothstep(0.0f, 1.0f, hue) * glm::smoothstep(24.0f, 49.0f, static_cast<float>(c.g));
+// The three lights over the rail of a door, in units of a 128 x 256 bay:
+// how far a point lies from the middle of the nearest, and how deep inside
+// its opening. The depth is negative on the frame.
+Vec2 overlight(float x, float y) {
+    constexpr float half = 14.5f;
+    const float side = std::abs(x - 64), across = std::abs(side - (side > 17.5f ? 35.f : 0.f));
+    const float crown = 19 + 4 * (across / half) * (across / half);
+    return {across, std::min({half - across, y - crown, 65 - y})};
 }
 
 Vec3 rgb(core::Rgba8 p) {
@@ -72,6 +88,14 @@ Vec3 repeat(const core::Image& base, float u, float v) {
     const auto x1 = (x0 + 1) % base.width(), y1 = (y0 + 1) % base.height();
     return glm::mix(glm::mix(rgb(base.at(x0, y0)), rgb(base.at(x1, y0)), x - left),
                     glm::mix(rgb(base.at(x0, y1)), rgb(base.at(x1, y1)), x - left), y - top);
+}
+
+// A point of one of the four swatches of an atlas. Inset by two texels to
+// keep bilinear taps in the same quadrant.
+Vec3 sample(const core::Image& image, int col, int row, float u, float v) {
+    const float marginX = 2.0f / image.width(), marginY = 2.0f / image.height();
+    return repeat(image, col * 0.5f + marginX + std::clamp(u, 0.0f, 1.0f) * (0.5f - 2 * marginX),
+                  row * 0.5f + marginY + std::clamp(v, 0.0f, 1.0f) * (0.5f - 2 * marginY));
 }
 
 // The finishes with lime render between the timbers.
@@ -332,6 +356,162 @@ std::size_t GroundLevel::mark(std::span<WorldVertex> upload, std::span<const u32
     return count;
 }
 
+GroundContact groundContact(const WorldMesh& mesh, const GroundLevel& soil) {
+    GroundContact out;
+    if (!mesh.faces.empty() || soil.empty())
+        return out;
+    PavedGround lake; // the cells with water, where no soil can darken
+    for (const auto& batch : mesh.batches) {
+        if (!batch.terrain || !batch.water)
+            continue;
+        for (std::size_t i = 0; i < batch.indices.size(); i += 6)
+            lake.cells.emplace(batch.vertices[batch.indices[i]].x, batch.vertices[batch.indices[i]].y);
+    }
+
+    // The foot of a wall, from left to right as seen from outside.
+    struct Strip {
+        Vec3 left, right;
+        Vec2 outward;
+        float reach, depth;
+    };
+    std::vector<Strip> strips;
+    const auto hang = [&](Vec3 p) { return p.z - soil.at(Vec2(p)).value_or(-1e6f); };
+    const auto follow = [&](std::span<const Vec3> corners, Vec2 outward) {
+        float top = corners.front().z, middle = 0;
+        for (const auto& p : corners) {
+            top = std::max(top, p.z);
+            middle += p.z / static_cast<float>(corners.size());
+        }
+        for (std::size_t i = 0; i < corners.size(); ++i) {
+            Vec3 a = corners[i], b = corners[(i + 1) % corners.size()];
+            const Vec2 run(b - a);
+            const float length = glm::length(run);
+            if (length < 8 || std::abs(b.z - a.z) > .5f * length || a.z + b.z > 2 * middle)
+                continue;
+            if (glm::dot(run, Vec2(-outward.y, outward.x)) < 0)
+                std::swap(a, b);
+            const Vec3 centre = (a + b) * .5f;
+            const float height = top - centre.z + hang(centre);
+            if (std::min({hang(a), hang(centre), hang(b)}) > 20 || height < 12)
+                continue;
+            const float reach = std::clamp(.5f * height, 16.f, 60.f);
+            const Vec2 away = outward * reach;
+            if (!soil.at(Vec2(a) + away) || !soil.at(Vec2(b) + away) || hang(a) > 1e5f || hang(b) > 1e5f ||
+                lake.contains(Vec2(centre)) || lake.contains(Vec2(centre) + away))
+                continue;
+            strips.push_back({a, b, outward, reach, std::clamp(height / 160, .35f, 1.f)});
+        }
+    };
+    std::vector<Vec3> corners;
+    for (const auto& batch : mesh.batches) {
+        if (batch.terrain || batch.water || batch.colorKey || !batch.animation.empty() ||
+            batch.texture.starts_with('#'))
+            continue;
+        std::size_t first = 0;
+        for (std::size_t j = 1; j < batch.lines.size(); j += 2) {
+            if (batch.lines[j] != batch.lines[first])
+                continue;
+            const auto& face = batch.vertices[batch.lines[first]];
+            const Vec2 outward(face.nx, face.ny);
+            if (std::abs(face.nz) < .05f && glm::length(outward) > .9f && j - first >= 5) {
+                corners.clear();
+                for (std::size_t i = first; i < j; i += 2) {
+                    const auto& v = batch.vertices[batch.lines[i]];
+                    corners.emplace_back(v.x, v.y, v.z);
+                }
+                follow(corners, glm::normalize(outward));
+            }
+            first = j + 1;
+        }
+    }
+
+    const auto put = [&](Vec2 at, float away, float depth, float otherwise) {
+        // Just clear of the soil, and not so high as to show a gap.
+        const float z = soil.at(at).value_or(otherwise) + .8f;
+        out.vertices.push_back({at.x, at.y, z, away, depth});
+    };
+    // The band turns about a corner from one wall to the next.
+    const auto fan = [&](Vec3 corner, const Strip& from, const Strip& to, float angle) {
+        const auto centre = static_cast<u32>(out.vertices.size());
+        const float level = soil.at(Vec2(corner)).value_or(corner.z);
+        put(Vec2(corner), 0, .5f * (from.depth + to.depth), level);
+        const int steps = std::max(1, static_cast<int>(std::ceil(std::abs(angle) / .8f)));
+        for (int i = 0; i <= steps; ++i) {
+            const float t = static_cast<float>(i) / static_cast<float>(steps);
+            const float c = std::cos(angle * t), s = std::sin(angle * t);
+            const Vec2 ray(c * from.outward.x - s * from.outward.y, s * from.outward.x + c * from.outward.y);
+            const float reach = glm::mix(from.reach, to.reach, t), depth = glm::mix(from.depth, to.depth, t);
+            put(Vec2(corner) + ray * reach, 1, depth, level);
+            if (i > 0) {
+                const u32 rim = centre + static_cast<u32>(i);
+                out.indices.insert(out.indices.end(), {centre, rim, rim + 1});
+            }
+        }
+    };
+    using Corner = std::pair<long, long>;
+    const auto corner = [](Vec3 p) { return Corner(std::lround(p.x), std::lround(p.y)); };
+    std::multimap<Corner, const Strip*> starts;
+    std::set<Corner> ends;
+    for (const auto& strip : strips) {
+        starts.emplace(corner(strip.left), &strip);
+        ends.insert(corner(strip.right));
+    }
+    std::vector<float> cuts;
+    for (const auto& strip : strips) {
+        // Cut the band where it crosses an edge or a diagonal of the terrain,
+        // for in between the soil is flat.
+        const Vec2 a(strip.left), b(strip.right), away = strip.outward * strip.reach;
+        cuts.assign({0.f, 1.f});
+        const auto cross = [&](float from, float to) {
+            if (from == to)
+                return;
+            for (float line = std::ceil(std::min(from, to)); line <= std::max(from, to); ++line)
+                cuts.push_back((line - from) / (to - from));
+        };
+        for (const Vec2 shift : {Vec2(0), away}) {
+            constexpr float cell = data::kOdmCellSize;
+            const Vec2 p = (a + shift) / cell, q = (b + shift) / cell;
+            cross(p.x, q.x);
+            cross(p.y, q.y);
+            cross(p.x + p.y, q.x + q.y);
+        }
+        std::ranges::sort(cuts);
+        const auto same = [](float s, float t) { return t - s < 1e-3f; };
+        cuts.erase(std::unique(cuts.begin(), cuts.end(), same), cuts.end());
+        for (std::size_t i = 0; i < cuts.size(); ++i) {
+            const Vec3 foot = glm::mix(strip.left, strip.right, cuts[i]);
+            // A wall that leaves the ground takes its shade along.
+            const float depth = strip.depth * (1 - glm::smoothstep(6.f, 26.f, hang(foot)));
+            const auto k = static_cast<u32>(out.vertices.size());
+            put(Vec2(foot), 0, depth, foot.z);
+            put(Vec2(foot) + away, 1, depth, foot.z);
+            if (i > 0)
+                out.indices.insert(out.indices.end(), {k - 2, k - 1, k + 1, k - 2, k + 1, k});
+        }
+
+        // Of several walls that begin at this corner the next one is that
+        // which turns the least. The back of a thin wall turns half round,
+        // and so does the band at an open end.
+        constexpr float half = std::numbers::pi_v<float>;
+        const Strip* next = &strip;
+        float angle = half;
+        const auto [begin, end] = starts.equal_range(corner(strip.right));
+        for (auto it = begin; it != end; ++it) {
+            const Vec2 from = strip.outward, to = it->second->outward;
+            const float turn = std::atan2(from.x * to.y - from.y * to.x, glm::dot(from, to));
+            if (turn > -3.1f && turn < angle) {
+                angle = turn;
+                next = it->second;
+            }
+        }
+        if (angle > .1f)
+            fan(strip.right, strip, *next, angle);
+        if (!ends.contains(corner(strip.left)))
+            fan(strip.left, strip, strip, -half);
+    }
+    return out;
+}
+
 core::Image vergeSurfaceMap(const core::Image& base, const core::Image& dirt) {
     if (base.empty() || base.width() != dirt.width() || base.height() != dirt.height())
         return {};
@@ -345,6 +525,45 @@ core::Image vergeSurfaceMap(const core::Image& base, const core::Image& dirt) {
         out.pixels()[i].a = static_cast<u8>(255 - std::lround(254 * glm::smoothstep(12.0f, 54.0f, delta)));
     }
     return out;
+}
+
+Vec3 doorBay(const ArchitectureArt& art, float u, float v) {
+    const float x = 128 * u, y = 256 * v;
+    constexpr float rail = 256 * kDoorRail, half = 6; // the rail is twelve units high
+    // The jambs stand out from the wall and shade what lies between them.
+    const float reveal = .74f + .26f * glm::smoothstep(8.f, 17.f, std::min(x, 128 - x));
+    const float below = y - rail - half;
+    if (below > 0) {
+        // The painted leaf fills a whole bay. Leave out some of the plain
+        // boards between its three straps, so that it grows shorter while
+        // the ironwork and the ring keep their shape.
+        const float down = .86f * below / (256 - rail - half);
+        const auto leaf = [&](float skipped) { return sample(art.street, 0, 0, .498f * u, down + skipped); };
+        const Vec3 upper = glm::mix(leaf(0), leaf(.08f), glm::smoothstep(.3175f, .3325f, down));
+        const Vec3 colour = glm::mix(upper, leaf(.14f), glm::smoothstep(.5175f, .5325f, down));
+        // In the shade of the rail, and grey with the dirt of the street
+        // where the boots and the rain splash against it.
+        const float shade = .62f + .38f * glm::smoothstep(0.f, 15.f, below);
+        const float foot = 1 - .24f * glm::smoothstep(224.f, 256.f, y);
+        return colour * (reveal * shade * foot * (.88f + .19f * (1 - v)));
+    }
+    const auto oak = [&](float along, float t) {
+        return sample(art.detail, 1, 0, along, .353f + .116f * (t - std::floor(t)));
+    };
+    if (below > -2 * half) {
+        const float t = 1 + below / (2 * half);
+        return oak(u, .999f * t) * (.96f + .10f * (1 - t) - .22f * glm::smoothstep(.7f, 1.f, t));
+    }
+    const auto light = overlight(x, y);
+    if (light.y > 0) {
+        // The same panes as in the windows, and of the same size.
+        const float s = .275f + light.x / (128 * kWindowWidth);
+        const float t = .45f + (y - 43) / (256 * kWindowHeight);
+        return sample(art.street, 1, 0, s, t) * (reveal * (.66f + .34f * glm::smoothstep(0.f, 5.f, light.y)));
+    }
+    // Mullions between the lights, and the head over them.
+    const Vec3 frame = light.x > 14.5f ? oak(v, x / 21) : oak(u, y / 21);
+    return frame * (reveal * (.90f - .24f * glm::smoothstep(-2.5f, 0.f, light.y)));
 }
 
 core::Image streetMap(StreetFinish finish, const core::Image& base, const ArchitectureArt& art) {
@@ -371,12 +590,6 @@ core::Image streetMap(StreetFinish finish, const core::Image& base, const Archit
     core::Image out(base.width() * scale, base.height() * scale);
     const bool narrow = base.height() > base.width();
     const auto byte = [](float x) { return static_cast<u8>(std::clamp(x, 0.0f, 255.0f)); };
-    // Inset by two texels to keep bilinear taps in the same quadrant.
-    const auto sample = [](const core::Image& image, int col, int row, float u, float v) {
-        const float marginX = 2.0f / image.width(), marginY = 2.0f / image.height();
-        return repeat(image, col * 0.5f + marginX + std::clamp(u, 0.0f, 1.0f) * (0.5f - 2 * marginX),
-                      row * 0.5f + marginY + std::clamp(v, 0.0f, 1.0f) * (0.5f - 2 * marginY));
-    };
     const float width = static_cast<float>(base.width()), height = static_cast<float>(base.height());
     const float braceScale = 1.f / std::hypot(.53f / width, 1.f / height);
     const Vec3 lime = limed(finish) ? quadrantMean(art.street, 1, 1) : Vec3(0);
@@ -385,7 +598,7 @@ core::Image streetMap(StreetFinish finish, const core::Image& base, const Archit
         if (finish == Slate) {
             // Stop at the last complete lap. The bottom of the swatch
             // already contains the start of the next course.
-            return sample(art.quarry, 0, 0, u, v * 0.956f) * Vec3(0.89f, 0.96f, 1.04f);
+            return sample(art.quarry, 0, 0, u, v * 0.956f) * Vec3(0.92f, 0.93f, 0.93f);
         }
         if (finish == Limestone || finish == Masonry) {
             // Repeat by physical height, so stones on a two-storey wall
@@ -408,9 +621,9 @@ core::Image streetMap(StreetFinish finish, const core::Image& base, const Archit
             return glm::mix(coarse, fine, 0.34f) * Vec3(0.84f, 0.78f, 0.72f);
         }
         if (finish == Door) {
-            // Use a single leaf in narrow openings. The ring sits on the
-            // closing stile in either width.
-            return sample(art.street, 0, 0, narrow ? 0.498f * u : u, v) * (0.88f + 0.19f * (1 - v));
+            // A single leaf under its overlight in narrow openings. The ring
+            // sits on the closing stile in either width.
+            return narrow ? doorBay(art, u, v) : sample(art.street, 0, 0, u, v) * (0.88f + 0.19f * (1 - v));
         }
         if (finish == Eaves)
             return sample(art.quarry, 0, 1, narrow ? v : u, narrow ? u : v) * Vec3(0.71f, 0.67f, 0.64f);
@@ -430,7 +643,7 @@ core::Image streetMap(StreetFinish finish, const core::Image& base, const Archit
         if (finish == Paving) {
             const auto granite = sample(art.street, 0, 1, u, 0.059f + v * 0.936f);
             const float grey = glm::dot(granite, Vec3(0.25f, 0.61f, 0.14f));
-            return glm::mix(Vec3(grey), granite, 0.48f) * Vec3(0.91f, 0.94f, 0.97f);
+            return glm::mix(Vec3(grey), granite, 0.48f) * Vec3(0.96f, 0.94f, 0.91f);
         }
         // Window head, central rail and stone footing align between bays.
         // Keep studs and lintels dark against the lime-render infill.
@@ -484,7 +697,7 @@ core::Image streetMap(StreetFinish finish, const core::Image& base, const Archit
         }
         // Limewash evens out the stains of the render beneath it. Keep the
         // marks of the trowel and the broad tone, not the blotches.
-        const Vec3 body = lime + .46f * ((coarse + fine) * .5f - lime);
+        const Vec3 body = lime + .34f * ((coarse + fine) * .5f - lime);
         const float grey = glm::dot(body, Vec3(.25f, .61f, .14f));
         const Vec3 wash = glm::mix(body, grey * Vec3(1.03f, 1.f, .94f), .45f);
         return wash * (.91f * (1.f - std::min(.43f, shade))) * Vec3(.99f, 1.f, 1.02f);
@@ -525,6 +738,25 @@ core::Image streetMap(StreetFinish finish, const core::Image& base, const Archit
 core::Image streetSurfaceMap(StreetFinish finish, const core::Image& colour) {
     using enum StreetFinish;
     auto result = surfaceMap(colour, finish == Paving || finish == Gravel, false);
+    const auto flatten = [](u8 slope, float share) {
+        return static_cast<u8>(std::lround(128 + (slope - 128.f) * (1 - share)));
+    };
+    if (finish == Door && colour.height() > colour.width()) {
+        // The leaded lights of doorBay lie flat and gleam as the windows do.
+        for (u32 y = 0; y < colour.height(); ++y) {
+            for (u32 x = 0; x < colour.width(); ++x) {
+                const auto light =
+                    overlight(128 * (x + 0.5f) / colour.width(), 256 * (y + 0.5f) / colour.height());
+                if (light.y <= 0)
+                    continue;
+                const float glass = glm::smoothstep(0.f, 1.5f, light.y) * clearGlass(colour.at(x, y));
+                auto& p = result.at(x, y);
+                p.r = flatten(p.r, .8f * glass);
+                p.g = flatten(p.g, .8f * glass);
+                p.b = static_cast<u8>(glm::mix(static_cast<float>(p.b), 76.f, glass));
+            }
+        }
+    }
     if (finish != Slate && finish != Gravel && finish != Limestone && !limed(finish))
         return result;
     for (std::size_t i = 0; i < result.pixels().size(); ++i) {
@@ -532,9 +764,12 @@ core::Image streetSurfaceMap(StreetFinish finish, const core::Image& colour) {
         if (limed(finish)) {
             // A pale colour reads as smooth to surfaceMap. Lime is pale and
             // chalky: it scatters the sun and never gleams like the glass.
-            const float pale = luminance(colour.pixels()[i]);
-            const float chalk = p.b + 62 * glm::smoothstep(.30f, .58f, pale);
-            p.b = static_cast<u8>(std::min(chalk, 232.f));
+            // Its stains are not relief either. Under a low sun they stood
+            // up like fur, so keep less than half of their slope.
+            const float pale = glm::smoothstep(.30f, .58f, luminance(colour.pixels()[i]));
+            p.r = flatten(p.r, .55f * pale);
+            p.g = flatten(p.g, .55f * pale);
+            p.b = static_cast<u8>(std::min(p.b + 62 * pale, 232.f));
         }
         if (finish == Timber || finish == Plaster)
             continue;
@@ -543,7 +778,7 @@ core::Image streetSurfaceMap(StreetFinish finish, const core::Image& colour) {
         const float flat = std::max(0.0f, 1.0f - (std::abs(p.r - 128) + std::abs(p.g - 128)) * 0.025f);
         float roughness = p.b;
         if (finish == Slate)
-            roughness -= 53 * flat;
+            roughness -= 30 * flat;
         else if (finish == Gravel || finish == Limestone)
             roughness += 23;
         else if (finish == Window) {

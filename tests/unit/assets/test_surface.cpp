@@ -7,8 +7,12 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <map>
+#include <optional>
 #include <ostream>
+#include <ranges>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -16,7 +20,7 @@ namespace {
 using namespace mm6r;
 using namespace mm6r::assets;
 
-constexpr int kStone = 0, kWood = 1, kMetal = 2, kIron = 5, kAshlar = 8, kTrimRows = 9;
+constexpr int kStone = 0, kWood = 1, kMetal = 2, kSlate = 3, kIron = 5, kSoot = 6, kAshlar = 8, kTrimRows = 9;
 bool onStrip(float v, int row) {
     return v * kTrimRows > row && v * kTrimRows < row + 1;
 }
@@ -1667,6 +1671,210 @@ TEST_CASE("Surface: exterior window trim follows tiled UVs and leaves both panes
     auto keyed = wall(1);
     keyed.batches.front().colorKey = true;
     CHECK(addArchitecture(keyed, {}, window) == 0);
+}
+
+namespace {
+using Finishes = std::function<std::optional<StreetFinish>(std::string_view)>;
+
+// The trim of faces drawn with the finish that `drawn` gives their textures.
+std::size_t fitDrawn(WorldMesh& mesh, const Finishes& drawn) {
+    const auto timber = [](std::string_view name) { return name == "oak-panel"; };
+    const auto glass = [](std::string_view name) { return name == "glass"; };
+    return addArchitecture(mesh, {}, glass, nullptr, nullptr, {.matches = timber, .drawn = drawn});
+}
+} // namespace
+
+TEST_CASE("Surface: a house of dressed stone has neither posts nor braces, but quoins at its corners") {
+    // The first wall is of stone. The others are of stone or of render.
+    const auto house = [](bool stone, bool rendered) {
+        WorldMesh mesh;
+        const std::array<Vec2, 4> plan{{{-192, -160}, {192, -160}, {192, 160}, {-192, 160}}};
+        for (std::size_t i = 0; i < plan.size(); ++i) {
+            const Vec2 a = plan.at(i), b = plan.at((i + 1) % 4);
+            const Vec2 along = glm::normalize(b - a);
+            const Vec3 out(along.y, -along.x, 0);
+            exteriorFace(mesh, {Vec3(a, 0), Vec3(b, 0), Vec3(b, 256), Vec3(a, 256)}, out);
+            mesh.batches.back().texture = (i == 0 ? stone : !rendered) ? "stone" : "render";
+        }
+        const auto drawn = [](std::string_view name) {
+            return std::optional(name == "stone" ? StreetFinish::Masonry : StreetFinish::Plaster);
+        };
+        REQUIRE(fitDrawn(mesh, drawn) > 0);
+        return std::move(mesh.batches.back().vertices);
+    };
+    // Between the plinth and the cornice nothing but the quoins is of stone.
+    const auto quoin = [](const WorldVertex& p) { return onStrip(p.v, kStone) && p.z > 60 && p.z < 200; };
+    const auto corners = [&](const std::vector<WorldVertex>& trim) {
+        unsigned found = 0;
+        for (const auto& p : trim | std::views::filter(quoin))
+            found |= 1u << ((p.x > 0 ? 1 : 0) + (p.y > 0 ? 2 : 0));
+        return found;
+    };
+    const auto keep = house(true, false);
+    CHECK(std::ranges::all_of(keep, [](const auto& p) { return onStrip(p.v, kStone); }));
+    CHECK(corners(keep) == 15u);
+    unsigned lengths = 0;
+    for (const auto& p : keep | std::views::filter(quoin)) {
+        const float x = 192 - std::abs(p.x), y = 160 - std::abs(p.y);
+        // Flat blocks on both faces, within an arm's length of the edge.
+        CHECK(std::min(x, y) > -2.5f);
+        CHECK(std::min(x, y) < .1f);
+        CHECK(std::max(x, y) < 30);
+        if (p.ny < -.99f && x > 3)
+            lengths |= x > 22 ? 2u : 1u;
+    }
+    CHECK(lengths == 3u);
+    // They hold the render round the corner too. A rendered house has none.
+    CHECK(corners(house(true, true)) == 3u);
+    CHECK(corners(house(false, true)) == 0u);
+
+    // In an inner corner the two walls support each other.
+    WorldMesh nook;
+    exteriorFace(nook, {{-384, 0, 0}, {0, 0, 0}, {0, 0, 256}, {-384, 0, 256}}, {0, -1, 0});
+    exteriorFace(nook, {{0, 0, 0}, {0, -384, 0}, {0, -384, 256}, {0, 0, 256}}, {-1, 0, 0});
+    const auto masonry = [](std::string_view) { return std::optional(StreetFinish::Masonry); };
+    REQUIRE(fitDrawn(nook, masonry) > 0);
+    CHECK(std::ranges::none_of(nook.batches.back().vertices, quoin));
+
+    // A gable of stone has a coping and a slit to air the loft.
+    WorldMesh gable;
+    exteriorFace(gable, {{0, 0, 0}, {400, 0, 0}, {200, 0, 200}}, {0, -1, 0});
+    REQUIRE(fitDrawn(gable, masonry) > 0);
+    bool slit = false;
+    for (const auto& p : gable.batches.back().vertices) {
+        slit |= onStrip(p.v, kSoot) && std::abs(p.x - 200) < 7;
+        CHECK((onStrip(p.v, kStone) || onStrip(p.v, kSoot)));
+    }
+    CHECK(slit);
+}
+
+TEST_CASE("Surface: a door drawn with an overlight gets its rail and threshold, clear of the passage") {
+    const auto entrance = [](float columns, float width, std::optional<StreetFinish> finish) {
+        auto mesh = timberWall(columns);
+        auto& door = mesh.batches.front();
+        door.texture = "door";
+        door.clickableFaces.push_back(0);
+        for (auto& p : door.vertices)
+            p.x *= width / (128 * columns);
+        const auto count = fitDrawn(mesh, [finish](std::string_view) { return finish; });
+        return std::pair(count, std::move(mesh.batches.back().vertices));
+    };
+    const auto rail = [](const WorldVertex& p) {
+        return std::abs(p.z - (1 - kDoorRail) * 256) < 6.1f && p.v > 1 && onStrip(p.v - 1, kWood) && p.y < -7;
+    };
+    const auto step = [](const WorldVertex& p) { return p.z < 5 && p.y < -18 && onStrip(p.v, kStone); };
+    const auto plain = entrance(1, 128, std::nullopt), leaded = entrance(1, 128, StreetFinish::Door);
+    const auto& before = plain.second;
+    const auto& after = leaded.second;
+    // Two more members of twenty triangles.
+    CHECK(leaded.first == plain.first + 40);
+    CHECK(std::ranges::none_of(before, rail));
+    CHECK(std::ranges::none_of(before, step));
+    CHECK(std::ranges::any_of(after, rail));
+    CHECK(std::ranges::any_of(after, step));
+    // The gilt strip under the head has turned to iron.
+    CHECK(std::ranges::any_of(before, [](const auto& p) { return onStrip(p.v, kMetal); }));
+    CHECK(std::ranges::none_of(after, [](const auto& p) { return onStrip(p.v, kMetal); }));
+    CHECK(std::ranges::any_of(after, [](const auto& p) { return onStrip(p.v, kIron); }));
+    for (const auto& p : after) {
+        const bool clear = p.x < 20 || p.x > 108 || p.z < 5 || p.z > 173;
+        CHECK(clear);
+    }
+    // A wide gate has no rail painted on it. Two doors side by side have.
+    CHECK(std::ranges::none_of(entrance(1, 256, StreetFinish::Door).second, rail));
+    CHECK(std::ranges::any_of(entrance(2, 256, StreetFinish::Door).second, rail));
+}
+
+TEST_CASE("Surface: each glazed bay outdoors is recorded once as an opening that can shine") {
+    const auto unknown = [](std::string_view) { return std::optional<StreetFinish>(); };
+    for (const bool mirrored : {false, true}) {
+        CAPTURE(mirrored);
+        auto wall = timberWall(2, mirrored);
+        wall.batches.front().texture = "glass";
+        REQUIRE(fitDrawn(wall, unknown) > 0);
+        REQUIRE(wall.windows.size() == 2);
+        std::ranges::sort(wall.windows, {}, [](const WindowOpening& w) { return w.centre.x; });
+        for (std::size_t i = 0; i < 2; ++i) {
+            const auto& opening = wall.windows[i];
+            CHECK(glm::length(opening.outward - Vec3(0, -1, 0)) < 1e-4f);
+            CHECK(opening.centre.x == doctest::Approx(64 + 128 * static_cast<float>(i)));
+            CHECK(std::abs(opening.centre.y) < 1e-3f);
+            CHECK(opening.centre.z == doctest::Approx(256 * (1 - .3675f)));
+        }
+        CHECK(fitDrawn(wall, unknown) == 0);
+        CHECK(wall.windows.size() == 2);
+    }
+    auto plain = timberWall(2);
+    fitDrawn(plain, unknown);
+    CHECK(plain.windows.empty());
+    auto indoors = timberWall(2);
+    indoors.batches.front().texture = "glass";
+    indoors.faces.push_back({0, 0, 4});
+    fitDrawn(indoors, unknown);
+    CHECK(indoors.windows.empty());
+}
+
+TEST_CASE("Surface: loose slates lie on the pitch along the courses painted on it") {
+    constexpr int kFree = -1;
+    const Vec3 normal = glm::normalize(Vec3(0, -.5f, 1)), uphill = glm::normalize(Vec3(0, 1, .5f));
+    const Vec3 eave(0, 0, 256);
+    // A course of the picture is `lap` units high. Without one the picture is
+    // of a single colour and the slates take their own spacing.
+    const auto pitch = [&](std::optional<StreetFinish> finish, int lap) {
+        WorldMesh mesh;
+        exteriorFace(mesh, {{0, 0, 256}, {1024, 0, 256}, {1024, 256, 384}, {0, 256, 384}}, normal);
+        if (lap != kFree) {
+            for (auto& p : mesh.batches.front().vertices) {
+                p.u = p.x / 128;
+                p.v = .05f - glm::dot(Vec3(p.x, p.y, p.z) - eave, uphill) / static_cast<float>(8 * lap);
+            }
+        }
+        REQUIRE(fitDrawn(mesh, [finish](std::string_view) { return finish; }) > 0);
+        auto& trim = mesh.batches.back().vertices;
+        std::erase_if(trim, [](const WorldVertex& p) { return !onStrip(p.v, kSlate); });
+        return std::move(trim);
+    };
+    CHECK(pitch(std::nullopt, kFree).empty());
+    CHECK(pitch(StreetFinish::Roof, 20).empty());
+    for (const int lap : {kFree, 20}) {
+        CAPTURE(lap);
+        const auto slates = pitch(StreetFinish::Slate, lap);
+        // Fourteen corners each. Few enough to be the work of the weather.
+        CHECK(slates.size() > 14 * 20);
+        CHECK(slates.size() < 14 * 220);
+        unsigned stray = 0, raised = 0;
+        for (const auto& p : slates) {
+            const Vec3 at = Vec3(p.x, p.y, p.z) - eave;
+            const float off = glm::dot(at, normal), up = glm::dot(at, uphill);
+            const bool inside = p.x > 0 && p.x < 1024 && up > 0 && p.z < 384 && off > -.05f && off < 3;
+            stray += !inside;
+            if (off < 1)
+                continue;
+            ++raised;
+            // The lower edges stand off the roof just at the painted joints.
+            const float joint = (up - 8) / 20;
+            if (lap != kFree)
+                stray += std::abs(joint - std::round(joint)) > .02f;
+        }
+        CHECK(stray == 0);
+        CHECK(raised > 0);
+    }
+}
+
+TEST_CASE("Surface: the slate strip has laid courses above and one unbroken face below") {
+    const auto atlas = trimAtlas();
+    const u32 tile = atlas.width(), top = static_cast<u32>(kSlate) * tile;
+    REQUIRE(atlas.height() == static_cast<u32>(kTrimRows) * tile);
+    for (u32 x = 0; x < tile; ++x) {
+        // The shade under each row of butts runs right across.
+        for (const u32 y : {5u, 6u, 26u, 27u})
+            CHECK(atlas.at(x, top + y).g < 64);
+        for (u32 y = tile / 2; y < tile; ++y) {
+            const auto p = atlas.at(x, top + y);
+            if (p.g < 66 || std::abs(p.b - p.r) > 9)
+                FAIL("A joint or a blue cast in the cleft face");
+        }
+    }
 }
 
 namespace {
