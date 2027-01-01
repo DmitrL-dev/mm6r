@@ -1299,7 +1299,7 @@ void hairstyle(Actor& actor, const Face& face, u32 variant) {
 void buildFace(Actor& actor, bool skirt, u32 variant, Vec3 skin, Vec3 hair, const ResidentArt* art,
                u32 tile) {
     const Face face(skirt, variant, skin, hair);
-    if (art && usable(art->head)) {
+    if (art && art->head.fitted()) {
         const auto& portraits = tile < 8 ? art->faces : art->extraFaces;
         // The bilinear portrait sampler leaves a texel on each side of
         // a tile. An undersized sheet cannot provide those margins.

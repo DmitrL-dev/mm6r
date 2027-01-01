@@ -3,9 +3,12 @@
 #include <glm/geometric.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <istream>
+#include <map>
+#include <utility>
 
 namespace mm6r::assets {
 
@@ -25,6 +28,9 @@ HeadSculpt HeadSculpt::read(std::istream& input) {
         return {};
 
     HeadSculpt head;
+    using Edge = std::pair<u16, u16>;
+    std::vector<Edge> edges;
+    edges.reserve(4 * faces.size());
     head.points.reserve(positions.size());
     head.quads.reserve(faces.size());
     for (const auto& p : positions) {
@@ -54,7 +60,41 @@ HeadSculpt HeadSculpt::read(std::istream& input) {
             glm::length(glm::cross(diagonal, v[d] - v[a])) < .0001f)
             return {};
         head.quads.push_back(quad);
+        for (std::size_t i = 0; i < 4; ++i)
+            edges.emplace_back(quad[i], quad[(i + 1) % 4]);
     }
+
+    // Walk only unpaired edges. A second loop, a flipped face or a
+    // repeated edge would leave a gap once the neck moves.
+    std::ranges::sort(edges);
+    if (std::ranges::adjacent_find(edges) != edges.end())
+        return {};
+    std::map<u16, u16> next;
+    for (const auto& [a, b] : edges) {
+        if (std::ranges::binary_search(edges, Edge{b, a}))
+            continue;
+        if (head.points[a].z >= 855 || !next.emplace(a, b).second)
+            return {};
+    }
+    if (next.size() != kNeck)
+        return {};
+    const auto back = std::ranges::find_if(next, [&](const auto& edge) {
+        const auto& p = head.points[edge.first];
+        return p.x < 0 && std::abs(p.y) < .01f;
+    });
+    if (back == next.end())
+        return {};
+    auto current = back->first;
+    while (!next.empty()) {
+        const auto step = next.find(current);
+        if (step == next.end())
+            return {};
+        head.neck.push_back(current);
+        current = step->second;
+        next.erase(step);
+    }
+    if (current != head.neck.front() || head.points[head.neck[1]].y >= 0)
+        return {};
     return head;
 }
 } // namespace mm6r::assets

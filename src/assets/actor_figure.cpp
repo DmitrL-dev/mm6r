@@ -446,8 +446,11 @@ struct Figure {
     }
 
     void head(u32 variant, Vec3 skin, Vec3 hair, const ResidentArt* art, u32 tile) {
-        patch(48, 32, true, [&](float u, float v) {
-            const float t = kTurn * (u - 0.5f), z = 0.784f + 0.120f * v;
+        // The fitted sculpt includes the nape and underside of the jaw.
+        // End the body here so a second neck cannot pierce the first.
+        const bool fitted = art && art->head.fitted();
+        patch(HeadSculpt::kNeck, fitted ? 16 : 32, true, [&](float u, float v) {
+            const float t = kTurn * (u - 0.5f), z = 0.784f + (fitted ? .050f : .120f) * v;
             const float angle = std::abs(t);
             const Vec2 uv(ThroatBand::column(angle), ThroatBand(angle, skirt).row(z * 1000));
             // Carry the short underside of the chin with the skull through

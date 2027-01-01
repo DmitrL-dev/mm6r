@@ -148,13 +148,17 @@ struct Actor {
     std::array<FingerSpan, 2> fingers{};
 };
 // The neutral head in the same local axes as the facial rig, in
-// thousandths of standing height. The open boundary is inside the neck.
+// thousandths of standing height. The one open boundary runs from
+// the nape around the throat in the same order as the figure's collar.
 struct HeadSculpt {
+    static constexpr int kNeck = 48;
     std::vector<Vec3> points;
     std::vector<std::array<u16, 4>> quads;
+    std::vector<u16> neck;
 
     // A missing or malformed sculpt leaves the generated head in use.
     [[nodiscard]] static HeadSculpt read(std::istream& input);
+    [[nodiscard]] bool fitted() const { return neck.size() == kNeck; }
 };
 
 struct ResidentArt {

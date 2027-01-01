@@ -1,8 +1,10 @@
 #include "mm6r/assets/actor.h"
+#include "mm6r/assets/actor_speech.h"
 #include "mm6r/assets/asset_catalog.h"
 #include "mm6r/rules/street.h"
 
 #include <doctest/doctest.h>
+#include <glm/common.hpp>
 #include <glm/geometric.hpp>
 
 #include <algorithm>
@@ -66,12 +68,43 @@ TEST_CASE("Resident head: incomplete geometry never becomes a partial sculpt") {
     const auto json = data.str();
     const auto last = json.rfind('[');
     REQUIRE(last != std::string::npos);
-    for (const char* bad : {"4225", "0", "1", "-1", "3.5", "4294967296"}) {
+    // A final 3 would repeat the first complete quad, tearing the neck.
+    for (const char* bad : {"4225", "0", "1", "-1", "3.5", "4294967296", "3"}) {
         CAPTURE(bad);
         std::istringstream input(json.substr(0, last) + "[0,1,2," + bad + "]]}");
         const auto result = HeadSculpt::read(input);
         CHECK(result.points.empty());
         CHECK(result.quads.empty());
+        CHECK_FALSE(result.fitted());
+    }
+}
+
+// The two charts have independent UVs and duplicated vertices. Compare
+// their positions again with the jaw moving and the head turned.
+void checkNeckJoin(const Actor& actor) {
+    const auto& mesh = actor.surface;
+    std::vector<std::size_t> body, head;
+    for (std::size_t i = 0; i < actor.skin.size(); ++i) {
+        if (actor.skin[i].material != ActorMaterial::Skin ||
+            std::abs(mesh.positions[i].z / actor.rig.height - .834f) > .00001f)
+            continue;
+        (mesh.uvs[i].x * 512 < 164 ? body : head).push_back(i);
+    }
+    REQUIRE(body.size() == HeadSculpt::kNeck + 1);
+    REQUIRE(head.size() >= HeadSculpt::kNeck);
+    auto pose = animate(actor.rig, Pose::Walking, .26, 1);
+    talk(pose, actor.rig, .14, 1);
+    const auto posed = [&](std::size_t i) {
+        const auto& b = actor.skin[i];
+        const Vec4 point(mesh.positions[i], 1);
+        return glm::mix(pose[b.first] * point, pose[b.second] * point, b.blend);
+    };
+    for (auto i : body) {
+        const auto j =
+            std::ranges::find_if(head, [&](auto k) { return mesh.positions[i] == mesh.positions[k]; });
+        REQUIRE(j != head.end());
+        CHECK(mesh.normals[i] == mesh.normals[*j]);
+        CHECK(posed(i) == posed(*j));
     }
 }
 
@@ -82,6 +115,7 @@ TEST_CASE("Resident head: the fitted and fallback meshes keep the same rig") {
     art.head = HeadSculpt::read(input);
     REQUIRE(art.head.points.size() == 4225);
     REQUIRE(art.head.quads.size() == 4200);
+    REQUIRE(art.head.fitted());
     // The first sheet is absent, the second is too small to filter.
     art.extraFaces = block(4, 2);
     SpriteViews views;
@@ -93,6 +127,7 @@ TEST_CASE("Resident head: the fitted and fallback meshes keep the same rig") {
             const auto fallback = bindActor(views, body, id);
             auto fitted = bindActor(views, body, id, &art);
             REQUIRE(valid(fitted));
+            checkNeckJoin(fitted);
             CHECK(fitted.surface.picture.width() == 1024);
             CHECK(fitted.surface.picture.height() == 1024);
             CHECK(fitted.rig.pivots == fallback.rig.pivots);
