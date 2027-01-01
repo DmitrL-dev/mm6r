@@ -837,8 +837,8 @@ void main()
 			// Pavers or a laid gravel surface supply their own grain.
 			path *= 1.0 - street;
 			path *= smoothstep(0.76, 0.98, normal.z);
-			vec3 earth = mix(color.rgb, vec3(value) * vec3(1.13, 1.015, 0.88), 0.59 * path);
-			vec3 meadow = mix(color.rgb, vec3(value) * vec3(0.79, 1.11, 0.48), 0.52);
+			vec3 earth = mix(color.rgb, value * vec3(1.13, 1.015, 0.88), 0.59 * path);
+			vec3 meadow = mix(color.rgb, value * vec3(0.79, 1.11, 0.48), 0.52);
 			meadow *= mix(vec3(0.68, 0.84, 0.81), vec3(1.19, 1.11, 0.88), smoothstep(-0.64, 0.57, coarse.a + fine.a * 0.42));
 			color.rgb = mix(earth, meadow, green);
 			// The material map already contains the albedo's relief.
