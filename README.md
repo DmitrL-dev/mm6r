@@ -106,8 +106,13 @@ saves before playing a beta. The zip's `mm6r-readme.txt` lists the keys and how 
 
 ### macOS (experimental)
 
-Unzip the local build described below and open `mm6r.app`. Choose the installed
-game's folder **containing** `Data`. It must contain `Bitmaps.lod`, `Games.lod`,
+To try the app without compiling it, open a successful GitHub Actions **CI**
+run for the pull request you want to test. Download **mm6r-macos** under
+**Artifacts**, extract the download, then unzip the `mm6r-macos-*.zip` inside.
+The app is signed ad hoc for testing and has no Apple notarization.
+
+Open `mm6r.app` and choose the installed game's folder **containing** `Data`.
+It must contain `Bitmaps.lod`, `Games.lod`,
 `Icons.lod` and `Sprites.lod` in that directory. The app uses Metal.
 The app remembers the selected folder. No Windows runtime is needed to run
 the engine. You still need the original game files.
@@ -139,15 +144,18 @@ cmake --preset release && cmake --build --preset release
 The local build below targets macOS 26.0. Use Xcode, Python 3, CMake, Ninja
 and Conan 2. The table reader uses floating-point `std::from_chars` in libc++.
 Run `conan profile detect` once if there is no default profile. Use these
-commands from the root of a Git checkout.
+commands from the root of a Git checkout. They request one job at a time
+for dependencies, compilation and tests. A single compiler or linker can
+still use substantial memory. On a Mac with little free memory, use the
+[CI build](#macos-experimental).
 
 ```bash
 export MACOSX_DEPLOYMENT_TARGET=26.0
 export CFLAGS="-ffile-prefix-map=$HOME=." CXXFLAGS="-ffile-prefix-map=$HOME=."
-conan install . -pr:b conan/profiles/release -pr:h conan/profiles/macos --output-folder=build/ci --build=missing
+conan install . -pr:b conan/profiles/release -pr:h conan/profiles/macos --output-folder=build/ci --build=missing -c:a tools.build:jobs=1
 cmake --preset ci
-cmake --build --preset ci
-ctest --preset ci
+cmake --build --preset ci --parallel 1
+ctest --preset ci --parallel 1
 python3 -B scripts/package_macos.py
 ```
 

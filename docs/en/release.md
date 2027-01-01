@@ -19,6 +19,12 @@ A tag is never placed on a red or unverified commit. If the tag build fails, the
 
 ## macOS test builds
 
+On a Mac with limited memory, open the successful GitHub Actions CI run
+for the pull request revision you want to test. Under **Artifacts**, download
+**mm6r-macos**. Extract the download, then unzip the app archive inside.
+For a pull request, the inner filename identifies the merge commit tested
+by CI. Its ID can differ from the tip of the branch.
+
 After the unit tests the full macOS job runs `scripts/package_macos.py` and
 `scripts/check_package.py`, unpacks the zip away from the source tree and
 starts it with an empty game folder. It must load its own rules, report the
