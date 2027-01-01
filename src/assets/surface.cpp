@@ -812,28 +812,29 @@ std::vector<const TimberBay*> frameTimber(std::vector<Edge>& edges, const Buildi
             glazedBases.push_back(&window);
     }
 
-    // Only solid courses on the same bed can meet. The rounded post key is
-    // just a lookup, never permission to extend a course across a gap.
-    struct FootingEnd {
+    // Join matching runs of stone at grade or timber above it. The rounded
+    // post key is just a lookup, never permission to span a gap.
+    struct CourseEnd {
         const Panel* wall;
         std::size_t first;
         float side, bottom;
     };
-    std::map<Joint, FootingEnd> ends;
-    const auto joinFooting = [&](const Panel& p, std::size_t first, float bottom, float top) {
+    std::map<Joint, CourseEnd> ends;
+    const auto joinCourses = [&](const Panel& p, std::size_t first, float bottom, float top) {
         for (float side : {-1.f, 1.f}) {
-            const auto [it, fresh] = ends.emplace(joint(p, side), FootingEnd{&p, first, side, bottom});
+            const auto [it, fresh] = ends.emplace(joint(p, side), CourseEnd{&p, first, side, bottom});
             if (fresh)
                 continue;
             const auto& other = it->second;
             const auto& q = *other.wall;
             const auto seam = p.at(side * .5f * p.width, 0, 0);
             if (other.side == side || q.out != p.out || q.height != p.height || q.width != p.width ||
-                other.bottom != bottom || q.at(-side * .5f * q.width, 0, 0) != seam ||
+                other.bottom != bottom || edges[other.first].finish != edges[first].finish ||
+                q.at(-side * .5f * q.width, 0, 0) != seam ||
                 faces.occupied(seam + p.out * 7.5f + kUp * (.5f * (bottom + top)), p.out,
                                {.36f, 7.4f, .5f * (top - bottom)}))
                 continue;
-            // The limestone, drip edge and bottom rail share a cross-section.
+            // All three courses line up across this joint.
             // Keep the original setback and caps on every exposed end.
             for (std::size_t j = 0; j < 3; ++j) {
                 auto& left = edges[(side < 0 ? other.first : first) + j];
@@ -872,8 +873,7 @@ std::vector<const TimberBay*> frameTimber(std::vector<Edge>& edges, const Buildi
         course(foot, sill - 4, 9, base ? Ashlar : Wood, Mount::BelowCoping);
         course(sill - 6, sill, 14, base ? Stone : Wood, Mount::Wall);
         course(sill, top, 11, Wood, Mount::AboveCoping);
-        if (base)
-            joinFooting(p, first, foot, top);
+        joinCourses(p, first, foot, top);
         if (glazing)
             return;
         // A low original eave can dip through the head plate. Lower only

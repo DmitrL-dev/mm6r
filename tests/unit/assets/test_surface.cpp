@@ -1180,6 +1180,7 @@ TEST_CASE("Surface: a two-storey six-bay timber wall keeps the floor over an add
     REQUIRE(fitTimber(wall, entrance) == full + 2 * two);
     const auto& trim = wall.batches.back();
     unsigned lower = 0, upper = 0;
+    std::array<unsigned, 5> joints{};
     for (const auto& p : trim.vertices) {
         REQUIRE(p.x >= 0);
         REQUIRE(p.x < 768);
@@ -1187,9 +1188,25 @@ TEST_CASE("Surface: a two-storey six-bay timber wall keeps the floor over an add
             lower |= 1u << static_cast<unsigned>(p.x / 128);
         else
             upper |= 1u << static_cast<unsigned>(p.x / 128);
+        // All three wooden courses continue over the doorway. Check the
+        // fronts at the five seams, not just the total number of triangles.
+        if (p.z > 256 && p.z < 301 && p.ny < -.999f && onStrip(p.v, kWood)) {
+            const auto bay = static_cast<unsigned>(p.x / 128);
+            if (bay && p.x == 128.f * static_cast<float>(bay)) {
+                auto& joint = joints.at(bay - 1);
+                if (std::abs(p.y + 9) < .01f)
+                    joint |= 1;
+                if (std::abs(p.y + 14) < .01f)
+                    joint |= 2;
+                if (std::abs(p.y + 11) < .01f)
+                    joint |= 4;
+            }
+        }
     }
     CHECK(lower == 0b110011u);
     CHECK(upper == 0b111111u);
+    for (const auto joint : joints)
+        CHECK(joint == 7u);
     // An edge crossing the opening could have both endpoints outside it.
     for (std::size_t i = 0; i < trim.indices.size(); i += 3) {
         const auto& a = trim.vertices.at(trim.indices[i]);
@@ -1199,6 +1216,31 @@ TEST_CASE("Surface: a two-storey six-bay timber wall keeps the floor over an add
             std::min({a.x, b.x, c.x}) < 512)
             FAIL("Lower timber crosses the entrance");
     }
+}
+
+TEST_CASE("Surface: an upper timber rail ends where a stone footing starts at the same height") {
+    auto wall = timberWall(1);
+    for (auto& p : wall.batches.front().vertices) {
+        p.v *= 2;
+        p.z *= 2;
+    }
+    wall.batches.push_back(timberWall(1).batches.front());
+    for (auto& p : wall.batches.back().vertices) {
+        p.x += 128;
+        p.z += 256;
+    }
+    REQUIRE(fitTimber(wall) > 0);
+    unsigned ends = 0;
+    for (const auto& p : wall.batches.back().vertices) {
+        if (std::abs(p.y + 9) > .01f || p.z <= 256 || p.z > 286 || std::abs(p.x - 128) > 1)
+            continue;
+        CHECK(p.x != 128);
+        if (p.x < 128 && onStrip(p.v, kWood) && p.nx > .99f)
+            ends |= 1;
+        if (p.x > 128 && onStrip(p.v, kAshlar) && p.nx < -.99f)
+            ends |= 2;
+    }
+    CHECK(ends == 3u);
 }
 
 TEST_CASE("Surface: an offset cottage chimney needs a complete hip and room to fly") {
