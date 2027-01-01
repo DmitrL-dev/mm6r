@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -1293,11 +1294,12 @@ void hairstyle(Actor& actor, const Face& face, u32 variant) {
     });
 }
 
+#include "actor_haircut.inc"
 #include "actor_head.inc"
 } // namespace
 
-void buildFace(Actor& actor, bool skirt, u32 variant, Vec3 skin, Vec3 hair, const ResidentArt* art,
-               u32 tile) {
+void buildFace(Actor& actor, bool skirt, u32 variant, Vec3 skin, Vec3 hair, const ResidentArt* art, u32 tile,
+               ActorDetail detail) {
     const Face face(skirt, variant, skin, hair);
     if (art && art->head.fitted()) {
         const auto& portraits = tile < 8 ? art->faces : art->extraFaces;
@@ -1310,7 +1312,8 @@ void buildFace(Actor& actor, bool skirt, u32 variant, Vec3 skin, Vec3 hair, cons
                             hasTiles ? &portraits : nullptr,
                             tile,
                             variant,
-                            hasHeadwear(actor.rig.costume.style)};
+                            hasHeadwear(actor.rig.costume.style),
+                            detail == ActorDetail::Close ? 2u : 1u};
         head.build();
         return;
     }

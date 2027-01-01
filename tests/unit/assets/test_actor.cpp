@@ -8,12 +8,15 @@
 #include <glm/geometric.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "support/data_path.h"
 
@@ -150,6 +153,160 @@ TEST_CASE("Resident head: the fitted and fallback meshes keep the same rig") {
                 CHECK(reduced.surface.picture.height() == side);
             }
         }
+    }
+}
+
+ResidentArt fittedArt() {
+    ResidentArt art;
+    std::ifstream input(std::filesystem::path(MM6R_UI_DIR) / "models" / "resident_head.json");
+    art.head = HeadSculpt::read(input);
+    REQUIRE(art.head.fitted());
+    return art;
+}
+
+TEST_CASE("Resident head: every haircut has its own silhouette and leaves the face clear") {
+    const auto art = fittedArt();
+    SpriteViews views;
+    views[0] = block(40, 120);
+    // Where the lowest hair of each cut may end. A shaved head has none.
+    const std::vector<Vec2> women{{860, 900}, {850, 880}, {800, 842}, {860, 900}, {790, 820}};
+    const std::vector<Vec2> men{{850, 900}, {850, 900}, {850, 900}, {850, 900}, {999, 1001}, {820, 850}};
+    for (const bool gown : {true, false}) {
+        CAPTURE(gown);
+        const auto body = gown ? Body::Skirt : Body::Human;
+        const auto& ends = gown ? women : men;
+        // The reach forwards, backwards, sideways and up, from the shoulders to the crown.
+        std::vector<std::array<Vec4, 8>> shapes;
+        for (std::size_t cut = 0; cut < ends.size(); ++cut) {
+            CAPTURE(cut);
+            const u32 id = static_cast<u32>(cut) * (gown ? 11u : 13u);
+            const auto actor = bindActor(views, body, id, &art, {}, ActorDetail::Middle);
+            REQUIRE(valid(actor));
+            std::array<Vec4, 8> reach{};
+            std::size_t count = 0;
+            float lowest = 1000;
+            bool clear = true;
+            for (std::size_t i = 0; i < actor.skin.size(); ++i) {
+                if (actor.skin[i].material != ActorMaterial::Hair)
+                    continue;
+                const auto p = actor.surface.positions[i] * (1000 / actor.rig.height);
+                ++count;
+                lowest = std::min(lowest, p.z);
+                // No lock may hang over the eyes, the nose or the cheeks beside it.
+                clear = clear && !(p.x > 31 && std::abs(p.y) < 30 && p.z > 880 && p.z < 922);
+                if (p.z < 820)
+                    continue;
+                auto& tier = reach[std::min(reach.size() - 1, static_cast<std::size_t>((p.z - 820) / 20))];
+                tier = glm::max(tier, Vec4(p.x, -p.x, std::abs(p.y), p.z));
+            }
+            CHECK(clear);
+            CHECK(count < 10000);
+            CHECK(lowest > ends[cut].x);
+            CHECK(lowest < ends[cut].y);
+            for (const auto& other : shapes) {
+                float most = 0;
+                for (std::size_t k = 0; k < reach.size(); ++k) {
+                    const auto d = glm::abs(reach[k] - other[k]);
+                    most = std::max({most, d.x, d.y, d.z, d.w});
+                }
+                CHECK(most > 1.5f);
+            }
+            shapes.push_back(reach);
+        }
+    }
+}
+
+TEST_CASE("Resident head: a full beard stands out from the skin and follows the jaw") {
+    const auto art = fittedArt();
+    SpriteViews views;
+    views[0] = block(40, 120);
+    const auto beard = [](const Actor& actor) {
+        return std::ranges::count_if(actor.skin, [](const Binding& b) {
+            return b.material == ActorMaterial::Hair && b.first == Neck && b.blend < 1;
+        });
+    };
+    // The first portrait of a man has stubble, the third one a full beard.
+    const auto stubbled = bindActor(views, Body::Human, 0, &art, {}, ActorDetail::Middle);
+    const auto bearded = bindActor(views, Body::Human, 1, &art, {}, ActorDetail::Middle);
+    REQUIRE(valid(stubbled));
+    REQUIRE(valid(bearded));
+    CHECK(beard(stubbled) == 0);
+    CHECK(beard(bearded) > 500);
+}
+
+TEST_CASE("Resident head: a smaller painting leaves the geometry alone") {
+    const auto art = fittedArt();
+    SpriteViews views;
+    views[0] = block(40, 120);
+    for (auto body : {Body::Human, Body::Skirt}) {
+        CAPTURE(static_cast<int>(body));
+        const auto full = bindActor(views, body, 3, &art);
+        auto half = bindActor(views, body, 3, &art, {}, ActorDetail::Middle);
+        CHECK(full.surface.positions == half.surface.positions);
+        CHECK(full.surface.normals == half.surface.normals);
+        CHECK(full.surface.uvs == half.surface.uvs);
+        CHECK(full.surface.indices == half.surface.indices);
+        CHECK(full.surface.picture.width() == 1024);
+        REQUIRE(half.surface.picture.width() == 512);
+        for (const auto* part : {&std::as_const(full).surface, &std::as_const(half).surface}) {
+            const auto& sheet = part->picture;
+            const u32 unit = sheet.width() / 512;
+            // Only the strands of hair have gaps between them.
+            bool solid = true, gaps = false;
+            for (u32 y = 0; y < sheet.height(); ++y) {
+                for (u32 x = 0; x < sheet.width(); ++x) {
+                    const bool strands = y >= 64 * unit && y < 160 * unit && x >= 42 * unit;
+                    const auto alpha = sheet.at(x, y).a;
+                    solid = solid && (strands || alpha == 255);
+                    gaps = gaps || alpha == 0;
+                }
+            }
+            CHECK(solid);
+            CHECK(gaps);
+        }
+        reduceActor(half, ActorDetail::Middle);
+        CHECK(valid(half));
+        CHECK(half.surface.picture.width() == 256);
+    }
+}
+
+TEST_CASE("Resident head: the skull and the hair stay inside a helmet") {
+    const auto art = fittedArt();
+    SpriteViews views;
+    views[0] = block(40, 120);
+    for (auto body : {Body::Human, Body::Skirt}) {
+        for (u32 id : {0u, 1u, 13u, 65u, 4099u, kFaceCount - 1}) {
+            CAPTURE(static_cast<int>(body));
+            CAPTURE(id);
+            const auto actor = bindActor(views, body, id, &art, {Outfit::Guard, 0}, ActorDetail::Middle);
+            REQUIRE(valid(actor));
+            // The dome of the helmet is an ellipsoid above its rim.
+            float most = 0;
+            for (std::size_t i = 0; i < actor.skin.size(); ++i) {
+                const auto material = actor.skin[i].material;
+                const auto p = actor.surface.positions[i] * (1000 / actor.rig.height);
+                if (p.z < 938 || (material != ActorMaterial::Hair && material != ActorMaterial::Skin))
+                    continue;
+                most = std::max(most, glm::length(Vec3((p.x + 2) / 69, p.y / 55, (p.z - 934) / 74)));
+            }
+            CHECK(most > .5f);
+            CHECK(most < .97f);
+        }
+    }
+}
+
+TEST_CASE("Resident head: a missing file leaves the generated head in use") {
+    ResidentArt art;
+    std::ifstream missing(std::filesystem::path(MM6R_UI_DIR) / "models" / "no_such_head.json");
+    art.head = HeadSculpt::read(missing);
+    CHECK_FALSE(art.head.fitted());
+    SpriteViews views;
+    views[0] = block(40, 120);
+    for (auto body : {Body::Human, Body::Skirt}) {
+        const auto plain = bindActor(views, body, 7), safe = bindActor(views, body, 7, &art);
+        REQUIRE(valid(safe));
+        CHECK(safe.surface.positions == plain.surface.positions);
+        CHECK(safe.surface.indices == plain.surface.indices);
     }
 }
 

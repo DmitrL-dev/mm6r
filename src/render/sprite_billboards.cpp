@@ -175,6 +175,7 @@ struct Volume {
     Texture texture;
     std::size_t bytes = 0;
     u64 lastFrame = 0;
+    bool fullHead = false;              // a fitted one on a sheet of its own
     std::optional<assets::Plant> plant; // set before upload
     std::optional<assets::Rig> rig;
     float restScale = 1;
@@ -681,6 +682,14 @@ struct SpriteBillboards::State {
     u64 frameNumber = 0;
     std::size_t volumeBytes = 0;
     std::unordered_map<u64, Volume> volumes;
+    // A fitted head close up carries a sheet of its own, over five megabytes
+    // with its mip levels. In a crowd the nearest few have one, and the rest
+    // the same head on a smaller sheet. The speaker always counts as near.
+    static constexpr std::size_t kFullHeads = 8, kMostHeads = 10;
+    std::size_t fullHeads = 0;
+    bool headsShort = false; // someone near had to do without in this frame
+    float headReach = std::numeric_limits<float>::max(), headSlack = 1;
+    std::unordered_map<u64, float> wantedHeads; // in this frame, by model and distance
     std::span<const Vec4> splashes;
     std::map<std::pair<float, float>, Volume> sculptures;
     assets::GroundCover ground;
@@ -755,6 +764,38 @@ struct SpriteBillboards::State {
                     it->second.build(ground.patch({x, y}), coverLayout);
             }
         }
+    }
+
+    // Share the full heads out among the nearest residents of the last frame.
+    void rankHeads() {
+        headReach = std::numeric_limits<float>::max();
+        if (wantedHeads.size() > kFullHeads) {
+            std::vector<float> order;
+            order.reserve(wantedHeads.size());
+            for (const auto& entry : wantedHeads)
+                order.push_back(entry.second);
+            std::ranges::sort(order);
+            headReach = order[kFullHeads - 1];
+        }
+        // One already built stays a little longer, so that two neighbours do
+        // not trade places with every step, unless someone nearer needs it.
+        headSlack = headsShort ? 1.f : 1.15f;
+        headsShort = false;
+        wantedHeads.clear();
+    }
+
+    // Whether this resident may have a full head now. All the passes of a
+    // frame get the same answer.
+    bool grantHead(u64 key, float distance) {
+        auto [wanted, added] = wantedHeads.try_emplace(key, distance);
+        if (!added)
+            wanted->second = std::min(wanted->second, distance);
+        if (volumes.contains(key))
+            return distance <= headSlack * headReach;
+        if (distance > headReach)
+            return false;
+        headsShort = headsShort || fullHeads >= kMostHeads;
+        return fullHeads < kMostHeads;
     }
 
     const Volume* volume(const assets::SpritePlacement& sprite, const data::SpriteFrameTable& frames,
@@ -850,9 +891,15 @@ struct SpriteBillboards::State {
         // A courtier can share a face and standing group with an ordinary resident.
         const bool courtier = resident && sprite.courtier;
         static_assert(assets::kFaceCount <= (1u << 20));
-        const auto key = (static_cast<u64>(first + pose) << 25) | (static_cast<u64>(courtier) << 24) |
-                         (static_cast<u64>(fingers) << 23) | (static_cast<u64>(variant) << 3) |
-                         (static_cast<u64>(detail) << 1) | (actor ? 1 : 0);
+        const auto identity = (static_cast<u64>(first + pose) << 25) | (static_cast<u64>(courtier) << 24) |
+                              (static_cast<u64>(fingers) << 23) | (static_cast<u64>(variant) << 3) |
+                              (actor ? 1 : 0);
+        static_assert(static_cast<int>(assets::ActorDetail::Close) == 0);
+        const bool fitted = resident && art && art->head.fitted();
+        if (fitted && detail == assets::ActorDetail::Close && !fingers && sprite.monster != focus.monster &&
+            !grantHead(identity, glm::length(separation)))
+            detail = assets::ActorDetail::Middle;
+        const auto key = identity | (static_cast<u64>(detail) << 1);
         auto [it, fresh] = volumes.try_emplace(key);
         auto& model = it->second;
         if (fresh) {
@@ -880,7 +927,9 @@ struct SpriteBillboards::State {
                 auto outfit = art ? art->costume(first) : assets::Costume{};
                 if (courtier)
                     outfit = {assets::Outfit::Noble, variant % 3};
-                auto bound = assets::bindActor(views, body, variant, art, outfit);
+                auto bound = assets::bindActor(views, body, variant, art, outfit, detail);
+                model.fullHead = fitted && detail == assets::ActorDetail::Close;
+                fullHeads += model.fullHead ? 1 : 0;
                 if (!bound.skin.empty()) {
                     assets::reduceActor(bound, detail);
                     model.rig = bound.rig;
@@ -1050,14 +1099,20 @@ void SpriteBillboards::beginFrame(const Camera& camera, IVec2 viewport, bool mod
     state.updateGround(assets::GroundCover::cell(camera.position));
     // Keep recent poses warm. Reclaim older ones between frames, never
     // between the shadow, reflection and visible passes.
+    state.rankHeads();
     constexpr std::size_t kBudget = 96 * 1024 * 1024;
-    if (state.volumeBytes > kBudget || (!models3D && !state.volumes.empty())) {
+    const bool any = !models3D || state.volumeBytes > kBudget;
+    if (any || state.fullHeads > State::kFullHeads) {
         std::erase_if(state.volumes, [&](const auto& entry) {
             const auto& model = entry.second;
             if (models3D && model.lastFrame + 2 >= state.frameNumber) {
                 return false;
             }
+            if (!any && !model.fullHead) {
+                return false;
+            }
             state.volumeBytes -= model.bytes;
+            state.fullHeads -= model.fullHead ? 1 : 0;
             return true;
         });
     }
@@ -1598,6 +1653,14 @@ std::size_t SpriteBillboards::drawnActors() const {
 
 std::size_t SpriteBillboards::drawnVolumes() const {
     return m_state->drawnVolumes;
+}
+
+std::size_t SpriteBillboards::fullHeads() const {
+    return m_state->fullHeads;
+}
+
+std::size_t SpriteBillboards::volumeBytes() const {
+    return m_state->volumeBytes;
 }
 
 std::array<SpriteBillboards::CoverRing, 4> SpriteBillboards::cover() const {

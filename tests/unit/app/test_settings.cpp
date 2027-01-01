@@ -190,8 +190,10 @@ TEST_CASE("settings: all of them written into the section, read back the same") 
     auto settings = mm6r::app::readSettings(IniFile::parse(""), defaults, "mm6.ini").value();
     CHECK(settings.models3D);
     CHECK(settings.modernGraphics);
+    CHECK_FALSE(settings.sculptedHeads); // the player's choice
     settings.modernGraphics = false;
     settings.models3D = false;
+    settings.sculptedHeads = true;
     settings.display = {.fullscreen = true, .maximized = true, .window = {1500, 900}};
     settings.musicVolume = 20;
     settings.soundVolume = 40;
@@ -214,6 +216,7 @@ TEST_CASE("settings: all of them written into the section, read back the same") 
     CHECK(again.value().display.maximized);
     CHECK_FALSE(again.value().models3D);
     CHECK_FALSE(again.value().modernGraphics);
+    CHECK(again.value().sculptedHeads);
     CHECK(again.value().display.window == IVec2(1500, 900));
     CHECK(again.value().musicVolume == 20);
     CHECK(again.value().soundVolume == 40);

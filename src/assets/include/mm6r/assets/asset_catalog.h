@@ -149,6 +149,10 @@ public:
     // Our own pictures of the interface (ui/images): an icon named <name>.png
     // is read from there.
     void setOwnImages(std::filesystem::path directory, const std::map<int, int>& streetKinds = {});
+    // The fitted head for the residents of every view made from now on, after
+    // setOwnImages. Returns whether it is in use: without a complete
+    // ui/models/resident_head.json the generated heads stay.
+    bool setSculptedHeads(bool on);
     [[nodiscard]] const ResidentArt& residents() const noexcept { return m_residents; }
     [[nodiscard]] const ArchitectureArt& architecture() const noexcept { return m_architecture; }
     void setArtPacks(Resolver packs) { m_artPacks = std::move(packs); }

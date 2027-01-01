@@ -172,6 +172,11 @@ public:
     [[nodiscard]] std::size_t drawnVolumes() const;
     [[nodiscard]] std::size_t drawnActors() const;
 
+    // The models kept on the graphics card: how many residents have a fitted
+    // head at full size (at most ten, and the speaker), and the size of all.
+    [[nodiscard]] std::size_t fullHeads() const;
+    [[nodiscard]] std::size_t volumeBytes() const;
+
     // What the ground cover costs, ring by ring: what is kept on the graphics
     // card, and how many of the triangles the last draw submitted.
     struct CoverRing {

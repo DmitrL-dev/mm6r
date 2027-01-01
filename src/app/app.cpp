@@ -508,6 +508,12 @@ int play(const Arguments& args) {
         }
         settings = std::move(own).value();
     }
+    // Before any view is made, as the models keep the heads they began with.
+    if (const bool heads = settings.models3D && settings.sculptedHeads;
+        catalog.value().setSculptedHeads(heads) != heads) {
+        log->warn("SculptedHeads: no usable models/resident_head.json in {}. Keeping the generated heads.",
+                  ownFiles().ui.generic_string());
+    }
     // The music: the tracks of the game's Music folder, else of its Sounds
     // folder (the GOG copy's); without either, silence, and the log says where.
     const auto foundMusic = musicFolder(*gameDir);

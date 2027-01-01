@@ -193,10 +193,13 @@ inline constexpr u32 kFaceCount = 1u << 20;
 }
 // Joint matrices act on rest positions.
 using BonePalette = std::array<glm::mat4, JointCount>;
-// Residents sharing an outfit can use different heads. Their bind skeleton stays identical.
-[[nodiscard]] Actor bindActor(const SpriteViews& standing, Body body = Body::Upright, u32 variant = 0,
-                              const ResidentArt* art = nullptr, Costume costume = {});
 enum class ActorDetail { Close, Middle, Far };
+// Residents sharing an outfit can use different heads. Their bind skeleton stays identical.
+// The mesh is always complete. Below Close a fitted head only saves on its painting, which
+// reduceActor would shrink anyway.
+[[nodiscard]] Actor bindActor(const SpriteViews& standing, Body body = Body::Upright, u32 variant = 0,
+                              const ResidentArt* art = nullptr, Costume costume = {},
+                              ActorDetail detail = ActorDetail::Close);
 // Use the same level and the same rig across the camera, reflections and shadows.
 [[nodiscard]] ActorDetail actorDetail(float projectedHeight);
 void reduceActor(Actor& actor, ActorDetail detail);

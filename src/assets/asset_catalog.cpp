@@ -425,6 +425,15 @@ void AssetCatalog::setOwnImages(std::filesystem::path directory, const std::map<
     }
 }
 
+bool AssetCatalog::setSculptedHeads(bool on) {
+    m_residents.head = {};
+    if (on) {
+        std::ifstream input(m_ownImages.parent_path() / "models" / "resident_head.json", std::ios::binary);
+        m_residents.head = HeadSculpt::read(input);
+    }
+    return m_residents.head.fitted();
+}
+
 Result<core::Image> AssetCatalog::icon(std::string_view name, bool keyIndex0) const {
     // Our own pictures (ui/images/<name>.png).
     constexpr std::string_view kPng = ".png";

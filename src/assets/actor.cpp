@@ -12,7 +12,8 @@
 #include "actor_models.h"
 
 namespace mm6r::assets {
-void buildFigure(Actor& actor, const core::Image& front, u32 variant, const ResidentArt* art);
+void buildFigure(Actor& actor, const core::Image& front, u32 variant, const ResidentArt* art,
+                 ActorDetail detail);
 void animateEyes(BonePalette& palette, const Rig& rig, data::MonsterPose pose, double seconds,
                  float duration);
 
@@ -148,8 +149,8 @@ Binding weights(const Rig& rig, Vec3 rest, Vec3 span, Vec3 centre) {
 
 } // namespace
 
-Actor bindActor(const SpriteViews& standing, Body body, u32 variant, const ResidentArt* art,
-                Costume costume) {
+Actor bindActor(const SpriteViews& standing, Body body, u32 variant, const ResidentArt* art, Costume costume,
+                ActorDetail detail) {
     const auto& front = standing.front();
     if (front.empty() || std::ranges::none_of(front.pixels(), [](auto p) { return p.a >= 128; }))
         return {};
@@ -170,7 +171,7 @@ Actor bindActor(const SpriteViews& standing, Body body, u32 variant, const Resid
         rig.height = h * (costume.style == Outfit::Dwarf ? 0.85f : 0.965f);
         rig.lyingHeight = rig.height * 0.10f;
         joints(rig, {d, w, h}, Vec3(0));
-        buildFigure(out, front, variant, art);
+        buildFigure(out, front, variant, art, detail);
         // Free the centre fold from the belt so it can settle against the
         // ground independently. Fitted figures have no anatomical tail.
         for (auto& binding : out.skin) {

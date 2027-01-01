@@ -32,6 +32,9 @@ struct Settings {
     bool walkSound = true;
     bool showDamage = true;
     bool models3D = true;
+    // The fitted anatomical head for the residents (07-asset-pipeline.md).
+    // Chosen once, as the catalogue opens.
+    bool sculptedHeads = false;
     bool modernGraphics = true;
 };
 

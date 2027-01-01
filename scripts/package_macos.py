@@ -29,6 +29,7 @@ WORLD_RESOURCES = {
     *FACE_ATLASES,
     "ui/images/street.png",
     "ui/models/creatures.json",
+    "ui/models/resident_head.json",
     *SCENE_SOUNDS,
     "ui/stories/last_post.json",
     "ui/stories/neighbours.json",

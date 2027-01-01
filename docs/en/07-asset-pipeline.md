@@ -20,7 +20,13 @@ The macOS package requires both sheets. The app reads them from `mm6r.app/Conten
 
 The renderer builds the eyes, eyelids and lower jaw as movable geometry. The face code sets the blink timing. During conversation the [speech animation](../../src/assets/actor_speech.cpp) moves the jaw, head and hands.
 
-The Windows visual test also draws those residents with a fitted head. It compares the same people at the same time, distance and viewing angle. The `sculpt-` files in the `mm6r-views` artifact show this experimental mesh. The regular game still uses the generated head.
+`SculptedHeads=1` in `[mm6r]` gives residents the fitted anatomical head described below. It needs `Models3D=1` and a restart, and is off by default. If `ui/models/resident_head.json` is missing or damaged, the log says so and the generated heads stay. Gameplay and saves do not change.
+
+The face code also sets the breadth, height and depth of the skull, the slope of the forehead, the bridge of the nose and the length of the chin. [Women have five haircuts and men six](../../src/assets/actor_haircut.inc), including receding and shaved ones. Older men choose from three. The hairline thins out over the skin at the temples and the nape. Stubble is painted, and only a full beard adds locks of hair, which move with the jaw. Under a helmet or hood the hair lies flat and the skull stays close to the average size.
+
+A full fitted head has a 1024 × 1024 sheet of about 5.3 MiB with its mip levels. It goes to the eight nearest residents. One or two slightly farther away may keep theirs, so that heads do not change with every step, but there are never more than ten. The person you talk to has one in any case. The rest use the same mesh, simplified, with a smaller sheet. Models unused for a few frames are released when the total exceeds 96 MiB.
+
+The Windows visual test draws the same people with both heads at the same time, distance and viewing angle. The `sculpt-` files in the `mm6r-views` artifact show the fitted head. The test also draws a crowd of twelve and checks the limits above.
 
 [`resident_head.json`](../../ui/models/resident_head.json) is derived from the [MakeHuman neutral mesh](https://github.com/makehumancommunity/mpfb2/blob/113dd36d0fc07068651ce4a9b12e9afd437e0f8e/src/mpfb/data/3dobjs/base.obj) (Data Collection AB, Joel Palmius and Jonas Hauquier, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)). It retains the body quads above the neck cut at source Y = 6.08. The positions are rescaled to thousandths of standing height, with X forward and Z up, and fitted to the eyes and jaw of the resident rig. Only the 4,225 positions and 4,200 quads are used. The loader traces the 48 edges at the cut and checks their winding. The skin on either side of the seam uses separate texture coordinates and identical positions, normals and joint weights.
 

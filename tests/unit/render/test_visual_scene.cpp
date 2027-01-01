@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -325,7 +326,9 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
         REQUIRE(image.has_value());
         REQUIRE(image->width() == 960);
         REQUIRE(image->height() == 540);
-        saveSample(output / name, *image);
+        // Other names only measure.
+        if (name.ends_with(".png"))
+            saveSample(output / name, *image);
         const auto red = std::ranges::minmax_element(image->pixels(), {}, &core::Rgba8::r);
         CHECK(static_cast<int>(red.max->r) - red.min->r > 40);
         return std::move(*image);
@@ -342,15 +345,17 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
         sample(prefix + "profile.png", close, 10.f, std::span(&woman, 1));
     };
     // Record the same complete resident at each drawing distance. These
-    // are uncompressed CPU mesh and image sizes before GPU upload.
+    // are uncompressed CPU mesh and image sizes before GPU upload, and the
+    // time it takes to make them on this machine.
     const auto reportSize = [&](const char* name) {
         assets::SpriteViews views;
         views[0] = silhouette("coat", 0).image;
-        const auto actor = assets::bindActor(views, assets::Body::Human, 0, &art);
         for (auto detail :
              {assets::ActorDetail::Close, assets::ActorDetail::Middle, assets::ActorDetail::Far}) {
-            auto reduced = actor;
+            const auto begun = std::chrono::steady_clock::now();
+            auto reduced = assets::bindActor(views, assets::Body::Human, 0, &art, {}, detail);
             assets::reduceActor(reduced, detail);
+            const std::chrono::duration<double, std::milli> taken = std::chrono::steady_clock::now() - begun;
             const auto& mesh = reduced.surface;
             const auto geometry = mesh.positions.size() * sizeof(Vec3) + mesh.normals.size() * sizeof(Vec3) +
                                   mesh.uvs.size() * sizeof(Vec2) + mesh.indices.size() * sizeof(u32) +
@@ -358,7 +363,7 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
             std::cout << "Resident " << name << " LOD " << static_cast<int>(detail) << " vertices "
                       << mesh.positions.size() << " triangles " << mesh.indices.size() / 3 << " mesh bytes "
                       << geometry << " atlas bytes " << mesh.picture.pixels().size() * sizeof(core::Rgba8)
-                      << '\n';
+                      << " build ms " << taken.count() << '\n';
         }
     };
     reportSize("generated");
@@ -431,6 +436,23 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
     speaker.speaking = 1.f;
     speaker.speechSeconds = .14;
     sample("sculpt-speech.png", close, 8.5f, std::span(&speaker, 1));
+
+    // A market day. Everyone is near enough for a full head, but only the
+    // nearest few may keep one, however long the crowd stays in view.
+    std::vector<SpritePlacement> crowd;
+    for (u32 i = 0; i < 12; ++i) {
+        auto& person = crowd.emplace_back(subject(i % 2, 13 * i + 7, .2f));
+        person.monster = 100 + i;
+        person.position = {-16 * static_cast<float>(i / 4), 15 * static_cast<float>(i % 4) - 20, 0};
+    }
+    for (int i = 0; i < 8; ++i) {
+        sample("crowd", pairView, 11.f, crowd);
+        CHECK(models.value()->fullHeads() <= 10);
+    }
+    CHECK(models.value()->fullHeads() >= 8);
+    std::cout << "Crowd of " << crowd.size() << " fitted residents, full heads "
+              << models.value()->fullHeads() << " model bytes " << models.value()->volumeBytes() << '\n';
+    CHECK(models.value()->volumeBytes() < std::size_t{96} * 1024 * 1024);
 
     // Open country: grass from the feet to the hills, a grove, flowers and
     // the wind. It has actors of its own, so no blade grows in the street.

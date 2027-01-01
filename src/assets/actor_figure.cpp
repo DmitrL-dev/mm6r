@@ -11,7 +11,8 @@
 #include "actor_neck.h"
 
 namespace mm6r::assets {
-void buildFace(Actor& actor, bool skirt, u32 variant, Vec3 skin, Vec3 hair, const ResidentArt* art, u32 tile);
+void buildFace(Actor& actor, bool skirt, u32 variant, Vec3 skin, Vec3 hair, const ResidentArt* art, u32 tile,
+               ActorDetail detail);
 namespace {
 constexpr float kTurn = 2.0f * std::numbers::pi_v<float>;
 enum Cloth { Skin, Steel, Mail, Wood, Coat, Hem, Linen, Leather, Brass, Dark, Count };
@@ -445,7 +446,7 @@ struct Figure {
         return p;
     }
 
-    void head(u32 variant, Vec3 skin, Vec3 hair, const ResidentArt* art, u32 tile) {
+    void head(u32 variant, Vec3 skin, Vec3 hair, const ResidentArt* art, u32 tile, ActorDetail detail) {
         // The fitted sculpt includes the nape and underside of the jaw.
         // End the body here so a second neck cannot pierce the first.
         const bool fitted = art && art->head.fitted();
@@ -461,7 +462,7 @@ struct Figure {
                           uv / 512.f,
                           {Spine, Head, follow, .66f + .2f * under, 0, ActorMaterial::Skin}};
         });
-        buildFace(actor, skirt, variant, skin, hair, art, tile);
+        buildFace(actor, skirt, variant, skin, hair, art, tile, detail);
         if (skirt && cut != Courier && cut != Mantle) {
             for (float side : {-1.0f, 1.0f}) {
                 // The wire passes through the lobe. Turn the hoop slightly
@@ -1294,7 +1295,8 @@ FingerPose curlFingers(const Rig& rig, bool left, float curl) {
     return pose;
 }
 
-void buildFigure(Actor& actor, const core::Image& front, u32 variant, const ResidentArt* art) {
+void buildFigure(Actor& actor, const core::Image& front, u32 variant, const ResidentArt* art,
+                 ActorDetail detail) {
     Figure figure{actor, variant};
     const u32 pigment = variant * 2654435761u;
     // Choose the sheet independently of the column. Missing art must not
@@ -1322,7 +1324,7 @@ void buildFigure(Actor& actor, const core::Image& front, u32 variant, const Resi
     const auto skin = tones[tile];
     actor.surface.picture = wardrobe(front, skin, hair, art, variant, actor.rig.costume);
     paintHands(actor.surface.picture, skin, variant);
-    figure.head(variant, skin, hair, art, tile);
+    figure.head(variant, skin, hair, art, tile, detail);
     figure.body();
     figure.limb(1);
     figure.limb(-1);
