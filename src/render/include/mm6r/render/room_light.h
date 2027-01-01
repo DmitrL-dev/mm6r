@@ -44,7 +44,7 @@ struct RoomShell {
 [[nodiscard]] std::vector<Fire> roomFires(const assets::FurnishingRoom& room);
 
 // The most lights of each kind at once, together within kMaxFireLights. A
-// flame casts shadows, the scene drawn six times for it. A window does not.
+// flame casts shadows and keeps their maps (FireShadowPlan). A window does not.
 inline constexpr std::size_t kRoomFlames = 10;
 inline constexpr std::size_t kRoomPanes = 8;
 
@@ -52,7 +52,7 @@ struct RoomLight {
     std::vector<assets::FireLight> flames; // these cast shadows
     std::vector<assets::FireLight> panes;
     // The room as the sun or the moon sees it, for the depth map, where its
-    // beam enters by a side window.
+    // beam enters by a side window or by the round one.
     std::optional<ShadowCascade> beam;
 };
 

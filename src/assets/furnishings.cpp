@@ -35,7 +35,8 @@ enum Finish {
     Label,
     Wool,
     Leather,
-    Frost
+    Frost,
+    Herb
 };
 
 float noise(u32 x, u32 y) {
@@ -74,6 +75,8 @@ Vec3 swatch(const ArchitectureArt& art, Finish m, u32 x, u32 y) {
         return glm::mix(sample(art.street, 0, 1, .12f + .27f * u, .19f + .31f * v, {95, 89, 85}),
                         Vec3(119, 103, 89), .62f) +
                Vec3(12 * grain);
+    if (m == Coal && u > .785f) // dried leaves beside the soot, see uv()
+        return Vec3(113, 111, 74) + Vec3(9 * fibre + 10 * grain + 18 * wear);
     if (m == Coal)
         return sample(art.quarry, 0, 0, u, v, {76, 69, 68}) * .35f + Vec3(9 * grain);
     if (m == Ice) {
@@ -123,6 +126,11 @@ Vec2 uv(Finish m, float u, float v) {
         u = .75f + .24f * u;
     } else if (m == Ice)
         u = .68f * u;
+    if (m == Herb) {
+        m = Coal;
+        u = .82f + .17f * u;
+    } else if (m == Coal)
+        u = .78f * u;
     if (m == Wine)
         u = .196f * u;
     else if (m == Wool) {
@@ -438,13 +446,97 @@ class Interior {
         rod(Walnut, p + Vec3(r * .41f, 0, 2.34f * r), p + Vec3(r * .41f, 0, 2.34f * r + 1.56f), 4);
     }
 
+    // The face of a dressed stone, its corners counterclockwise as one looks at
+    // it and its edges worn off, sunk `inward` into the mortar. The edge from
+    // corner `sharp` to the next stays as it is.
+    void ashlar(Finish m, const std::array<Vec3, 4>& face, Vec3 inward, int sharp = -1) {
+        const float worn = glm::length(inward);
+        std::array<Vec3, 4> flat;
+        for (int k = 0; k < 4; ++k) {
+            const Vec3 p = face[k];
+            flat[k] = p;
+            if (sharp < 0 || k != (sharp + 1) % 4)
+                flat[k] += worn * glm::normalize(face[(k + 1) % 4] - p);
+            if (k != sharp)
+                flat[k] += worn * glm::normalize(face[(k + 3) % 4] - p);
+        }
+        // No two stones show the same part of the swatch.
+        const float start = .6f * (.5f + noise(7, static_cast<u32>(glm::length(face[0]) * 9)));
+        quad(m, flat[0], flat[1], flat[2], flat[3], start, start + .4f);
+        for (int k = 0; k < 4; ++k) {
+            const int next = (k + 1) % 4;
+            if (k != sharp)
+                quad(m, face[k] + inward, face[next] + inward, flat[next], flat[k], start, start + .05f);
+        }
+    }
+    // The masonry of a chimney against the wall at y = `wall`: courses of
+    // dressed stone drawn in from `foot` (width, depth) at `low` to `head` at
+    // `high`. The joints of one course lie over the stones of the next, and
+    // long and short stones take turns at the corners.
+    void masonry(float low, float high, int rows, Vec2 foot, Vec2 head, float wall) {
+        constexpr float mortar = .9f, joint = .6f, worn = 1.3f;
+        const Vec2 a = foot * Vec2(.5f, 1) - mortar, b = head * Vec2(.5f, 1) - mortar;
+        quad(Slate, {-a.x, wall - a.y, low}, {a.x, wall - a.y, low}, {b.x, wall - b.y, high},
+             {-b.x, wall - b.y, high});
+        quad(Slate, {a.x, wall - a.y, low}, {a.x, wall, low}, {b.x, wall, high}, {b.x, wall - b.y, high});
+        quad(Slate, {-a.x, wall, low}, {-a.x, wall - a.y, low}, {-b.x, wall - b.y, high}, {-b.x, wall, high});
+        const float rise = (high - low) / static_cast<float>(rows);
+        for (int j = 0; j < rows; ++j) {
+            const float z0 = low + rise * static_cast<float>(j) + joint, z1 = z0 + rise - 2 * joint;
+            const Vec2 under = glm::mix(foot, head, (z0 - low) / (high - low));
+            const Vec2 over = glm::mix(foot, head, (z1 - low) / (high - low));
+            const bool odd = j % 2 != 0;
+            const auto kind = [&](int i) { return noise(11 * j + i, room.seed + 5) > .36f ? Slate : Stone; };
+
+            // A course of whole stones, or one that starts and ends with a half.
+            const float width = .5f * (under.x + over.x);
+            const int whole = static_cast<int>(std::lround(width / 29)), count = whole + (odd ? 1 : 0);
+            const auto across = [&](int i, float span) {
+                if (i == 0 || i == count)
+                    return i == 0 ? -.5f * span : .5f * span;
+                return width / whole * (i - .5f * count) + 6 * noise(7 * j + i, room.seed);
+            };
+            for (int i = 0; i < count; ++i) {
+                const bool first = i == 0, last = i + 1 == count;
+                const float proud = first || last ? 0.f : .7f * noise(13 * i + j, room.seed + 9);
+                const float lower = wall - under.y + proud, upper = wall - over.y + proud;
+                const float left = first ? 0.f : joint, right = last ? 0.f : joint;
+                const std::array face{Vec3(across(i, under.x) + left, lower, z0),
+                                      Vec3(across(i + 1, under.x) - right, lower, z0),
+                                      Vec3(across(i + 1, over.x) - right, upper, z1),
+                                      Vec3(across(i, over.x) + left, upper, z1)};
+                ashlar(kind(i), face, {0, worn, 0});
+            }
+            for (float s : {-1.f, 1.f}) {
+                const int side = s > 0 ? 41 : 47, sharp = s > 0 ? 3 : 1;
+                const float corner = wall - foot.y + (odd ? 33.f : 18.f);
+                const std::array joints{corner, .5f * (corner + wall) + 5 * noise(j, side)};
+                for (int i = 0; i < 3; ++i) {
+                    // The worn edge of the corner belongs to the stone in front.
+                    const float lower = i == 0 ? wall - under.y + worn : joints[i - 1] + joint;
+                    const float upper = i == 0 ? wall - over.y + worn : lower;
+                    const float end = i == 2 ? wall : joints[i] - joint;
+                    const float x0 = s * .5f * under.x, x1 = s * .5f * over.x;
+                    const Vec3 p(x0, lower, z0), q(x0, end, z0), r(x1, end, z1), t(x1, upper, z1);
+                    const auto face = s > 0 ? std::array{p, q, r, t} : std::array{q, p, t, r};
+                    ashlar(kind(side + i), face, {-s * worn, 0, 0}, i == 0 ? sharp : -1);
+                }
+            }
+        }
+    }
+
     void hearth() {
-        block(Slate, {0, 0, 5}, {174, 99, 10});
-        block(Coal, {0, 30, 56}, {117, 20, 92});
+        constexpr float wall = 70.5f; // where the chimney meets the end of the room
+        block(Slate, {0, (wall - 49.5f) * .5f, 5}, {174, wall + 49.5f, 10});
+        block(Coal, {0, 30, 63}, {117, 20, 106});
         for (float s : {-1.f, 1.f}) {
-            for (int i = 0; i < 4; ++i)
-                block(Stone, {s * 67, 5, 19.5f + 19 * i}, {24 + (i % 2) * 2.f, 76, 18.6f});
-            block(Slate, {s * 67, 3, 88}, {30, 82, 7});
+            for (int i = 0; i < 4; ++i) {
+                // Two stones deep, and the joint never above the last one.
+                const float z = 19.5f + 19 * i, joint = i % 2 == 0 ? 8.f : 24.f, more = (i % 2) * 2.f;
+                block(Stone, {s * 67, (joint - 33) * .5f, z}, {24 + more, joint + 33, 18.6f});
+                block(Stone, {s * 67, (joint + wall) * .5f, z}, {26 - more, wall - joint, 18.6f});
+            }
+            block(Slate, {s * 67, (wall - 38) * .5f, 88}, {30, wall + 38, 7});
         }
         // A segmental arch, including the thickness of the reveal.
         for (int j = 0; j < 11; ++j) {
@@ -456,23 +548,20 @@ class Interior {
             const auto p = corner(a, frontY, false), q = corner(a, frontY, true);
             const auto r = corner(b, frontY, true), s = corner(b, frontY, false);
             quad(Stone, p, q, r, s);
-            const auto d = Vec3(0, 40.f - frontY, 0);
+            const auto d = Vec3(0, wall - frontY, 0);
             quad(Slate, p, s, s + d, p + d);
             quad(Stone, q, q + d, r + d, r);
             quad(Stone, p, p + d, q + d, q);
             quad(Stone, s, r, r + d, s + d);
         }
-        beam(Walnut, {-87, 0, 136}, {87, 0, 136}, 89, 13);
+        beam(Walnut, {-87, (wall - 44.5f) * .5f, 136}, {87, (wall - 44.5f) * .5f, 136}, wall + 44.5f, 13);
         if (cold())
             rime({0, -46, 141}, 156, 29);
         beam(Oak, {-86, -41, 144}, {86, -41, 144}, 10, 4);
-        block(Slate, {0, 12, upstairs() ? 237.f : 245.f}, {74, 57, upstairs() ? 189.f : 205.f});
-        for (int course = 0; course < (upstairs() ? 6 : 7); ++course)
-            block(Stone, {0, 12, 213.f + course * 20}, {75 + (course % 2) * .8f, 59, 19.3f});
-        for (float s : {-1.f, 1.f})
-            beam(Stone, {s * 69, 8, 149}, {s * 34, 8, 210}, 64, 14);
-        for (int j = 0; j < 4; ++j)
-            block(Stone, {0, 4, 154 + j * 14.f}, {123 - j * 15.f, 63, 13.2f});
+        // The hood stands behind the candles, and the stack runs to the ceiling.
+        constexpr Vec2 stack(80, 87.5f);
+        masonry(142.5f, 212, 5, {148, 92.5f}, stack, wall);
+        masonry(212, upstairs() ? 331.5f : 351.5f, upstairs() ? 6 : 7, stack, stack, wall);
         for (int i = 0; i < 7; ++i) {
             float x = 13.f * (i - 3), y = -12 + 5.f * (i % 3);
             turned(cold() ? Coal : Ember, {x, y, 10}, {{0, 9}, {6, 8}, {11, 0}}, 8);

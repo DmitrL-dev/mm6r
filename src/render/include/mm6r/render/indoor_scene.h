@@ -257,22 +257,37 @@ public:
     // A furnished room into the first square of `shadows` (after begin): the
     // whole of it but the glass, which lets the light in.
     void drawRoomShadows(const ShadowMap& shadows, double seconds) const;
-    // The depth of its faces round each fire of `shadows` (after
-    // FireShadows::begin), into every side of it: those of the sectors
-    // flagged in `near` for that fire (see visibleSectors' flags).
+    // A number of its own, and one that changes with every face moved or made
+    // anew: for a depth map to tell whether it still shows the scene.
+    [[nodiscard]] u64 serial() const;
+    [[nodiscard]] u64 version() const;
+    // The depth of its faces round each fire of `shadows`: those of the sectors
+    // flagged in `near` for that fire (see visibleSectors' flags). First, after
+    // FireShadows::settle, what they put before its sides, added to `casters`;
+    // then, after FireShadows::begin, into the sides that are due what each of
+    // them may see.
+    void gatherFireCasters(const FireShadows& shadows, double seconds,
+                           std::span<const std::vector<bool>> near, bool modern,
+                           std::span<FireCasters> casters) const;
     void drawFireShadows(const FireShadows& shadows, double seconds, std::span<const std::vector<bool>> near,
                          bool modern = false) const;
-    // The faces of `mesh` (the scene's own) within each of `spheres` (xyz a
-    // fire's light, w how far its shadows reach), one set each, made once
-    // where nothing tells faces apart by place (outdoors: no sectors, the
-    // whole world in each batch, too much to draw round every fire);
-    // forgotten when the scene is made anew.
-    void reachFires(const assets::WorldMesh& mesh, std::span<const Vec4> spheres);
+    // A fire's light, how far its shadows reach and how far it may sway.
+    struct FireReach {
+        Vec3 at{0.0f};
+        float radius = 0.0f;
+        float sway = 0.0f;
+    };
+    // The faces of `mesh` (the scene's own) within reach of each of `fires`,
+    // one set each, made once where nothing tells faces apart by place
+    // (outdoors: no sectors, the whole world in each batch, too much to draw
+    // round every fire); forgotten when the scene is made anew.
+    void reachFires(const assets::WorldMesh& mesh, std::span<const FireReach> fires);
     // Whether the sets are made.
     [[nodiscard]] bool reachesFires() const;
-    // The depth of the faces round each fire of `shadows` (after
-    // FireShadows::begin), into every side of it: fire i's those of set
-    // `reach[i]` of reachFires.
+    // As gatherFireCasters and drawFireShadows, with the faces of set
+    // `reach[i]` of reachFires round fire i.
+    void gatherFireReach(const FireShadows& shadows, double seconds, std::span<const std::size_t> reach,
+                         bool modern, std::span<FireCasters> casters) const;
     void drawFireReach(const FireShadows& shadows, double seconds, std::span<const std::size_t> reach,
                        bool modern = false) const;
 

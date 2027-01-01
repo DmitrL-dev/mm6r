@@ -135,6 +135,60 @@ TEST_CASE("lightRoom: a hoop of candles shines from its open middle as one light
     CHECK(hoops == 2);
 }
 
+TEST_CASE("lightRoom: a candle flickers on its spot and keeps its name, the hearth sways") {
+    const Vec2 size(640, 736);
+    const auto shell = shellOf(RoomStyle::Timber, size);
+    const auto fires = firesOf("House R1", size);
+    const auto at = [&](double seconds) {
+        RoomWeather weather;
+        return render::lightRoom(shell, fires, entering(), seconds, weather, false).flames;
+    };
+    const auto first = at(2);
+    bool swayed = false, flickered = false;
+    for (const double seconds : {2.1, 2.6, 3.9, 7.3}) {
+        const auto later = at(seconds);
+        REQUIRE(later.size() == first.size());
+        for (const auto& light : first) {
+            CAPTURE(light.id);
+            REQUIRE(light.id > 0);
+            REQUIRE(light.id <= fires.size());
+            const auto same = std::ranges::find(later, light.id, &assets::FireLight::id);
+            REQUIRE(same != later.end());
+            CHECK(std::ranges::count(later, light.id, &assets::FireLight::id) == 1);
+            flickered |= same->colour != light.colour;
+            if (fires[light.id - 1].rag) {
+                swayed |= same->position != light.position;
+            } else {
+                CHECK(same->position == light.position);
+                CHECK(same->radius == light.radius);
+            }
+        }
+    }
+    CHECK(swayed);
+    CHECK(flickered);
+}
+
+TEST_CASE("lightRoom: a row of candles against a wall does not bleach it") {
+    // Seven flames abreast, at the wall and in the middle of the room.
+    const auto shell = shellOf(RoomStyle::Timber, {640, 736});
+    const auto shines = [&](float x) {
+        std::vector<render::Fire> row;
+        for (int i = 0; i < 7; ++i)
+            row.push_back({.base = {x, 300 + 8 * static_cast<float>(i), 90},
+                           .pixel = .14f,
+                           .head = 15,
+                           .flame = 70,
+                           .light = 214,
+                           .rag = false});
+        RoomWeather weather;
+        const auto light = render::lightRoom(shell, row, entering(), 2, weather, false);
+        REQUIRE(light.flames.size() == 1);
+        return strongest(light.flames.front().colour);
+    };
+    CHECK(shines(-296) < .75f * shines(0));
+    CHECK(shines(-296) > strongest(assets::kFireColour));
+}
+
 TEST_CASE("lightRoom: the sun comes in by the side it stands on, and less of it under clouds") {
     const auto shell = shellOf(RoomStyle::Timber, {640, 736});
     const auto fires = firesOf("House R1", {640, 736});
@@ -171,6 +225,22 @@ TEST_CASE("lightRoom: the sun comes in by the side it stands on, and less of it 
         CHECK(other.daylight.half == 0);
         CHECK(light.panes.size() == 2);
     }
+}
+
+TEST_CASE("lightRoom: the sun's depth map lasts until the sun has moved by a step") {
+    const auto shell = shellOf(RoomStyle::Timber, {640, 736});
+    const auto seen = [&](Vec3 sun) {
+        auto weather = under(sun);
+        const auto light = render::lightRoom(shell, {}, entering(), 2, weather, false);
+        REQUIRE(light.beam);
+        CHECK(glm::length(weather.daylight.towards) == doctest::Approx(1));
+        // What it is rounded by does not show.
+        CHECK(glm::distance(weather.daylight.towards, glm::normalize(sun)) < .001f);
+        return light.beam->projection * light.beam->view;
+    };
+    const auto now = seen({.8f, 0, .6f});
+    CHECK(seen({.80001f, 0, .6f}) == now);
+    CHECK(seen({.8f, .01f, .6f}) != now);
 }
 
 TEST_CASE("lightRoom: by night the fires are left and the windows are faint") {
@@ -213,8 +283,8 @@ TEST_CASE("lightRoom: the sun behind the altar throws the rose down the nave") {
     const auto light = render::lightRoom(shell, fires, entering(), 2, weather, false);
     CHECK(weather.daylight.rose == shell.rose);
     CHECK(weather.daylight.half == 320);
-    // Stained glass needs no depth map. The side windows are in the shade.
-    CHECK_FALSE(light.beam);
+    // The benches stand in its way, though the side windows are in the shade.
+    CHECK(light.beam);
     const auto round = [](const auto& p) { return p.pane == Pane::Rose; };
     CHECK(std::ranges::count_if(light.panes, round) == 1);
     auto behind = under({0, -.8f, .6f});

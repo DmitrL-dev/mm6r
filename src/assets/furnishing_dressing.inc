@@ -56,16 +56,19 @@ void cageLamp(Vec3 top, float z) {
 }
 
 void herbs(Vec3 top, u32 seed) {
-    const auto dry = std::array{Glaze, Label, Glaze, Wool}[seed % 4];
+    // Tied by the stalks: sage, straw flowers, or the last of the yarrow.
+    const auto bloom = std::array{Herb, Label, Herb, Wool}[seed % 4];
     const auto tie = top - up * 13.f;
     rod(Linen, tie, top, .5f, 5);
     turned(Leather, tie, {{-3, 0}, {-3, 2.3f}, {1, 2.3f}, {1, 0}}, 8);
-    turned(dry, tie, {{0, 1.6f}, {6, 2.9f}, {6, 0}}, 7);
-    for (u32 i = 0; i < 7; ++i) {
-        const float a = i * kTurn / 7 + noise(i, seed), lean = .18f + .2f * noise(seed, i);
+    turned(Herb, tie, {{-7, 0}, {-6, 1.8f}, {0, 1.7f}}, 6);
+    for (u32 i = 0; i < 9; ++i) {
+        const float a = 2.4f * i + noise(i, seed), lean = .14f + .13f * noise(seed, i);
         const float h = 36 + 14 * noise(3 * i, seed);
         const Vec3 d(lean * std::cos(a), lean * std::sin(a), -1);
-        turned(dry, tie, {{0, .8f}, {.3f * h, 1.1f}, {.45f * h, 3}, {.75f * h, 3.5f}, {h, 0}}, 5, d);
+        turned(Herb, tie, {{0, .6f}, {.46f * h, .7f}}, 4, d);
+        turned(bloom, tie, {{.4f * h, .5f}, {.54f * h, 2.1f}, {.7f * h, 1.3f}, {.86f * h, 1.9f}, {h, 0}}, 4,
+               d);
     }
 }
 void onions(Vec3 top) {

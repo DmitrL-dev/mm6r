@@ -16,15 +16,28 @@ namespace {
 // The height of a storey (building.cpp).
 constexpr float kDeck = 352.0f;
 
+// How tall a flame stands, in map units.
+float tallness(const Fire& fire) {
+    return fire.flame * fire.pixel;
+}
+
+// How far a light stands from the nearest wall of the room.
+float clearance(const RoomShell& shell, Vec3 at) {
+    return std::max(0.0f, std::min({shell.half - std::abs(at.x), at.y, shell.bounds.x - at.y}));
+}
+
 // A cluster of candles shines as one light, from the flame in its midst:
 // between two flames could stand a candlestick or an urn. Only a hoop of them
 // shines from its open middle. The eye has grown used to the room, so its
 // fires reach farther than those of a cave, and a lamp farther than a candle.
-std::vector<assets::FireLight> flameLights(std::span<const Fire> fires, double seconds) {
+// Each keeps its own id, by which its shadows are kept (FireShadowPlan).
+std::vector<assets::FireLight> flameLights(const RoomShell& shell, std::span<const Fire> fires,
+                                           double seconds) {
     constexpr float kCluster = 72.0f;
     constexpr float kReach = 1.18f;
     constexpr float kHoop = 20.0f;   // the least radius of an open middle
     constexpr float kCandle = 10.0f; // the height of its flame
+    constexpr float kSeat = 0.3f;    // of it, where its light stands
     std::vector<assets::FireLight> lights;
     std::vector<bool> taken(fires.size(), false);
     for (std::size_t i = 0; i < fires.size(); ++i) {
@@ -45,15 +58,26 @@ std::vector<assets::FireLight> flameLights(std::span<const Fire> fires, double s
         const auto count = static_cast<float>(cluster.size());
         const Vec3 middle = sum / count;
         const auto away = [&](std::size_t k) { return glm::length(fires[k].base - middle); };
-        const auto& heart = fires[*std::ranges::min_element(cluster, {}, away)];
+        const auto nearest = *std::ranges::min_element(cluster, {}, away);
+        const auto& heart = fires[nearest];
         auto light = flameLight(heart, seconds);
+        light.id = nearest + 1;
+        // Out of the draught a small flame stirs by less than the width of its
+        // wick. Its strength flickers, and the shadows it throws stand still.
+        if (!heart.rag) {
+            light.position = heart.base + Vec3(0, 0, kSeat * tallness(heart));
+            light.radius = heart.light;
+        }
         if (cluster.size() > 2 && glm::length(heart.base - middle) > kHoop)
             light.position += middle - heart.base;
         light.radius *= kReach;
         if (!heart.rag)
-            light.radius *= std::pow(count, 0.25f) * std::sqrt(heart.flame / kCandle);
-        // The shader squares the colour of a light.
-        light.colour *= (heart.rag ? 1.25f : 1.05f) * std::pow(count, 0.4f);
+            light.radius *= std::pow(count, 0.25f) * std::sqrt(tallness(heart) / kCandle);
+        // The shader squares the colour of a light. Close to a wall a row of
+        // candles is no point: each lights the stone beside itself, and as one
+        // they would bleach it.
+        const float open = glm::smoothstep(40.0f, 140.0f, clearance(shell, light.position));
+        light.colour *= (heart.rag ? 1.25f : 1.05f) * std::pow(count, glm::mix(0.2f, 0.4f, open));
         lights.push_back(light);
     }
     return lights;
@@ -133,16 +157,22 @@ RoomShell roomShell(const data::BlvMap& map, Vec2 size) {
 
 std::vector<Fire> roomFires(const assets::FurnishingRoom& room) {
     std::vector<Fire> fires;
+    // The shader measures a flame in the pixels of a torch's picture, and its
+    // light gathers over that many of them. A candle is a small flame seen from
+    // close by, not one two pixels thick: drop-shaped, narrow at the wick.
+    constexpr float kFine = 0.14f;
     for (const auto& flame : assets::furnishingFires(room)) {
         const bool hearth = flame.height > 20;
+        const float pixel = hearth ? 1.0f : kFine;
         fires.push_back({.base = flame.base,
-                         .head = hearth ? 24.0f : 2.2f,
-                         .flame = flame.height,
+                         .pixel = pixel,
+                         .head = hearth ? 24.0f : 2.2f / pixel,
+                         .flame = flame.height / pixel,
                          .sector = 1,
                          .seed = static_cast<float>(fires.size()) * 7.31f,
                          .pileDepth = hearth ? 6.0f : 0.0f,
                          .pileWidth = hearth ? 61.0f : 0.0f,
-                         .mouth = hearth ? 40.0f : 2.4f,
+                         .mouth = hearth ? 40.0f : 1.2f / pixel,
                          .pace = hearth ? 0.91f : 0.62f,
                          .light = hearth ? 540.0f : 214.0f,
                          .rag = hearth});
@@ -154,7 +184,7 @@ RoomLight lightRoom(const RoomShell& shell, std::span<const Fire> fires, const C
                     RoomWeather& weather, bool homogeneousDepth) {
     RoomLight out;
     auto& light = weather.daylight;
-    out.flames = assets::nearestFireLights(flameLights(fires, seconds), {}, camera.position,
+    out.flames = assets::nearestFireLights(flameLights(shell, fires, seconds), {}, camera.position,
                                            light.on ? kRoomFlames : kMaxFireLights);
     if (!light.on)
         return out;
@@ -163,6 +193,12 @@ RoomLight lightRoom(const RoomShell& shell, std::span<const Fire> fires, const C
     // the eye takes less of it, though a flash of lightning still fills the room.
     constexpr float kNight = 0.35f;
     light.sky *= glm::mix(kNight, 1.0f, glm::smoothstep(0.25f, 0.8f, light.sky.g));
+
+    // The sun creeps on by far less than a texel of its depth map in a frame.
+    // It moves here in steps of half a unit at the end of a long room, and each
+    // map lasts until the next one.
+    constexpr float kStep = 1.0f / 2048;
+    light.towards = glm::normalize(glm::round(light.towards / kStep) * kStep);
 
     // The counter of a room with no window in its sight takes its share of
     // the common light instead. The opening stays as a mark that there is a
@@ -187,7 +223,7 @@ RoomLight lightRoom(const RoomShell& shell, std::span<const Fire> fires, const C
     light.half = shines && (sides || rose) ? shell.half : 0.0f;
     light.tier = shell.tier;
     light.rose = rose ? shell.rose : Vec4(0);
-    if (shines && sides) {
+    if (shines && (sides || rose)) {
         constexpr int kSide = ShadowMap::kResolution;
         out.beam = boxCascade(light.towards, shell.low, shell.high, kSide, homogeneousDepth);
     }

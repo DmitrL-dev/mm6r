@@ -42,8 +42,11 @@ public:
     ShadowMap& operator=(const ShadowMap&) = delete;
 
     // Between Renderer::beginFrame and the world: clears the squares and
-    // sets the light's view of each, as many as were created.
-    void begin(std::span<const ShadowCascade> cascades);
+    // sets the light's view of each, as many as were created. False when they
+    // show the same already and nothing is to be drawn: seen from the same
+    // places, with the same `content`, a number that changes with what casts
+    // the shadows (0: who knows, draw it).
+    bool begin(std::span<const ShadowCascade> cascades, u64 content = 0);
     // Draws the vertex and index buffers set (positions and texture
     // coordinates as assets::WorldVertex) into square `cascade`: their depth
     // where `texture` shows.

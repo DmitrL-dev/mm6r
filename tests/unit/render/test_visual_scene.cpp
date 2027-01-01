@@ -273,6 +273,7 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
 
     // Draw once per view. Advance empty frames while waiting for the
     // asynchronous readback, so neither the clock nor the camera can drift.
+    Cost spent; // on the last view
     const auto develop = [&](const std::string& name, const SpriteBillboards* actors) {
         CAPTURE(name);
         Renderer::endFrame();
@@ -285,6 +286,7 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
                 image = Renderer::takeScene();
         }
         reportCost(name, cost, actors);
+        spent = cost;
         REQUIRE(image.has_value());
         REQUIRE(image->width() == 960);
         REQUIRE(image->height() == 540);
@@ -678,12 +680,21 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
         float hour, bearing;
         float fieldOfView = render::Camera{}.fieldOfView;
         float cover = 0;
+        double seconds = 37.0;
+        std::optional<Vec2> guest{}; // where one stands
     };
-    const auto inside = [&](const test::VisualRoom& room, const Inside& view) {
-        constexpr double seconds = 37.0;
+    // What a frame has drawn of the depth round the fires and towards the sun.
+    struct Depth {
+        std::size_t flames = 0, sides = 0, draws = 0;
+        bool sun = false;
+    };
+    Depth depth;
+    const auto paint = [&](const test::VisualRoom& room, const Inside& view) {
+        const double seconds = view.seconds;
         const Vec3 way = view.target - view.eye;
+        const float yaw = std::atan2(way.y, way.x);
         const render::Camera camera{.position = view.eye,
-                                    .yaw = std::atan2(way.y, way.x),
+                                    .yaw = yaw,
                                     .pitch = std::atan2(way.z, std::hypot(way.x, way.y)),
                                     .fieldOfView = view.fieldOfView,
                                     .nearPlane = 4};
@@ -706,32 +717,78 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
         light.room.outside.w = air.sun.z;
         light.room.admit({}, {std::cos(east), std::sin(east)}, outdoors, air);
         const bool signedDepth = render::ShadowMap::homogeneousDepth();
-        const auto lit = render::lightRoom(room.shell, room.fires, camera, seconds, light.room, signedDepth);
+        auto lit = render::lightRoom(room.shell, room.fires, camera, seconds, light.room, signedDepth);
         CHECK(lit.flames.size() <= render::kRoomFlames);
+        std::vector<SpritePlacement> people;
+        if (view.guest) {
+            people.push_back(subject(1, 65539, yaw + west - .7f));
+            people.front().position = Vec3(*view.guest, 0);
+        }
+
+        renderer.value()->beginFrame(0x000000ff);
+        REQUIRE(Renderer::enhanceWorld(camera, false));
+        // As MapView::draw: the lights settle, what stands round them is
+        // gathered, and only the squares in which it has changed are drawn.
+        auto& shades = *around.value();
+        auto& actors = *models.value();
+        actors.beginFrame(camera, viewport, true, false);
+        shades.settle(lit.flames, room.scene->serial());
+        std::vector<render::FireCasters> casters(shades.count());
+        const std::vector<std::vector<bool>> reached(shades.count(), std::vector<bool>(2, true));
+        room.scene->gatherFireCasters(shades, seconds, reached, true, casters);
+        actors.gatherFireCasters(shades, people, frames.value(), seconds, casters);
+        shades.begin(casters);
+        room.scene->drawFireShadows(shades, seconds, reached, true);
+        actors.drawFireShadows(shades, frames.value(), seconds);
+        light.fireShadows = shades.look();
+        depth = {.flames = shades.count(), .sides = shades.work().sides, .draws = shades.work().draws};
+        if (lit.beam) {
+            depth.sun = beams.value()->begin(std::span(&*lit.beam, 1), room.scene->version());
+            if (depth.sun)
+                room.scene->drawRoomShadows(*beams.value(), seconds);
+            light.shadows = beams.value()->look();
+        }
         auto lights = lit.flames;
         lights.insert(lights.end(), lit.panes.begin(), lit.panes.end());
         light.fires = lights;
-
-        Renderer::captureScene();
-        renderer.value()->beginFrame(0x000000ff);
-        REQUIRE(Renderer::enhanceWorld(camera, false));
-        around.value()->begin(lit.flames);
-        const std::vector<std::vector<bool>> reached(around.value()->count(), std::vector<bool>(2, true));
-        room.scene->drawFireShadows(*around.value(), seconds, reached, true);
-        light.fireShadows = around.value()->look();
-        if (lit.beam) {
-            beams.value()->begin(std::span(&*lit.beam, 1));
-            room.scene->drawRoomShadows(*beams.value(), seconds);
-            light.shadows = beams.value()->look();
-        }
         Renderer::lightAir(light);
         room.scene->draw(camera, viewport, {.seconds = seconds, .lighting = light});
+        actors.draw(camera, people, frames.value(), seconds, {}, light);
+        CHECK(actors.drawnActors() == people.size());
         flames.value()->draw(camera, room.fires, seconds, {});
+    };
+    // Who enters a house finds every square empty. Who has been there, does not.
+    const auto inside = [&](const test::VisualRoom& room, const Inside& view, bool entering = true) {
+        if (entering)
+            around.value()->forget();
+        Renderer::captureScene();
+        paint(room, view);
         return develop(view.name, nullptr);
+    };
+    // How many pixels of two pictures do not match. Those of the same scene may
+    // differ in a handful at the edges of things.
+    constexpr std::size_t kStray = 50;
+    const auto apart = [](const core::Image& a, const core::Image& b) {
+        std::size_t count = 0;
+        for (std::size_t i = 0; i < a.pixels().size(); ++i) {
+            const auto p = a.pixels()[i], q = b.pixels()[i];
+            count += std::max({std::abs(p.r - q.r), std::abs(p.g - q.g), std::abs(p.b - q.b)}) > 3;
+        }
+        return count;
     };
     const auto cottage = furnished({.size = {832, 1024}, .type = "House R1"});
     Inside morning{"room-day.png", {-170, 110, 165}, {90, 700, 118}, 8.2f, .35f};
     const auto sunny = inside(cottage, morning);
+    // The room as the sun sees it is drawn once, and again when the sun has moved.
+    CHECK(depth.sun);
+    paint(cottage, morning);
+    Renderer::endFrame();
+    CHECK_FALSE(depth.sun);
+    auto later = morning;
+    later.hour += .05f;
+    paint(cottage, later);
+    Renderer::endFrame();
+    CHECK(depth.sun);
     morning.name = "room under clouds";
     morning.cover = 1;
     const auto dull = inside(cottage, morning);
@@ -751,10 +808,70 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
     CHECK(day > dark);
     inside(cottage, {"room-hearth.png", {-120, 700, 140}, {-262, 950, 140}, 22.4f, .35f, .8f});
     const auto tavern = furnished({.size = {960, 1216}, .type = "Tavern", .host = true});
-    inside(tavern, {"room-inn.png", {110, 70, 168}, {-330, 430, 135}, 20.4f, west});
+    Inside evening{"room-inn.png", {110, 70, 168}, {-330, 430, 135}, 20.4f, west};
+    const auto entered = inside(tavern, evening);
+    const auto first = depth;
+    const auto entry = spent;
+    CHECK(first.sides == first.flames * render::kFireShadowSides);
+
+    // The same moment again: nothing has moved, nothing is drawn round the
+    // fires, and the picture is the same.
+    evening.name = "room-inn again";
+    const auto repeated = inside(tavern, evening, false);
+    CHECK(depth.sides == 0);
+    CHECK(depth.draws == 0);
+    CHECK_FALSE(depth.sun);
+    CHECK(apart(repeated, entered) <= kStray);
+
+    // Then a second of the evening. Every light flickers, but only the hearth
+    // sways, and only its own six squares follow.
+    constexpr int kMoments = 20;
+    Cost settled;
+    std::size_t most = 0, sides = 0, draws = 0;
+    for (int i = 1; i <= kMoments; ++i) {
+        evening.seconds += 1.0 / kMoments;
+        paint(tavern, evening);
+        Renderer::endFrame();
+        if (i > 3) // bgfx answers for the frame before the last
+            settled.add(*bgfx::getStats());
+        most = std::max(most, depth.sides);
+        sides += depth.sides;
+        draws += depth.draws;
+    }
+    reportCost("room-inn settled", settled, nullptr);
+    std::cout << "Fire shadows at the inn, entering: " << first.sides << " sides in " << first.draws
+              << " draws; then a frame: " << static_cast<double>(sides) / kMoments << " sides in "
+              << static_cast<double>(draws) / kMoments << " draws, at most " << most << " sides\n";
+    CHECK(most <= render::kFireShadowSides);
+    CHECK(2 * settled.triangles < entry.triangles);
+    CHECK(settled.draws < entry.draws);
+
+    // A guest by the fire: the squares that see them are drawn again, no others.
+    Inside hearthside{"room-guest without a guest", {90, 640, 165}, {-200, 1100, 110}, 22.4f, west};
+    inside(tavern, hearthside);
+    const auto whole = depth.sides;
+    hearthside.name = "room-guest.png";
+    hearthside.guest = Vec2(-60, 900);
+    inside(tavern, hearthside, false);
+    CHECK(depth.sides > 0);
+    CHECK(depth.sides < whole);
+    // A step further the old shadow is gone and the new one is there, as in a
+    // room drawn from nothing.
+    hearthside.name = "room-guest a step on";
+    hearthside.guest = Vec2(-36, 868);
+    const auto stepped = inside(tavern, hearthside, false);
+    CHECK(depth.sides > 0);
+    CHECK(depth.sides < whole);
+    hearthside.name = "room-guest a step on, anew";
+    const auto anew = inside(tavern, hearthside);
+    CHECK(depth.sides == whole);
+    CHECK(apart(stepped, anew) <= kStray);
     constexpr auto vault = assets::InteriorStyle::Vault;
     const auto chapel = furnished({.size = {832, 1216}, .type = "Temple", .style = vault});
-    inside(chapel, {"room-chapel.png", {-50, 120, 172}, {10, 1216, 225}, 8.6f, 1.15f});
+    // Another house in the same squares: nothing of the inn is left in them.
+    inside(chapel, {"room-chapel.png", {-50, 120, 172}, {10, 1216, 225}, 8.6f, 1.15f}, false);
+    CHECK(depth.sides == depth.flames * render::kFireShadowSides);
+    CHECK(depth.sun);
     checkFilmFrame();
 }
 } // namespace

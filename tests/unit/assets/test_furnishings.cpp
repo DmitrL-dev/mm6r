@@ -152,6 +152,33 @@ TEST_CASE("Interiors: curtains and shutters stand beside the windows of the shel
     }
 }
 
+TEST_CASE("Interiors: the chimney is laid in stones, not in slabs, and joins the end wall") {
+    for (const Vec2 size : {Vec2(640, 736), Vec2(960, 1216)}) {
+        CAPTURE(size.x);
+        WorldMesh mesh;
+        (void)addFurnishings(mesh, {size, 7, "House R1"});
+        const auto& batch = mesh.batches.at(0);
+        int count = 0;
+        float widest = 0, reach = 0, top = 0;
+        for (std::size_t i = 0; i < batch.indices.size(); i += 3) {
+            const auto& a = batch.vertices[batch.indices[i]];
+            const auto& b = batch.vertices[batch.indices[i + 1]];
+            const auto& c = batch.vertices[batch.indices[i + 2]];
+            // Above the mantel only the hood and the stack are of pale stone.
+            if (a.u < .75f || a.v > .25f || std::min({a.z, b.z, c.z}) < 143)
+                continue;
+            ++count;
+            widest = std::max(widest, std::max({a.x, b.x, c.x}) - std::min({a.x, b.x, c.x}));
+            reach = std::max({reach, a.y, b.y, c.y});
+            top = std::max({top, a.z, b.z, c.z});
+        }
+        CHECK(count > 600);
+        CHECK(widest < 42);
+        CHECK(reach == size.y - .5f);
+        CHECK(top > (size.x < 896 ? 348 : 328));
+    }
+}
+
 TEST_CASE("Interiors: the shelves in the portrait show the resident's trade within the recess") {
     const auto shelves = [](std::string_view id, std::string_view type, u32 seed, bool wagon = false) {
         FurnishingRoom room{wagon ? Vec2(384, 544) : Vec2(640, 736),

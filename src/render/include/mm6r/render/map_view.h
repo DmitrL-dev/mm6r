@@ -238,7 +238,7 @@ private:
     std::unique_ptr<OutdoorBackground> m_background; // outdoors, if its textures load
     std::unique_ptr<SpriteBillboards> m_billboards;
     std::unique_ptr<FireEffects> m_fireEffects;
-    std::unique_ptr<FireShadows> m_fireShadows; // where the GPU can
+    std::shared_ptr<FireShadows> m_fireShadows; // with the other maps in memory, where the GPU can
     std::unique_ptr<ShadowMap> m_shadows;       // outdoors and in a furnished room, where the GPU can
     // The picture of the world mirrored under the water (outdoors).
     struct Reflection;

@@ -33,11 +33,18 @@ std::optional<FrameData> frameData(const IndoorLighting& lighting) {
         const auto& fire = lighting.fires[i];
         put(data, kFrameFireLightsAt + i, fire.position.x, fire.position.y, fire.position.z, fire.radius);
         // A window's bearing, moved clear of 0, which marks a flame, and by
-        // more than a turn for each other kind of glass.
+        // more than a turn for each other kind of glass. Below 0, the row of
+        // a flame's shadows in the atlas, counted from 1.
         const auto& way = fire.outward;
+        const auto& shadows = lighting.fireShadows;
         const float kind = 4.0f + (8.0f * static_cast<float>(fire.pane));
-        const float bearing = way.x != 0.0f || way.y != 0.0f ? std::atan2(way.y, way.x) + kind : 0.0f;
-        put(data, kFrameFireColoursAt + i, fire.colour.x, fire.colour.y, fire.colour.z, bearing);
+        float mark = 0.0f;
+        if (way.x != 0.0f || way.y != 0.0f) {
+            mark = std::atan2(way.y, way.x) + kind;
+        } else if (shadows.texture != 0xFFFF && i < std::min(shadows.count, kShadowedFires)) {
+            mark = -1.0f - static_cast<float>(shadows.rows.at(i));
+        }
+        put(data, kFrameFireColoursAt + i, fire.colour.x, fire.colour.y, fire.colour.z, mark);
     }
     for (std::size_t i = 0; i < kMaxDrops; ++i) {
         const auto& drop = lighting.drops.at(i);

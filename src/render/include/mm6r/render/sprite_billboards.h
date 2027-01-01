@@ -150,12 +150,15 @@ public:
                      std::span<const assets::SpritePlacement> sprites, const data::SpriteFrameTable& frames,
                      double seconds, Vec3 towardsLight, const ShadowWind& wind = {});
 
-    // Their shadows round our fires (after FireShadows::begin): each sprite
-    // within a fire's reach, but marks and luminous frames, upright and
-    // turned to it, the picture it shows from the fire's side, into every
-    // side of it.
-    void drawFireShadows(const FireShadows& shadows, std::span<const assets::SpritePlacement> sprites,
-                         const data::SpriteFrameTable& frames, double seconds);
+    // Their shadows round our fires: each sprite within a fire's reach, but
+    // marks and luminous frames, upright and turned to it, the picture it
+    // shows from the fire's side. First, after FireShadows::settle, what they
+    // put before the sides of each fire, added to `casters`; then, after
+    // FireShadows::begin, those same sprites into the sides that are due.
+    void gatherFireCasters(const FireShadows& shadows, std::span<const assets::SpritePlacement> sprites,
+                           const data::SpriteFrameTable& frames, double seconds,
+                           std::span<FireCasters> casters);
+    void drawFireShadows(const FireShadows& shadows, const data::SpriteFrameTable& frames, double seconds);
 
     // Loads every picture `sprites` can show (each frame of their groups,
     // from every side), so that none is loaded while drawing (a hitch when

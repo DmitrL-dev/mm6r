@@ -84,7 +84,7 @@ uniform vec4 u_lighting;                    // x: light count, y: 1 to light, z:
                                             // w: uniform darkness (0 or more) instead of the depth term
 // The lights, their brightness and our fires' lights and colours: frame_data.sh.
 uniform vec4 u_fireCount;                    // x: how many
-uniform vec4 u_fireShadow;                   // x: how many of the first cast shadows, y: a texel of the atlas,
+uniform vec4 u_fireShadow;                   // x: how many cast shadows, y: a texel of the atlas,
                                              // z: how far a side sees, w: 1 if the atlas's rows run from the bottom
 uniform vec4 u_firePoint;                    // a sprite: xyz its middle, w its size (0: not a sprite)
 uniform vec4 u_fog;                         // rgb: the fog over the neighbouring maps, w: 1 to draw it
@@ -123,11 +123,12 @@ uniform vec4 u_reflect;                     // x: -1 bedrock, 1 mirrored world, 
 #define FIRE_SHADOW_ROWS 16
 #define FIRE_SHADOW_SIDES 6
 
-// Where in the atlas a point lies that fire `i` sees at `seen` (the point less
-// the fire's place) on side `side` of its cube (+x, -x, +y, -y, +z, -z): the
-// point across, up and along the side's way as the side's view sees it, through
-// its perspective, into the side's square (render::fireShadowPlace has the same).
-vec2 fireSquare(int i, int side, vec3 seen)
+// Where in the atlas a point lies that the fire of row `place` sees at `seen`
+// (the point less the fire's place) on side `side` of its cube (+x, -x, +y, -y,
+// +z, -z): the point across, up and along the side's way as the side's view sees
+// it, through its perspective, into the side's square (render::fireShadowPlace
+// has the same).
+vec2 fireSquare(float place, int side, vec3 seen)
 {
 	vec3 way = side == 0 ? vec3(-seen.y, seen.z, seen.x)
 	         : (side == 1 ? vec3(seen.y, seen.z, -seen.x)
@@ -136,22 +137,21 @@ vec2 fireSquare(int i, int side, vec3 seen)
 	         : (side == 4 ? vec3(seen.y, seen.x, seen.z) : vec3(-seen.y, seen.x, -seen.z)))));
 	vec2 seenAt = way.xy * (u_fireShadow.z / way.z);
 	bool fromBottom = u_fireShadow.w > 0.5;
-	float row = fromBottom ? float(FIRE_SHADOW_ROWS - 1 - i) : float(i);
+	float row = fromBottom ? float(FIRE_SHADOW_ROWS - 1) - place : place;
 	float flip = fromBottom ? 1.0 : -1.0;
 	return vec2((float(side) + 0.5 + 0.5 * seenAt.x) / float(FIRE_SHADOW_SIDES),
 	            (row + 0.5 + 0.5 * flip * seenAt.y) / float(FIRE_SHADOW_ROWS));
 }
 
-// 1 where fire `i` sees `world` (of a face `normal`, or zero), 0 in its
-// shadow: the side of its cube the point lies on, four samples half a texel
-// apart there of the distance kept, as a share of its reach (that of
-// render::fireShadowReach), against the point's own; the same whichever
-// side sees a point, so that no seam shows where two meet. The point is pushed off its face and towards
-// the fire a little, the more the farther, so that a face does not shade
-// itself.
-float fireSeen(int i, vec3 world, vec3 normal)
+// 1 where `fire` (its place and reach, its shadows in row `place` of the atlas)
+// sees `world` (of a face `normal`, or zero), 0 in its shadow: the side of its
+// cube the point lies on, four samples half a texel apart there of the distance
+// kept, as a share of its reach (that of render::fireShadowReach), against the
+// point's own; the same whichever side sees a point, so that no seam shows where
+// two meet. The point is pushed off its face and towards the fire a little, the
+// more the farther, so that a face does not shade itself.
+float fireSeen(vec4 fire, float place, vec3 world, vec3 normal)
 {
-	vec4 fire = frameFireLight(i);
 	vec3 off = world - fire.xyz;
 	float away = length(off);
 	vec3 lifted = world - off / max(away, 0.001) * (1.0 + away * 0.01);
@@ -167,7 +167,7 @@ float fireSeen(int i, vec3 world, vec3 normal)
 	vec3 size = abs(seen);
 	int side = size.x >= size.y && size.x >= size.z ? (seen.x >= 0.0 ? 0 : 1)
 	         : (size.y >= size.z ? (seen.y >= 0.0 ? 2 : 3) : (seen.z >= 0.0 ? 4 : 5));
-	vec3 at = vec3(fireSquare(i, side, seen), length(seen) / max(fire.w, 12.0));
+	vec3 at = vec3(fireSquare(place, side, seen), length(seen) / max(fire.w, 12.0));
 	float t = u_fireShadow.y * 0.5;
 	float lit = shadow2D(s_fireShadow, vec3(at.xy + vec2(-t, -t), at.z));
 	lit += shadow2D(s_fireShadow, vec3(at.xy + vec2(t, -t), at.z));
@@ -497,9 +497,10 @@ vec4 fireLight(vec3 world, vec3 face, vec3 normal, float reach, Brdf material)
 			bool front = dot(face, face) < 0.0001 || dot(face, lightDir) > 0.0;
 			float facing = length2 > 0.0001 ? max(dot(normal * inversesqrt(length2), lightDir), 0.0) : 0.5;
 			float seen = 1.0;
-			if (front && float(i) < u_fireShadow.x)
+			if (front && emission.w < -0.5)
 			{
-				seen = fireSeen(i, world + lightDir * min(reach, away * 0.8), face);
+				float place = floor(-0.5 - emission.w);
+				seen = fireSeen(fire, place, world + lightDir * min(reach, away * 0.8), face);
 				float coverage = u_ambient.w < -0.5 ? smoothstep(0.0, 0.25, facing) : 1.0;
 				dark = max(dark, sqrt(fall) * (1.0 - seen) * coverage);
 			}
@@ -636,11 +637,11 @@ float sunlit(vec3 world, vec3 normal)
 	return lit + left;
 }
 
-// How much of the beam through a room's side windows reaches `world` on a
-// face `face`. The depth map has the frames, the walls and the furniture. The
-// beam must have come by a row of panes too (124 to 258 up), or it would
-// shine in at every seam of the walls.
-float sideBeam(vec3 world, vec3 face)
+// How much of a room's beams would come by its side windows on the way to
+// `world`. It must have come by a row of panes (124 to 258 up), or it would
+// shine in at every seam of the walls, and without the depth map it would
+// shine through them.
+float sideBeam(vec3 world)
 {
 	vec3 towards = ROOM_BEAM_WAY.xyz;
 	if (u_shadow.x < 0.5 || abs(towards.x) < 0.02)
@@ -650,19 +651,25 @@ float sideBeam(vec3 world, vec3 face)
 	float wall = towards.x > 0.0 ? ROOM_BEAM_WAY.w : -ROOM_BEAM_WAY.w;
 	vec3 entry = world + towards * ((wall - world.x) / towards.x);
 	float off = min(abs(entry.z - 191.0), abs(entry.z - 191.0 - ROOM_BEAM.w));
-	float row = (1.0 - smoothstep(70.0, 78.0, off)) * step(20.0, entry.y) * step(entry.y, u_ambient.x - 20.0);
-	if (row <= 0.0)
+	return (1.0 - smoothstep(70.0, 78.0, off)) * step(20.0, entry.y) * step(entry.y, u_ambient.x - 20.0);
+}
+
+// What the frames, the walls and the furniture leave of a beam at `world` on
+// a face `face`. The round window is an opening in the depth map, too.
+float beamSeen(vec3 world, vec3 face)
+{
+	if (u_shadow.x < 0.5)
 	{
-		return 0.0;
+		return 1.0;
 	}
-	vec3 lift = (normalize(face) + towards) * (1.5 * u_shadowTexel.x);
+	vec3 lift = (normalize(face) + ROOM_BEAM_WAY.xyz) * (1.5 * u_shadowTexel.x);
 	vec4 at = mul(frameShadowMtx(0), vec4(world + lift, 1.0));
 	vec3 across, up, acrossShare, upShare;
 	shadowAxis(at.x / u_shadow.y, across, acrossShare);
 	shadowAxis(at.y / u_shadow.y, up, upShare);
 	across *= u_shadow.y;
 	up *= u_shadow.y;
-	return row * SHADOW_TENT(s_shadow0, at, across, up, acrossShare, upShare);
+	return SHADOW_TENT(s_shadow0, at, across, up, acrossShare, upShare);
 }
 
 // What the round window lets through at `p`, in units of its radius: the
@@ -690,8 +697,7 @@ vec3 roseBeam(vec3 world)
 {
 	vec3 towards = ROOM_BEAM_WAY.xyz;
 	float run = ROOM_ROSE.x - world.y;
-	// Only on the floor it stands over. The pattern itself is not shaded by
-	// the furniture, for a wall backs the glass in the depth map.
+	// Only on the floor it stands over.
 	if (ROOM_ROSE.z <= 0.0 || run * towards.y <= 0.0 || world.z < ROOM_ROSE.y - 369.0)
 	{
 		return vec3_splat(0.0);
@@ -708,7 +714,12 @@ vec3 roomBeam(vec3 world, vec3 face, vec3 n, Brdf m, vec3 strand)
 	{
 		return vec3_splat(0.0);
 	}
-	vec3 arriving = vec3_splat(sideBeam(world, face)) + roseBeam(world);
+	vec3 arriving = vec3_splat(sideBeam(world)) + roseBeam(world);
+	if (dot(arriving, vec3_splat(1.0)) <= 0.0)
+	{
+		return arriving;
+	}
+	arriving *= beamSeen(world, face);
 	return ROOM_BEAM.rgb * arriving * directResponse(m, n, towards, max(dot(n, towards), 0.0), strand);
 }
 

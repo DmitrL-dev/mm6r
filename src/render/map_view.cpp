@@ -440,7 +440,7 @@ void MapViewLoad::addSprites() {
         }
         if (!m_view->m_fires.empty()) {
             if (!m_view->m_fireFeet.empty()) {
-                if (auto shadows = FireShadows::create()) {
+                if (auto shadows = FireShadows::shared()) {
                     m_view->m_fireShadows = std::move(shadows).value();
                 } else {
                     core::logger("render")->warn("fire shadows: {}", shadows.error().message);
@@ -1268,26 +1268,30 @@ void MapView::draw(const Camera& current, IVec2 viewport, double seconds, float 
     constexpr float kFireShadowDark = 0.3f; // the outdoor brightness under which
     const bool fireShadowsHere = m_indoor || outdoorBrightness(hour, options) < kFireShadowDark;
     if (m_fireShadows && fireShadowsHere && options.lighting && options.shadows && flames > 0) {
-        m_fireShadows->begin(std::span(m_fireLights).first(flames));
+        // The lights settle first: one that stands where its shadows were last
+        // seen from needs no new ones, as long as nothing moves round it.
+        m_fireShadows->settle(std::span(m_fireLights).first(flames), m_scene->serial());
+        std::vector<FireCasters> casters(m_fireShadows->count());
+        std::vector<std::size_t> reach;
         if (!m_indoor) {
             // Outdoors the faces within each fire's reach, picked once.
             if (!m_scene->reachesFires()) {
-                std::vector<Vec4> spheres;
+                std::vector<IndoorScene::FireReach> fires;
                 for (const auto& fire : m_fires) {
                     const float tall = fire.flame * fire.pixel;
                     // Its light rises and sways with the flame and reaches a
                     // little farther as it flickers.
-                    spheres.emplace_back(fire.base + Vec3(0.0f, 0.0f, 0.3f * tall),
-                                         fire.light > 0.0f ? (fire.light * 1.05f) + tall : 0.0f);
+                    fires.push_back({.at = fire.base + Vec3(0.0f, 0.0f, 0.3f * tall),
+                                     .radius = fire.light > 0.0f ? (fire.light * 1.05f) + tall : 0.0f,
+                                     .sway = 0.2f * tall});
                 }
-                m_scene->reachFires(m_mesh, spheres);
+                m_scene->reachFires(m_mesh, fires);
             }
-            std::vector<std::size_t> reach;
             reach.reserve(m_fireShadows->count());
             for (std::size_t fire = 0; fire < m_fireShadows->count(); ++fire) {
                 reach.push_back(m_fireShadows->light(fire).id - 1);
             }
-            m_scene->drawFireReach(*m_fireShadows, seconds, reach, modern);
+            m_scene->gatherFireReach(*m_fireShadows, seconds, reach, modern, casters);
         }
         // Indoors each fire's sectors: those whose box its reach meets.
         std::vector<std::vector<bool>> near;
@@ -1300,10 +1304,21 @@ void MapView::draw(const Camera& current, IVec2 viewport, double seconds, float 
             }
         }
         if (m_indoor) {
-            m_scene->drawFireShadows(*m_fireShadows, seconds, near, modern);
+            m_scene->gatherFireCasters(*m_fireShadows, seconds, near, modern, casters);
         }
-        if (options.sprites && m_billboards) {
-            m_billboards->drawFireShadows(*m_fireShadows, m_drawList, m_catalog->frames(), seconds);
+        const bool sprites = options.sprites && m_billboards;
+        if (sprites) {
+            m_billboards->gatherFireCasters(*m_fireShadows, m_drawList, m_catalog->frames(), seconds,
+                                            casters);
+        }
+        m_fireShadows->begin(casters);
+        if (m_indoor) {
+            m_scene->drawFireShadows(*m_fireShadows, seconds, near, modern);
+        } else {
+            m_scene->drawFireReach(*m_fireShadows, seconds, reach, modern);
+        }
+        if (sprites) {
+            m_billboards->drawFireShadows(*m_fireShadows, m_catalog->frames(), seconds);
         }
         light.fireShadows = m_fireShadows->look();
     }
@@ -1400,9 +1415,11 @@ void MapView::draw(const Camera& current, IVec2 viewport, double seconds, float 
         light.shadows = m_shadows->look();
         light.shadows.fade = 1.0f - strength;
     } else if (m_shadows && furnished.beam && options.shadows) {
-        // Nobody stands where the beam falls: the host keeps to the recess.
-        m_shadows->begin(std::span(&*furnished.beam, 1));
-        m_scene->drawRoomShadows(*m_shadows, seconds);
+        // Nobody stands where the beam falls: the host keeps to the recess. So
+        // the map is good until the sun moves on or the room changes.
+        if (m_shadows->begin(std::span(&*furnished.beam, 1), m_scene->version())) {
+            m_scene->drawRoomShadows(*m_shadows, seconds);
+        }
         light.shadows = m_shadows->look();
     }
     if (modern) {

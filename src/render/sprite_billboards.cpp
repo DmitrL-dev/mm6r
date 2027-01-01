@@ -23,9 +23,11 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cctype>
 #include <cmath>
 #include <format>
+#include <functional>
 #include <limits>
 #include <map>
 #include <optional>
@@ -505,6 +507,41 @@ struct SpriteBillboards::State {
     bool bonesPrepared = false;
     std::vector<BoneRow> palettes;
     std::unordered_map<const assets::SpritePlacement*, u32> transforms;
+
+    // What stands round the fires of the frame, each with the sides of the
+    // fire's cube that may see it. `across` runs along a picture's width.
+    struct FireCaster {
+        std::size_t fire = 0;
+        const assets::SpritePlacement* sprite = nullptr;
+        const Volume* model = nullptr; // none: a picture
+        u16 texture = 0xFFFF;
+        u8 sides = 0;
+        bool mirrored = false;
+        Vec3 base{0};
+        Vec3 across{0};
+        float height = 0;
+        float scale = 1;
+    };
+    std::vector<FireCaster> fireCasters;
+
+    // A number that changes when the limbs of `sprite` may have moved: the
+    // clocks bind() takes the pose from. Never 0.
+    u64 poseOf(const assets::SpritePlacement& sprite, double seconds) const {
+        u64 sum = static_cast<u64>(sprite.pose);
+        const auto follow = [&sum](double value) { sum = stirred(sum, std::bit_cast<u64>(value)); };
+        follow(sprite.seconds.value_or(seconds));
+        follow(sprite.walkSeconds.value_or(0));
+        follow(sprite.speechSeconds);
+        follow(sprite.speaking);
+        if (air.active && sprite.skyExposure >= 0)
+            follow(air.seconds);
+        if (sprite.kind == assets::SpritePlacement::Kind::Monster && sprite.monster == focus.monster) {
+            follow(focus.seconds);
+            follow(focus.gestureSeconds);
+            follow(focus.stance);
+        }
+        return sum | 1u;
+    }
 
     // All the passes use the same placement list. Reserve an upper bound
     // before the first one so the texture handle stays valid across passes.
@@ -1565,12 +1602,14 @@ void SpriteBillboards::drawShadows(const ShadowMap& shadows,
     }
 }
 
-void SpriteBillboards::drawFireShadows(const FireShadows& shadows,
-                                       std::span<const assets::SpritePlacement> sprites,
-                                       const data::SpriteFrameTable& frames, double seconds) {
+void SpriteBillboards::gatherFireCasters(const FireShadows& shadows,
+                                         std::span<const assets::SpritePlacement> sprites,
+                                         const data::SpriteFrameTable& frames, double seconds,
+                                         std::span<FireCasters> casters) {
     m_state->prepareBones(sprites);
+    m_state->fireCasters.clear();
     const Vec3 up(0.0f, 0.0f, 1.0f);
-    for (std::size_t fire = 0; fire < shadows.count(); ++fire) {
+    for (std::size_t fire = 0; fire < std::min(shadows.count(), casters.size()); ++fire) {
         const auto& light = shadows.light(fire);
         for (const auto& sprite : sprites) {
             if (sprite.kind == assets::SpritePlacement::Kind::Mark || sprite.modelled) {
@@ -1588,44 +1627,90 @@ void SpriteBillboards::drawFireShadows(const FireShadows& shadows,
                 continue;
             }
             const auto& picture = m_state->picture(image.sprite, image.paletteId);
-            const Texture& texture = picture.texture;
-            if (!texture.valid() || bgfx::getAvailTransientVertexBuffer(4, m_state->layout) < 4) {
+            if (!picture.texture.valid()) {
                 continue;
             }
-            // Upright, across the way from the fire.
-            const Vec3 right(-off.y / flat, off.x / flat, 0.0f);
             const float width = picture.drawn.x * image.scale * sprite.size;
             const float height = picture.drawn.y * image.scale * sprite.size;
             const bool centred = image.centred && sprite.kind == assets::SpritePlacement::Kind::Object;
             const Vec3 base = centred ? sprite.position - (up * (height * 0.5f)) : sprite.position;
-            if (const auto* model = m_state->volume(sprite, frames, seconds, picture)) {
-                if (veilOf(*model) == Veil::Spirit || veilOf(*model) == Veil::Flame)
-                    continue;
-                for (std::size_t side = 0; side < kFireShadowSides; ++side) {
-                    m_state->bind(*model, sprite, base, image.scale, frames, seconds);
-                    shadows.submit(fire, side, model->texture.handle(), model->rig.has_value());
-                }
+            const auto* model = m_state->volume(sprite, frames, seconds, picture);
+            if (model && (veilOf(*model) == Veil::Spirit || veilOf(*model) == Veil::Flame)) {
                 continue;
             }
-            const Vec3 left = base - (right * (width * 0.5f));
-            const Vec3 rightEdge = base + (right * (width * 0.5f));
-            const float u0 = image.mirrored ? 1.0f : 0.0f;
+            const Vec3 middle = (model ? base : base + up * (0.5f * height)) - light.position;
+            const float radius =
+                model ? model->reach(image.scale, sprite.size) : 0.5f * glm::length(Vec2(width, height));
+            const float reach = fireShadowReach(light.radius);
+            const u8 sides = fireShadowSides(middle - radius, middle + radius, reach);
+            if (sides == 0) {
+                continue;
+            }
+            // All that the draw below follows from, but for the pose.
+            const u16 texture = model ? model->texture.handle() : picture.texture.handle();
+            u64 place = stirred(texture, image.mirrored ? 1u : 0u);
+            place = stirred(place, model ? model->indices.idx + 1u : 0u);
+            place = stirred(place, sprite.decoration);
+            for (const float value : {base.x, base.y, base.z, sprite.yaw, image.scale, sprite.size}) {
+                place = stirred(place, std::bit_cast<u32>(value));
+            }
+            casters[fire].add(sides, place, model && model->rig ? m_state->poseOf(sprite, seconds) : 0);
+            m_state->fireCasters.push_back({.fire = fire,
+                                            .sprite = &sprite,
+                                            .model = model,
+                                            .texture = texture,
+                                            .sides = sides,
+                                            .mirrored = image.mirrored,
+                                            .base = base,
+                                            .across = Vec3(-off.y / flat, off.x / flat, 0.0f) * width,
+                                            .height = height,
+                                            .scale = image.scale});
+        }
+    }
+}
+
+void SpriteBillboards::drawFireShadows(const FireShadows& shadows, const data::SpriteFrameTable& frames,
+                                       double seconds) {
+    for (const auto& caster : m_state->fireCasters) {
+        std::array<bool, kFireShadowSides> into{};
+        for (std::size_t side = 0; side < kFireShadowSides; ++side) {
+            into[side] = ((caster.sides >> side) & 1u) != 0 && shadows.due(caster.fire, side);
+        }
+        if (std::ranges::none_of(into, std::identity{})) {
+            continue;
+        }
+        bgfx::TransientVertexBuffer vertices{};
+        if (!caster.model) {
+            if (bgfx::getAvailTransientVertexBuffer(4, m_state->layout) < 4) {
+                continue;
+            }
+            // Upright, across the way from the fire.
+            const Vec3 left = caster.base - (caster.across * 0.5f);
+            const Vec3 right = caster.base + (caster.across * 0.5f);
+            const Vec3 up(0.0f, 0.0f, caster.height);
+            const float u0 = caster.mirrored ? 1.0f : 0.0f;
             const float u1 = 1.0f - u0;
-            bgfx::TransientVertexBuffer vertices{};
             bgfx::allocTransientVertexBuffer(&vertices, 4, m_state->layout);
             auto* v = reinterpret_cast<Vertex*>(vertices.data);
             const auto corner = [](Vec3 p, float u, float tv) {
                 return Vertex{.x = p.x, .y = p.y, .z = p.z, .u = u, .v = tv, .darkness = 0.0f};
             };
             v[0] = corner(left, u0, 1.0f);
-            v[1] = corner(rightEdge, u1, 1.0f);
-            v[2] = corner(rightEdge + (up * height), u1, 0.0f);
-            v[3] = corner(left + (up * height), u0, 0.0f);
-            for (std::size_t side = 0; side < kFireShadowSides; ++side) {
+            v[1] = corner(right, u1, 1.0f);
+            v[2] = corner(right + up, u1, 0.0f);
+            v[3] = corner(left + up, u0, 0.0f);
+        }
+        for (std::size_t side = 0; side < kFireShadowSides; ++side) {
+            if (!into[side]) {
+                continue;
+            }
+            if (caster.model) {
+                m_state->bind(*caster.model, *caster.sprite, caster.base, caster.scale, frames, seconds);
+            } else {
                 bgfx::setVertexBuffer(0, &vertices);
                 bgfx::setIndexBuffer(m_state->quad);
-                shadows.submit(fire, side, texture.handle());
             }
+            shadows.submit(caster.fire, side, caster.texture, caster.model && caster.model->rig.has_value());
         }
     }
 }

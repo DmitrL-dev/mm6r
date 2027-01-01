@@ -11,6 +11,8 @@
 
 #include <algorithm>
 #include <array>
+#include <utility>
+#include <vector>
 
 #include "draw_series.h"
 #include "shader_program.h"
@@ -47,6 +49,8 @@ struct ShadowMap::State {
     std::array<bgfx::FrameBufferHandle, kShadowCascades> frames{};
     std::size_t squares = 0; // of those, how many were made
     ShadowLook look;
+    u64 content = 0; // of the last begin
+    std::vector<glm::mat4> seen;
 };
 
 ShadowMap::ShadowMap(std::unique_ptr<State> state) : m_state(std::move(state)) {}
@@ -124,7 +128,18 @@ bool ShadowMap::homogeneousDepth() {
     return bgfx::getCaps()->homogeneousDepth;
 }
 
-void ShadowMap::begin(std::span<const ShadowCascade> cascades) {
+bool ShadowMap::begin(std::span<const ShadowCascade> cascades, u64 content) {
+    const std::size_t count = std::min(cascades.size(), m_state->squares);
+    std::vector<glm::mat4> seen;
+    for (const auto& cascade : cascades.first(count)) {
+        seen.push_back(cascade.projection * cascade.view);
+    }
+    if (content != 0 && content == m_state->content && seen == m_state->seen) {
+        return false;
+    }
+    m_state->content = content;
+    m_state->seen = std::move(seen);
+
     const auto* caps = bgfx::getCaps();
     // From the light's clip space to the texture: x and y from -1..1 to
     // 0..1 (rows from the top but in OpenGL), the depth to 0..1.
@@ -135,7 +150,6 @@ void ShadowMap::begin(std::span<const ShadowCascade> cascades) {
                               0.0f, ySign, 0.0f, 0.0f,  //
                               0.0f, 0.0f, zScale, 0.0f, //
                               0.5f, 0.5f, zOffset, 1.0f);
-    const std::size_t count = std::min(cascades.size(), m_state->squares);
     for (std::size_t i = 0; i < count; ++i) {
         const auto view = static_cast<bgfx::ViewId>(kFirstShadowView + i);
         bgfx::setViewName(view, "shadow");
@@ -153,6 +167,7 @@ void ShadowMap::begin(std::span<const ShadowCascade> cascades) {
         m_state->look.texel[i] = m_state->look.texel[0];
     }
     m_state->look.on = count > 0;
+    return true;
 }
 
 void ShadowMap::submit(std::size_t cascade, u16 texture, bool skinned) const {

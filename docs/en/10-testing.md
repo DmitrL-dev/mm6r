@@ -34,6 +34,7 @@ a visit:
 | `room-day.png`, `room-night.png` | One cottage from the same place, with the sun in it and by its fires |
 | `room-hearth.png` | The hearth of that cottage close up |
 | `room-inn.png` | A tavern in the evening |
+| `room-guest.png` | A guest by the fire of that tavern |
 | `room-chapel.png` | A temple in the morning, with the sun behind the rose window |
 
 The test also draws the cottage under clouds, without saving it, and checks
@@ -41,6 +42,21 @@ that the sun lights a part of the room, that the fires warm it at night and
 that the day is brighter. For every view the log has a `Cost` line with the
 draw calls, triangles, GPU time and texture memory. Compare the times only
 with each other, since the build machine may draw in software.
+
+Every saved room except `room-guest.png` is drawn as on entering, with all
+the shadows of its fires. The tavern then shows what the later frames cost:
+
+| Step | What is checked |
+| --- | --- |
+| The same moment again | No shadow is drawn, and the picture is the same |
+| The next second, in 20 frames | At most six sides in a frame, fewer than half the triangles of entering |
+| A guest comes in and takes a step | Only some of the sides are drawn, and the picture matches a room drawn from nothing |
+| The party enters the temple | All the sides are drawn |
+
+Two lines of the log compare entering with that second: `Cost room-inn
+settled` and `Fire shadows at the inn`. In the cottage the test checks that
+the depth map of the sun lasts until the sun has moved. The rules themselves
+are in `test_fire_shadows.cpp`, which needs no GPU.
 
 ## Metal on macOS
 

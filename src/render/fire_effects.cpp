@@ -84,8 +84,10 @@ void plume(std::vector<Particle>& particles, const Fire& fire, Vec3 seat, double
         return;
     }
     const float width = (pile ? fire.pileWidth * 0.36f : fire.head * 0.33f) * fire.pixel;
-    const int sparks = pile ? 18 : fire.free ? 10 : fire.rag ? 6 : 2;
-    const int wisps = pile || fire.free ? 7 : 4;
+    // Wax burns clean: no sparks, and a thread of smoke.
+    const bool candle = !pile && !fire.free && !fire.rag && height < 16.0f;
+    const int sparks = pile ? 18 : fire.free ? 10 : fire.rag ? 6 : candle ? 0 : 2;
+    const int wisps = pile || fire.free ? 7 : candle ? 2 : 4;
     const double time = seconds * fire.pace + fire.seed;
     for (int i = 0; i < sparks + wisps; ++i) {
         const bool ember = i < sparks;

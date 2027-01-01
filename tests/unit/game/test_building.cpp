@@ -484,6 +484,46 @@ TEST_CASE("Building: vaulted, octagonal and coach interiors have a clear central
     }
 }
 
+TEST_CASE("Building: a deep window has its bars against the glass and nothing before it") {
+    for (const auto style : {RoomStyle::Vault, RoomStyle::Court}) {
+        BuildingDoor door;
+        door.size = {1024, 1024};
+        const auto room = buildingRoom(door, true, style);
+        const auto& faces = room.map.geometry.faces;
+        int windows = 0;
+        for (const auto& face : faces) {
+            if (face.texture != "#room-window")
+                continue;
+            ++windows;
+            const auto& pane = face.bounds;
+            REQUIRE(pane.minX == pane.maxX);
+            const int glass = std::abs(pane.minX), middle = (pane.minY + pane.maxY) / 2;
+            CHECK(glass == 512 + 64);
+            bool mullion = false, solid = false;
+            for (const auto& other : faces) {
+                const auto& b = other.bounds;
+                // What faces the room in front of the middle of this pane.
+                if (b.minX != b.maxX || (b.minX > 0) != (pane.minX > 0) || b.minY > middle ||
+                    b.maxY < middle || b.minZ > pane.minZ + 40 || b.maxZ < pane.minZ + 40)
+                    continue;
+                const int before = glass - std::abs(b.minX);
+                if (other.invisible()) {
+                    // The party still stops at the wall.
+                    solid |= before == 64;
+                } else if (before > 0 && before < 80) {
+                    CHECK(before <= 7);
+                    mullion = true;
+                    if (style == RoomStyle::Vault)
+                        CHECK(other.texture == "#room-vault");
+                }
+            }
+            CHECK(mullion);
+            CHECK(solid);
+        }
+        CHECK(windows >= 6);
+    }
+}
+
 TEST_CASE("Building: stairs clear the window sills and the posts reach the next storey") {
     BuildingDoor door;
     for (auto style : {RoomStyle::Timber, RoomStyle::Tower, RoomStyle::Vault}) {

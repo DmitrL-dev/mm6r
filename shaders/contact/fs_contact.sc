@@ -29,6 +29,12 @@ void main()
 {
 	float away = clamp(v_texcoord0.x, 0.0, 1.0);
 	float seen = 1.0 - smoothstep(u_contactRange.x, u_contactRange.y, distance(v_world, u_contact.xyz));
+
+	// On the floor of a room (render::kRoomContact) what the furniture hides
+	// of it. The light that still gets in there has been on the wood.
+	float hidden = step(1.5, v_texcoord0.x) * clamp(v_texcoord0.y, 0.0, 1.0) * u_contact.w * seen;
+	vec3 floorLight = sqrt(vec3(1.0, 1.0, 1.0) - hidden * vec3(0.80, 0.85, 0.89));
+
 	float amount = clamp(v_texcoord0.y, 0.0, 1.0) * u_contact.w * seen;
 
 	// The occlusion is smooth. The edge of the damp wanders, the more the
@@ -47,5 +53,5 @@ void main()
 	worn *= 1.0 - smoothstep(0.30, 0.92, away + 0.55 * (grain - 0.5) + 0.35 * (broad - 0.5));
 	vec3 dust = vec3(1.24, 1.13, 0.98) * (0.91 + 0.18 * grain);
 	soil *= mix(vec3(1.0, 1.0, 1.0), dust, worn);
-	gl_FragColor = vec4(0.5 * soil * (1.0 - 0.38 * shade * amount), 1.0);
+	gl_FragColor = vec4(0.5 * soil * floorLight * (1.0 - 0.38 * shade * amount), 1.0);
 }

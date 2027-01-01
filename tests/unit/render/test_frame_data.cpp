@@ -146,6 +146,29 @@ TEST_CASE("render: frameData tells the windows of a room from those of the stree
     CHECK(mark(1) == doctest::Approx(20.0f - 1.5707963f));
 }
 
+TEST_CASE("render: frameData tells each flame with shadows its row of the atlas") {
+    std::array<mm6r::assets::FireLight, 4> fires;
+    for (auto& fire : fires)
+        fire.radius = 300.0f;
+    fires[3].outward = Vec3(1.0f, 0.0f, 0.0f); // a window, after the flames
+    IndoorLighting lighting{.enabled = true, .lights = {}, .fires = fires};
+    const auto marks = [&] {
+        const auto data = frameData(lighting);
+        REQUIRE(data.has_value());
+        std::array<float, 4> out{};
+        for (std::size_t i = 0; i < out.size(); ++i)
+            out.at(i) = texel(*data, mm6r::render::kFrameFireColoursAt + i).w;
+        return out;
+    };
+    lighting.fireShadows.count = 2;
+    lighting.fireShadows.rows[0] = 15;
+    lighting.fireShadows.rows[1] = 0;
+    // Without an atlas there are none.
+    CHECK((marks() == std::array{0.0f, 0.0f, 0.0f, 4.0f}));
+    lighting.fireShadows.texture = 7;
+    CHECK((marks() == std::array{-16.0f, -1.0f, 0.0f, 4.0f}));
+}
+
 TEST_CASE("render: a room without a window at its counter still takes the sky of its other ones") {
     using mm6r::Vec2;
     mm6r::assets::Atmosphere air;

@@ -145,7 +145,7 @@ Notation: `[ ]` — not done, `[x]` — done. Document references are in parenth
 - [x] Light from the lit windows on the street and the people, quoins on masonry walls, loose slates and clay tiles, caps without gaps on hips and ridges, doors of a believable height with lit overlights, shaded ground along the foot of the walls and trodden ground before the doors (05)
 - [ ] Left from the buildings, for the eye alone: shadows in the light from the windows, quoins on tall towers, soil worn bare along the foot of the walls, grass thinned on the paths to the doors (05)
 - [x] Rooms of the visited houses lit by their fires, their windows and the beam of the sun or the moon, finishes for floors, ceilings and stonework, walls and beams dressed for the trade (05, 07)
-- [ ] Left from the rooms, for the eye alone: shadows in the light of the sky from the windows, furniture shading the pattern of the rose window, decoration for courts, towers and wagons (05)
+- [ ] Left from the rooms, for the eye alone: shadows in the light of the sky from the windows, decoration for courts, towers and wagons (05)
 - [ ] KTX2/Basis loading and PBR maps supplied by art packs (05, 07)
 - [ ] Modern pipeline: Forward+, lighting, shadows, sky, post-processing (05)
 - [x] Optional surface relief, atmospheric perspective, contact shading, edge smoothing and bloom before the overlay (05, 06)

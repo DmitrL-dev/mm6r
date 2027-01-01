@@ -5,6 +5,8 @@
 #include "mm6r/assets/surface.h"
 #include "mm6r/core/log.h"
 #include "mm6r/render/portal_visibility.h"
+#include "mm6r/render/room_casters.h"
+#include "mm6r/render/room_contact.h"
 #include "mm6r/render/texture.h"
 #include "mm6r/shaders/contact.h"
 #include "mm6r/shaders/waves.h"
@@ -93,6 +95,7 @@ struct BatchFrame {
     SharedFinish base, footing, alternate, verge;
     std::array<float, 4> tint = kWhite;
     bool opaqueShadow = false;
+    bool solid = false; // of an animation: no texel of it lets light through
 
     // The furnishing atlas uses the same picture in both modes and in
     // shadows. Its shared base owns both textures, with no separate copy.
@@ -114,6 +117,10 @@ struct GpuBatch {
     bool colorKey = false;
     std::vector<data::TextureFrame> animation;
     std::vector<assets::SectorRange> sectors;
+    std::vector<CasterCell> parts; // of its triangles, one a sector
+    u64 version = 0;               // another with every change of its vertices
+    bool shifting = false;         // its animation changes what it shades
+    bool merged = false;           // part of RoomDepth too
     std::size_t triangles = 0;
     bool water = false;
     bool terrain = false;
@@ -136,6 +143,26 @@ struct GpuBatch {
         }
         centre = (low + high) * 0.5f;
         radius = glm::length(high - centre);
+    }
+
+    void divide(const assets::MeshBatch& batch) {
+        parts.clear();
+        for (const auto& range : batch.sectors) {
+            auto& part = parts.emplace_back();
+            part.run = {.first = range.firstIndex, .count = range.indexCount};
+            part.low = Vec3(std::numeric_limits<float>::max());
+            part.high = Vec3(std::numeric_limits<float>::lowest());
+            for (u32 i = 0; i < range.indexCount; ++i) {
+                const auto& v = batch.vertices[batch.indices[range.firstIndex + i]];
+                part.low = glm::min(part.low, Vec3(v.x, v.y, v.z));
+                part.high = glm::max(part.high, Vec3(v.x, v.y, v.z));
+            }
+        }
+    }
+
+    // What it looks like to a light now: its place and its cut-out picture.
+    u64 stamp(double seconds) const {
+        return stirred(version, shifting ? assets::animationFrameAt(animation, seconds) : 0);
     }
 
     using FrameKey = std::tuple<std::string, bool, bool, bool, bool, bool,
@@ -167,6 +194,8 @@ BatchFrame loadBatchFrame(const IndoorScene::TextureLoader& loadTexture, std::st
         levels = loadTexture(name, batch.colorKey);
     }
     frame.colour = Texture(levels, Texture::Filter::Linear, Texture::Wrap::Repeat);
+    if (!batch.animation.empty() && !levels.empty())
+        frame.solid = std::ranges::all_of(levels.front().pixels(), [](auto p) { return p.a == 255; });
     if (!batch.water && frame.colour.valid()) {
         frame.opaqueShadow = opaqueBitmap(source, levels);
         using enum assets::StreetFinish;
@@ -289,17 +318,97 @@ bgfx::IndexBufferHandle indexBuffer(const std::vector<u32>& indices) {
                                    BGFX_BUFFER_INDEX32);
 }
 
+// A number no scene and no batch has had before.
+u64 freshVersion() {
+    static thread_local u64 last = 0;
+    return ++last;
+}
+
+// A furnished room for its depth maps (RoomCasters).
+struct RoomDepth {
+    bgfx::VertexBufferHandle vertices = BGFX_INVALID_HANDLE;
+    bgfx::IndexBufferHandle indices = BGFX_INVALID_HANDLE;
+    std::vector<CasterCell> cells;
+    IndexRun room{};
+    IndexRun iris{};
+
+    bool valid() const { return bgfx::isValid(vertices) && bgfx::isValid(indices); }
+
+    void set(const RoomCasters& casters) {
+        clear();
+        if (casters.indices.empty())
+            return;
+        // The depth shaders ask for a picture. Every point takes the middle of
+        // the white one.
+        struct Corner {
+            Vec3 at;
+            Vec2 uv{0.5f};
+        };
+        bgfx::VertexLayout layout;
+        layout.begin()
+            .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
+            .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
+            .end();
+        static_assert(sizeof(Corner) == 5 * sizeof(float));
+        std::vector<Corner> corners;
+        corners.reserve(casters.positions.size());
+        for (const Vec3& p : casters.positions)
+            corners.push_back({.at = p});
+        vertices = bgfx::createVertexBuffer(
+            bgfx::copy(corners.data(), static_cast<u32>(corners.size() * sizeof(Corner))), layout);
+        indices = indexBuffer(casters.indices);
+        cells = casters.cells;
+        room = casters.room;
+        iris = casters.iris;
+    }
+
+    void clear() {
+        if (bgfx::isValid(vertices))
+            bgfx::destroy(vertices);
+        if (bgfx::isValid(indices))
+            bgfx::destroy(indices);
+        vertices = BGFX_INVALID_HANDLE;
+        indices = BGFX_INVALID_HANDLE;
+        cells.clear();
+    }
+};
+
+// Whether any side of a fire is to be drawn again.
+bool anyDue(const FireShadows& shadows, std::size_t fire) {
+    for (std::size_t side = 0; side < kFireShadowSides; ++side) {
+        if (shadows.due(fire, side))
+            return true;
+    }
+    return false;
+}
+
+// As visibleRuns takes the flags: without any, every sector.
+bool flagged(const std::vector<bool>& sectors, std::size_t sector) {
+    return sectors.empty() || (sector < sectors.size() && sectors[sector]);
+}
+
+// The sides of a fire which may see each of `cells`.
+void sidesOf(std::span<const CasterCell> cells, const assets::FireLight& light, std::vector<u8>& seen) {
+    const float reach = fireShadowReach(light.radius);
+    seen.clear();
+    for (const auto& cell : cells)
+        seen.push_back(fireShadowSides(cell.low - light.position, cell.high - light.position, reach));
+}
+
 // The shade on the soil along the walls and the worn ground before the doors
-// (assets::GroundContact).
+// (assets::GroundContact), or that of the furniture on the floors of a room
+// (roomContact).
 struct ContactBand {
     bgfx::ProgramHandle program = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle look = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle range = BGFX_INVALID_HANDLE;
     bgfx::VertexBufferHandle vertices = BGFX_INVALID_HANDLE;
     bgfx::IndexBufferHandle indices = BGFX_INVALID_HANDLE;
+    bool indoors = false; // of a room: there at any hour
 
-    // The program is made with the first band, so a room never needs it.
-    void set(const assets::GroundContact& band) {
+    // The program is made with the first band, so a cave never needs it.
+    void set(const assets::GroundContact& band, bool room) {
+        indoors = room;
         if (band.indices.empty())
             return;
         if (!bgfx::isValid(program)) {
@@ -386,13 +495,27 @@ struct IndoorScene::State {
     std::size_t drawnCalls = 0;
     std::size_t drawnTriangles = 0;
     // The faces within each fire's reach (reachFires): for each set, the
-    // batches it has faces of and their triangles' indices.
+    // batches it has faces of and their triangles' indices, those that each
+    // side of the fire may see in a run of its own.
     struct Reach {
         std::size_t batch = 0;
         bgfx::IndexBufferHandle indices = BGFX_INVALID_HANDLE;
+        std::array<IndexRun, kFireShadowSides> runs{};
+        u8 sides = 0;
     };
     std::vector<std::vector<Reach>> reach;
     bool reached = false;
+    RoomDepth room;
+    u64 serial = freshVersion();
+    u64 version = 0;
+
+    // Whether a batch is drawn by itself round a fire.
+    bool castsAlone(const GpuBatch& batch, bool modern) const {
+        if (batch.water || (batch.modernOnly && !modern))
+            return false;
+        // Nothing stands behind the glass of a room for a lamp to shade.
+        return !room.valid() || !(batch.merged || batch.roomSurface == LightingUniforms::kRoomGlass);
+    }
 };
 
 IndoorScene::IndoorScene(std::unique_ptr<State> state) : m_state(std::move(state)) {}
@@ -568,6 +691,10 @@ void IndoorScene::makeBatches(State& state, const assets::WorldMesh& mesh, const
             gpu.finishIndices = indexBuffer(partition);
         gpu.lines = indexBuffer(batch.lines);
         gpu.sectors = batch.sectors;
+        gpu.divide(batch);
+        gpu.version = freshVersion();
+        gpu.shifting = !gpu.animation.empty() && !std::ranges::all_of(gpu.frames, &BatchFrame::solid);
+        gpu.merged = castsInRoom(batch);
         if (!batch.bottom.empty()) {
             gpu.bottom =
                 Texture(loadTexture(batch.bottom, false), Texture::Filter::Linear, Texture::Wrap::Repeat);
@@ -576,7 +703,11 @@ void IndoorScene::makeBatches(State& state, const assets::WorldMesh& mesh, const
         state.batches.push_back(std::move(gpu));
     }
 
-    state.contact.set(assets::groundContact(mesh, soil));
+    const auto casters = roomCasters(mesh);
+    const bool room = !casters.cells.empty();
+    state.room.set(casters);
+    state.contact.set(room ? roomContact(mesh) : assets::groundContact(mesh, soil), room);
+    state.version = freshVersion();
 
     // Untextured points, for the debug overlays.
     const auto pointBuffer = [&layout](const std::vector<Vec3>& positions) {
@@ -615,6 +746,7 @@ void IndoorScene::destroyBatches(State& state) {
     }
     state.batches.clear();
     state.contact.clear();
+    state.room.clear();
     state.paving.cells.clear();
     if (bgfx::isValid(state.portals)) {
         bgfx::destroy(state.portals);
@@ -634,6 +766,11 @@ void IndoorScene::remake(const assets::WorldMesh& mesh, const TextureLoader& loa
 }
 
 void IndoorScene::updateVertices(const assets::WorldMesh& mesh, std::span<const std::size_t> batches) {
+    if (batches.empty())
+        return;
+    // The one piece of a room does not move. Each batch casts for itself then.
+    m_state->room.clear();
+    m_state->version = freshVersion();
     for (auto& gpu : m_state->batches) {
         if (gpu.source >= mesh.batches.size() || std::ranges::find(batches, gpu.source) == batches.end()) {
             continue;
@@ -643,6 +780,8 @@ void IndoorScene::updateVertices(const assets::WorldMesh& mesh, std::span<const 
             continue;
         }
         gpu.bound(vertices);
+        gpu.divide(mesh.batches[gpu.source]);
+        gpu.version = freshVersion();
         bgfx::update(
             gpu.vertices, 0,
             bgfx::copy(vertices.data(), static_cast<u32>(vertices.size() * sizeof(assets::WorldVertex))));
@@ -799,9 +938,10 @@ void IndoorScene::draw(const Camera& camera, IVec2 viewport, const IndoorDrawOpt
     }
     // After all of the ground and before the grass and the people on it. The
     // triangles are not counted, for they belong to no face of the map.
-    if (modern && options.textured && !options.reflection && options.lighting.daylight.on &&
-        bgfx::isValid(m_state->contact.vertices)) {
-        m_state->contact.draw(into, options.lighting);
+    const auto& contact = m_state->contact;
+    if (modern && options.textured && !options.reflection && bgfx::isValid(contact.vertices) &&
+        (contact.indoors || options.lighting.daylight.on)) {
+        contact.draw(into, options.lighting);
         ++m_state->drawnCalls;
     }
     if (options.invisible && m_state->invisibleVertices > 0) {
@@ -840,7 +980,25 @@ void IndoorScene::drawShadows(const ShadowMap& shadows,
     }
 }
 
+u64 IndoorScene::serial() const {
+    return m_state->serial;
+}
+
+u64 IndoorScene::version() const {
+    return m_state->version;
+}
+
 void IndoorScene::drawRoomShadows(const ShadowMap& shadows, double seconds) const {
+    if (const auto& room = m_state->room; room.valid()) {
+        for (const auto& run : {room.room, room.iris}) {
+            if (run.count == 0)
+                continue;
+            bgfx::setVertexBuffer(0, room.vertices);
+            bgfx::setIndexBuffer(room.indices, run.first, run.count);
+            shadows.submitOpaque(0, m_state->white.handle());
+        }
+        return;
+    }
     for (const auto& batch : m_state->batches) {
         if (batch.water || batch.modernOnly || batch.roomSurface == LightingUniforms::kRoomGlass)
             continue;
@@ -854,37 +1012,82 @@ void IndoorScene::drawRoomShadows(const ShadowMap& shadows, double seconds) cons
     }
 }
 
-void IndoorScene::drawFireShadows(const FireShadows& shadows, double seconds,
-                                  std::span<const std::vector<bool>> near, bool modern) const {
-    for (const auto& batch : m_state->batches) {
-        if (batch.water || (batch.modernOnly && !modern)) {
-            continue;
+void IndoorScene::gatherFireCasters(const FireShadows& shadows, double seconds,
+                                    std::span<const std::vector<bool>> near, bool modern,
+                                    std::span<FireCasters> casters) const {
+    const auto& state = *m_state;
+    std::vector<u8> seen;
+    for (std::size_t fire = 0; fire < std::min({shadows.count(), near.size(), casters.size()}); ++fire) {
+        if (state.room.valid()) {
+            casters[fire].add(kAllFireSides, state.version);
         }
-        const Texture& texture = batch.frameAt(seconds).picture();
-        for (std::size_t fire = 0; fire < std::min(shadows.count(), near.size()); ++fire) {
-            const auto runs = visibleRuns(batch.sectors, near[fire], false);
-            for (std::size_t side = 0; side < kFireShadowSides; ++side) {
-                for (const auto& run : runs) {
-                    bgfx::setVertexBuffer(0, batch.vertices);
-                    bgfx::setIndexBuffer(batch.indices, run.first, run.count);
-                    shadows.submit(fire, side, texture.handle());
+        for (const auto& batch : state.batches) {
+            if (!state.castsAlone(batch, modern)) {
+                continue;
+            }
+            sidesOf(batch.parts, shadows.light(fire), seen);
+            const u64 stamp = batch.stamp(seconds);
+            for (std::size_t i = 0; i < batch.parts.size(); ++i) {
+                const auto sector = batch.sectors[i].sector;
+                if (seen[i] != 0 && flagged(near[fire], sector)) {
+                    casters[fire].add(seen[i], stirred(stamp, sector));
                 }
             }
         }
     }
 }
 
-void IndoorScene::reachFires(const assets::WorldMesh& mesh, std::span<const Vec4> spheres) {
+void IndoorScene::drawFireShadows(const FireShadows& shadows, double seconds,
+                                  std::span<const std::vector<bool>> near, bool modern) const {
+    const auto& state = *m_state;
+    std::vector<u8> seen;
+    for (std::size_t fire = 0; fire < std::min(shadows.count(), near.size()); ++fire) {
+        if (!anyDue(shadows, fire)) {
+            continue;
+        }
+        const auto draw = [&](std::span<const CasterCell> cells, auto vertices, auto indices, u16 texture) {
+            for (std::size_t side = 0; side < kFireShadowSides; ++side) {
+                if (!shadows.due(fire, side)) {
+                    continue;
+                }
+                for (const auto& run : casterRuns(cells, seen, side)) {
+                    bgfx::setVertexBuffer(0, vertices);
+                    bgfx::setIndexBuffer(indices, run.first, run.count);
+                    shadows.submit(fire, side, texture);
+                }
+            }
+        };
+        if (const auto& room = state.room; room.valid()) {
+            sidesOf(room.cells, shadows.light(fire), seen);
+            draw(room.cells, room.vertices, room.indices, state.white.handle());
+        }
+        for (const auto& batch : state.batches) {
+            if (!state.castsAlone(batch, modern)) {
+                continue;
+            }
+            sidesOf(batch.parts, shadows.light(fire), seen);
+            for (std::size_t i = 0; i < batch.parts.size(); ++i) {
+                if (!flagged(near[fire], batch.sectors[i].sector)) {
+                    seen[i] = 0;
+                }
+            }
+            draw(batch.parts, batch.vertices, batch.indices, batch.frameAt(seconds).picture().handle());
+        }
+    }
+}
+
+void IndoorScene::reachFires(const assets::WorldMesh& mesh, std::span<const FireReach> fires) {
     auto& state = *m_state;
     for (const auto& set : state.reach) {
         for (const auto& part : set) {
             bgfx::destroy(part.indices);
         }
     }
-    state.reach.assign(spheres.size(), {});
-    for (std::size_t s = 0; s < spheres.size(); ++s) {
-        const Vec3 centre(spheres[s]);
-        const float radius = spheres[s].w;
+    state.reach.assign(fires.size(), {});
+    for (std::size_t s = 0; s < fires.size(); ++s) {
+        const Vec3 centre = fires[s].at;
+        const float radius = fires[s].radius;
+        const float sway = fires[s].sway;
         if (radius <= 0.0f) {
             continue;
         }
@@ -894,7 +1097,7 @@ void IndoorScene::reachFires(const assets::WorldMesh& mesh, std::span<const Vec4
                 continue;
             }
             const auto& batch = mesh.batches[gpu.source];
-            std::vector<u32> indices;
+            std::array<std::vector<u32>, kFireShadowSides> seen;
             for (std::size_t t = 0; t + 2 < batch.indices.size(); t += 3) {
                 Vec3 low(std::numeric_limits<float>::max());
                 Vec3 high(std::numeric_limits<float>::lowest());
@@ -903,16 +1106,27 @@ void IndoorScene::reachFires(const assets::WorldMesh& mesh, std::span<const Vec4
                     low = glm::min(low, Vec3(v.x, v.y, v.z));
                     high = glm::max(high, Vec3(v.x, v.y, v.z));
                 }
-                if (glm::length(glm::clamp(centre, low, high) - centre) <= radius) {
-                    indices.insert(indices.end(), batch.indices.begin() + static_cast<std::ptrdiff_t>(t),
-                                   batch.indices.begin() + static_cast<std::ptrdiff_t>(t + 3));
+                // From wherever the flame may sway to.
+                const u8 sides = fireShadowSides(low - centre - sway, high - centre + sway, radius);
+                for (std::size_t side = 0; side < kFireShadowSides; ++side) {
+                    for (std::size_t k = 0; ((sides >> side) & 1u) != 0 && k < 3; ++k) {
+                        seen[side].push_back(batch.indices[t + k]);
+                    }
                 }
             }
+            State::Reach part{.batch = b};
+            std::vector<u32> indices;
+            for (std::size_t side = 0; side < kFireShadowSides; ++side) {
+                part.runs[side] = {.first = static_cast<u32>(indices.size()),
+                                   .count = static_cast<u32>(seen[side].size())};
+                if (!seen[side].empty()) {
+                    part.sides = static_cast<u8>(part.sides | (1u << side));
+                }
+                indices.insert(indices.end(), seen[side].begin(), seen[side].end());
+            }
             if (!indices.empty()) {
-                const auto* memory =
-                    bgfx::copy(indices.data(), static_cast<u32>(indices.size() * sizeof(u32)));
-                state.reach[s].push_back(
-                    {.batch = b, .indices = bgfx::createIndexBuffer(memory, BGFX_BUFFER_INDEX32)});
+                part.indices = indexBuffer(indices);
+                state.reach[s].push_back(part);
             }
         }
     }
@@ -923,11 +1137,28 @@ bool IndoorScene::reachesFires() const {
     return m_state->reached;
 }
 
+void IndoorScene::gatherFireReach(const FireShadows& shadows, double seconds,
+                                  std::span<const std::size_t> reach, bool modern,
+                                  std::span<FireCasters> casters) const {
+    const auto& state = *m_state;
+    for (std::size_t fire = 0; fire < std::min({shadows.count(), reach.size(), casters.size()}); ++fire) {
+        if (reach[fire] >= state.reach.size()) {
+            continue;
+        }
+        for (const auto& part : state.reach[reach[fire]]) {
+            const auto& batch = state.batches[part.batch];
+            if (!batch.modernOnly || modern) {
+                casters[fire].add(part.sides, batch.stamp(seconds));
+            }
+        }
+    }
+}
+
 void IndoorScene::drawFireReach(const FireShadows& shadows, double seconds,
                                 std::span<const std::size_t> reach, bool modern) const {
     const auto& state = *m_state;
     for (std::size_t fire = 0; fire < std::min(shadows.count(), reach.size()); ++fire) {
-        if (reach[fire] >= state.reach.size()) {
+        if (reach[fire] >= state.reach.size() || !anyDue(shadows, fire)) {
             continue;
         }
         for (const auto& part : state.reach[reach[fire]]) {
@@ -937,8 +1168,12 @@ void IndoorScene::drawFireReach(const FireShadows& shadows, double seconds,
             }
             const Texture& texture = batch.frameAt(seconds).picture();
             for (std::size_t side = 0; side < kFireShadowSides; ++side) {
+                const auto& run = part.runs[side];
+                if (run.count == 0 || !shadows.due(fire, side)) {
+                    continue;
+                }
                 bgfx::setVertexBuffer(0, batch.vertices);
-                bgfx::setIndexBuffer(part.indices);
+                bgfx::setIndexBuffer(part.indices, run.first, run.count);
                 shadows.submit(fire, side, texture.handle());
             }
         }

@@ -1106,21 +1106,24 @@ struct Interior {
             }
         }
         plane("#room-window", {x + sign * reveal, y, 191}, n, 2 * pane, 134, 0, true);
+        // A chapel's windows are dressed in the stone of its vault.
+        const bool dressed = style == RoomStyle::Vault;
+        const auto frame = dressed ? "#room-vault" : "#room-beam";
         const auto beam = [&](float left, float right, float low, float high, float depth, float offset = 0) {
             const auto back = x + sign * (offset - 1);
             const auto front = x + sign * (offset - depth);
-            timber({std::min(back, front), y + left, low}, {std::max(back, front), y + right, high});
+            timber({std::min(back, front), y + left, low}, {std::max(back, front), y + right, high}, frame);
         };
         beam(-kSillHalfWidth, kSillHalfWidth, kSill, 125, 16);
         beam(-kSillHalfWidth, kSillHalfWidth, 258, 269, 11);
         for (float offset : {-72.f, 72.f})
             beam(offset - 5, offset + 5, 125, 258, 9);
-        // Keep the Court mullion and transom against their painted and
-        // frosted seals. The outer frame stays on the room side of the reveal.
-        const float inset = style == RoomStyle::Court ? reveal : 0.f;
-        const float reach = inset > 0 ? pane : 67.f;
-        beam(-3, 3, inset > 0 ? 124.f : 125.f, 258, 7, inset);
-        beam(-reach, reach, 210, 216, 6, inset);
+        // Keep the mullion and the transom against the glass, where their
+        // painted and frosted seals are, or they would stand before it as a
+        // second window. The outer frame stays on the room side of the reveal.
+        const float reach = reveal > 0 ? pane : 67.f;
+        beam(-3, 3, reveal > 0 ? 124.f : 125.f, 258, 7, reveal);
+        beam(-reach, reach, 210, 216, 6, reveal);
     }
 
     void bay(float x, float from, float to, float length, bool glazed) {
