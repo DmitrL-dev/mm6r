@@ -5,6 +5,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <ostream>
 #include <string>
 #include <vector>
@@ -39,6 +40,27 @@ TEST_CASE("boxLeftOf puts a shop's box in the middle left of the panel, smaller 
     CHECK(narrow.position.y + narrow.size.y == doctest::Approx(1080.0f * 0.755f));
 }
 
+TEST_CASE("A story film fits between the house name and the party, including a full-height source") {
+    using mm6r::app::storyFilmRect;
+    for (auto source : {mm6r::IVec2{460, 344}, mm6r::IVec2{640, 480}, mm6r::IVec2{320, 200}}) {
+        for (auto frame : {mm6r::IVec2{640, 480}, mm6r::IVec2{1920, 1080}, mm6r::IVec2{600, 900}}) {
+            const auto shot = storyFilmRect(source, frame);
+            const auto width = static_cast<float>(frame.x);
+            const auto height = static_cast<float>(frame.y);
+            REQUIRE(shot.size.y > 0);
+            CHECK(shot.size.x / shot.size.y ==
+                  doctest::Approx(static_cast<float>(source.x) / static_cast<float>(source.y)));
+            CHECK(2 * shot.position.x + shot.size.x == doctest::Approx(width));
+            CHECK(shot.position.x >= -.01f);
+            CHECK(shot.position.y >= .05f * height - .01f);
+            CHECK(shot.position.y + shot.size.y <= .75f * height + .01f);
+            CHECK(std::max(shot.size.x / width, shot.size.y / (.7f * height)) == doctest::Approx(1.f));
+        }
+    }
+    CHECK(storyFilmRect({0, 480}, {640, 480}).size.x == 0);
+    CHECK(storyFilmRect({640, 480}, {640, 0}).size.y == 0);
+}
+
 TEST_CASE("coverRect fills the frame keeping the proportions, cut at the sides") {
     // A 460x344 interior on a 1920x1080 frame: the width rules.
     const auto wide = coverRect({460, 344}, {1920, 1080});
@@ -69,7 +91,7 @@ TEST_CASE("A house's video sounds with it, round after round, and is silent once
     constexpr float kStep = 0.05f;
     bool silent = false;
     while (screen->rounds() < 3) {
-        REQUIRE(screen->update(kStep).ok());
+        screen->update(kStep);
         mixer->update(kStep);
         silent = silent || mixer->playing() == 0;
     }

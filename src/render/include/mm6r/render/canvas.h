@@ -37,6 +37,10 @@ public:
     // Draws `quads` of `texture` tinted by `rgba` (0xRRGGBBAA: white keeps
     // its colours).
     void draw(const Texture& texture, std::span<const Quad> quads, u32 rgba = 0xFFFFFFFF);
+    // Draws a film's frame, opaque, made larger with its edges and its
+    // letters kept sharper than draw()'s linear filter leaves them. The
+    // alpha of `rgba` lays one frame over another.
+    void film(const Texture& texture, const Quad& quad, u32 rgba = 0xFFFFFFFF);
     // Light on a portrait, in its own axes (right, up, towards the viewer).
     // The picture and its alpha mask stay the same as for draw().
     struct Portrait {

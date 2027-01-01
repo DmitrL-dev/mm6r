@@ -66,6 +66,22 @@ TEST_CASE("Mixer plays a sound once, from the listener or a place, and lets it g
     CHECK(mixer->playing() == 0);
 }
 
+TEST_CASE("Mixer tells how far the sound of a key is, and nothing without one or past its end") {
+    const auto mixer = Mixer::open(true);
+    REQUIRE(mixer != nullptr);
+    constexpr int kKey = 7;
+    CHECK_FALSE(mixer->timeOf(kKey).has_value());
+    REQUIRE(mixer->once(kKey, silence(22050))); // a second
+    REQUIRE(mixer->timeOf(kKey).has_value());
+    CHECK(*mixer->timeOf(kKey) == doctest::Approx(0.0));
+    mixer->update(0.25f);
+    REQUIRE(mixer->timeOf(kKey).has_value());
+    CHECK(*mixer->timeOf(kKey) > 0.2);
+    CHECK(*mixer->timeOf(kKey) < 0.35);
+    mixer->update(1.0f);
+    CHECK_FALSE(mixer->timeOf(kKey).has_value());
+}
+
 TEST_CASE("Mixer plays music from a file over and over, from a time in, paused and stopped") {
     const auto mixer = Mixer::open(true);
     REQUIRE(mixer != nullptr);

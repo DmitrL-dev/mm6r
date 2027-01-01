@@ -78,6 +78,9 @@ public:
     // The volume the sound of `key` is played at now (its own by its
     // kind's); 0 with none.
     [[nodiscard]] float volumeOf(int key) const;
+    // How far into the sound of `key` the mixer is, in seconds; nullopt with
+    // none or once it has ended.
+    [[nodiscard]] std::optional<double> timeOf(int key) const;
     // Lets go of the sounds that have ended; without a device it first
     // mixes `seconds` of them.
     void update(float seconds = 0.0f);

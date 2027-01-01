@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -120,6 +121,16 @@ Cover coverRect(IVec2 image, IVec2 frame) {
             .size = size};
 }
 
+Cover storyFilmRect(IVec2 image, IVec2 frame) {
+    if (image.x <= 0 || image.y <= 0 || frame.x <= 0 || frame.y <= 0)
+        return {};
+    const Vec2 source(image), screen(frame);
+    const float top = screen.y * (kTopRow / kReferenceHeight);
+    const Vec2 room{screen.x, screen.y * kPartyTop - top};
+    const Vec2 size = source * std::min(room.x / source.x, room.y / source.y);
+    return {.position = Vec2(0, top) + (room - size) * .5f, .size = size};
+}
+
 Cover boxLeftOf(Vec2 box, float frameHeight, Vec2 frame, float right, float bottom) {
     if (box.x <= 0.0f || box.y <= 0.0f || frameHeight <= 0.0f) {
         return {};
@@ -132,13 +143,14 @@ Cover boxLeftOf(Vec2 box, float frameHeight, Vec2 frame, float right, float bott
 }
 
 std::unique_ptr<HouseScreen> HouseScreen::open(const assets::AssetCatalog& catalog, std::string_view video,
-                                               std::span<const std::string> portraits, audio::Mixer* mixer) {
+                                               std::span<const std::string> portraits, audio::Mixer* mixer,
+                                               bool once) {
     std::unique_ptr<HouseScreen> screen(new HouseScreen());
+    screen->m_once = once;
     if (!video.empty()) {
         if (const auto bytes = catalog.video(video)) {
             if (auto decoded = assets::SmackerVideo::open(bytes.value())) {
-                screen->m_video.emplace(std::move(decoded).value());
-                screen->m_frame = render::Texture(screen->m_video->frame(), render::Texture::Filter::Linear);
+                screen->m_film.emplace(std::move(decoded).value(), /*loops=*/!once);
                 // The music waits while the video shows (found in the exe:
                 // held at 0x4a640b, let go on at 0x4a5d7f).
                 if (mixer != nullptr) {
@@ -170,37 +182,25 @@ std::unique_ptr<HouseScreen> HouseScreen::open(const assets::AssetCatalog& catal
 HouseScreen::~HouseScreen() {
     if (m_mixer != nullptr) {
         m_mixer->stop(kVideoSound);
-        if (m_video) {
+        if (m_film) {
             m_mixer->pauseMusic(false);
         }
     }
 }
 
-core::Result<void> HouseScreen::update(float seconds) {
-    if (!m_video || m_video->frameSeconds() <= 0.0) {
+void HouseScreen::update(float seconds) {
+    if (!m_film) {
         ++m_rounds;
-        return {};
+        return;
     }
-    m_frameTime += static_cast<double>(seconds);
-    bool changed = false;
-    while (m_frameTime >= m_video->frameSeconds()) {
-        m_frameTime -= m_video->frameSeconds();
-        const bool round = m_video->frameIndex() + 1 >= m_video->frameCount();
-        m_rounds += round ? 1 : 0;
-        if (auto next = m_video->next(); !next) {
-            return next.error();
-        }
-        // Its sound again from the start with it (the user's account of the
-        // original: a training hall's swords heard all the while).
-        if (round && m_mixer != nullptr) {
-            (void)m_mixer->once(kVideoSound, m_sound);
-        }
-        changed = true;
+    const auto heard = m_mixer != nullptr ? m_mixer->timeOf(kVideoSound) : std::nullopt;
+    const int ends = m_film->update(static_cast<double>(seconds), heard);
+    m_rounds += ends;
+    // Its sound again from the start with it (the user's account of the
+    // original: a training hall's swords heard all the while).
+    if (ends > 0 && !m_once && m_mixer != nullptr && !m_film->broken() && m_film->clock().length() > 0.0) {
+        (void)m_mixer->once(kVideoSound, m_sound);
     }
-    if (changed) {
-        m_frame = render::Texture(m_video->frame(), render::Texture::Filter::Linear);
-    }
-    return {};
 }
 
 HouseHit HouseScreen::hit(Vec2 point) const {
@@ -235,11 +235,10 @@ void HouseScreen::draw(render::Canvas& canvas, IVec2 viewport, const assets::Fon
     if (!content.overWorld) {
         canvas.fill({0.0f, 0.0f}, frame, 0x000000FF);
     }
-    if (m_frame.valid() && !content.overWorld) {
-        const auto cover = coverRect(m_frame.size(), viewport);
-        const std::array<render::Canvas::Quad, 1> quad{
-            render::Canvas::Quad{.position = cover.position, .size = cover.size}};
-        canvas.draw(m_frame, quad);
+    if (m_film && !content.overWorld) {
+        const auto place =
+            m_once ? storyFilmRect(m_film->size(), viewport) : coverRect(m_film->size(), viewport);
+        m_film->draw(canvas, place.position, place.size);
     }
     const float shadeRoom = margin * kShadeRoom;
     // A box under lines of text from `top`, `width` wide in the middle of `left` to `left + room`.

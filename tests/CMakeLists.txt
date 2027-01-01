@@ -180,6 +180,7 @@ add_executable(mm6r_tests
     unit/app/test_spell_casts.cpp
     unit/app/test_loading_screen.cpp
     unit/app/test_ending_screens.cpp
+    unit/app/test_film.cpp
     unit/app/test_title_flow.cpp
     unit/rules/test_quick_reference.cpp
     unit/rules/test_notes.cpp

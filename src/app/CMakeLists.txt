@@ -7,6 +7,7 @@ mm6r_add_module(app
         content_hint.cpp
         creation_screen.cpp
         ending_screens.cpp
+        film.cpp
         game_menu.cpp
         controls.cpp
         house_screen.cpp

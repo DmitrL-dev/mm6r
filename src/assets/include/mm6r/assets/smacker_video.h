@@ -37,8 +37,10 @@ public:
     // The current frame in RGBA, opaque.
     [[nodiscard]] const core::Image& frame() const noexcept { return m_image; }
 
-    // Decodes the next frame; after the last, the first again.
-    core::Result<void> next();
+    // Decodes the next frame; after the last, the first again. Each frame is
+    // stored as what changes from the one before, so none can be left out;
+    // without `picture`, for one never shown, `frame` stays as it was.
+    core::Result<void> next(bool picture = true);
 
 private:
     struct Closer {

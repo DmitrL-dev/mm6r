@@ -68,6 +68,8 @@ private:
                   EndingContent content, audio::Mixer* mixer);
     // The video of the flow now; one that cannot be played ends at once.
     void followFlow();
+    // The picture with its texts.
+    void drawCard(render::Canvas& canvas, IVec2 viewport) const;
 
     const assets::AssetCatalog* m_catalog;
     audio::Mixer* m_mixer;
@@ -75,6 +77,7 @@ private:
     EndingContent m_content;
     EndingFlow m_flow;
     std::unique_ptr<Movie> m_movie;
+    float m_reveal = 0.0f; // seconds the picture still comes out of black
     render::Texture m_picture;
     assets::FontAtlas m_font;
     render::Texture m_fontTexture;

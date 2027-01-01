@@ -17,6 +17,9 @@ namespace {
 constexpr Vec2 kScreen(640.0f, 480.0f);
 // The key of the story's sound in the mixer (a movie's is -1).
 constexpr int kStorySound = -2;
+// The title out of the black a video played to its end went into. It takes
+// keys and clicks all the while, and after Escape it is there at once.
+constexpr float kRevealSeconds = 0.3f;
 
 render::Texture pictureOf(const assets::AssetCatalog& catalog, const std::string& name) {
     if (name.empty()) {
@@ -137,9 +140,11 @@ void TitleScreens::followStage() {
         m_playing = stage;
         m_playingVideo = m_flow.video();
         m_movie.reset(); // its sound stopped before the next one's begins
-        m_movie = Movie::open(
-            *m_catalog,
-            stage == TitleFlow::Stage::Intro ? m_layout.intro.at(m_flow.video()) : m_layout.credits, m_mixer);
+        const bool intro = stage == TitleFlow::Stage::Intro;
+        const MovieFades fades{.in = !intro || m_playingVideo == 0,
+                               .out = !intro || m_playingVideo + 1 == m_layout.intro.size()};
+        m_movie = Movie::open(*m_catalog, intro ? m_layout.intro.at(m_playingVideo) : m_layout.credits,
+                              m_mixer, fades);
         if (m_movie) {
             return;
         }
@@ -149,10 +154,12 @@ void TitleScreens::followStage() {
 
 void TitleScreens::update(float seconds) {
     m_seconds += static_cast<double>(seconds);
+    m_reveal = std::max(0.0f, m_reveal - seconds);
     if (m_movie && !m_movie->update(seconds)) {
         m_movie.reset();
         m_flow.videoEnded();
         followStage();
+        m_reveal = m_flow.stage() == TitleFlow::Stage::Title ? kRevealSeconds : 0.0f;
     }
 }
 
@@ -307,6 +314,9 @@ void TitleScreens::draw(render::Canvas& canvas, IVec2 viewport) {
                 static_cast<std::size_t>(hoverFrame(m_seconds, m_layout.hoverStep, m_layout.hoverFrames));
             const auto& lit = m_hover.at(f).at(b);
             drawPicture(canvas, lit, button.position, Vec2(lit.size()));
+        }
+        if (m_reveal > 0.0f) {
+            canvas.fill({0.0f, 0.0f}, frame, blackOver(m_reveal / kRevealSeconds));
         }
         break;
     case TitleFlow::Stage::Segue:

@@ -352,6 +352,18 @@ float Mixer::volumeOf(int key) const {
     return found == m_engine->loops.end() ? 0.0f : ma_sound_get_volume(&found->second->sound);
 }
 
+std::optional<double> Mixer::timeOf(int key) const {
+    const auto found = m_engine->loops.find(key);
+    if (found == m_engine->loops.end() || ma_sound_at_end(&found->second->sound) == MA_TRUE) {
+        return std::nullopt;
+    }
+    float seconds = 0.0f;
+    if (ma_sound_get_cursor_in_seconds(&found->second->sound, &seconds) != MA_SUCCESS) {
+        return std::nullopt;
+    }
+    return seconds;
+}
+
 void Mixer::update(float seconds) {
     if (m_engine->withoutDevice && seconds > 0.0f) {
         auto frames = static_cast<ma_uint64>(seconds * static_cast<float>(kSampleRate));

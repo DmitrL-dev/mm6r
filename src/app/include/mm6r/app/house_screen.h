@@ -1,8 +1,8 @@
 #pragma once
 
+#include "mm6r/app/film.h"
 #include "mm6r/assets/asset_catalog.h"
 #include "mm6r/assets/font_atlas.h"
-#include "mm6r/assets/smacker_video.h"
 #include "mm6r/audio/mixer.h"
 #include "mm6r/core/result.h"
 #include "mm6r/core/types.h"
@@ -26,6 +26,9 @@ struct Cover {
     Vec2 size{0.0f};
 };
 [[nodiscard]] Cover coverRect(IVec2 image, IVec2 frame);
+
+// Keep the entire story film between the house name and the party panel.
+[[nodiscard]] Cover storyFilmRect(IVec2 image, IVec2 frame);
 
 // Where a box of a house or chest (a shelf, a bag, a chest: `box` at a
 // frame `frameHeight` tall, scaled with the frame of `frame` pixels) goes:
@@ -83,17 +86,20 @@ public:
     // the people in the house, two or three in some, empty for one whose
     // portrait is not known. A video or picture that cannot be read is left
     // out. With `mixer` the video's sound goes with it, each round anew.
+    // `once`: a film of the story, which stays at its last frame.
     static std::unique_ptr<HouseScreen> open(const assets::AssetCatalog& catalog, std::string_view video,
                                              std::span<const std::string> portraits,
-                                             audio::Mixer* mixer = nullptr);
+                                             audio::Mixer* mixer = nullptr, bool once = false);
     ~HouseScreen();
     HouseScreen(const HouseScreen&) = delete;
     HouseScreen& operator=(const HouseScreen&) = delete;
 
-    // Plays the video on by `seconds`.
-    core::Result<void> update(float seconds);
+    // Plays the video on by `seconds`. One that cannot be decoded further
+    // stays at its last good frame, and its rounds end at every update.
+    void update(float seconds);
 
-    // How many times the video came to its end; without one at every update.
+    // How many times the video came to its end; without one, or past the end
+    // of one played once, at every update.
     [[nodiscard]] int rounds() const noexcept { return m_rounds; }
 
     // Draws the screen over a frame of `viewport` pixels with `font`
@@ -111,9 +117,8 @@ public:
 private:
     HouseScreen() = default;
 
-    std::optional<assets::SmackerVideo> m_video;
-    render::Texture m_frame;  // the video's current frame
-    double m_frameTime = 0.0; // since the frame was shown
+    std::optional<Film> m_film;
+    bool m_once = false;
     int m_rounds = 0;
     audio::Mixer* m_mixer = nullptr; // of the video's sound
     audio::Wave m_sound;

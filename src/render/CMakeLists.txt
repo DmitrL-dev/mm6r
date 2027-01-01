@@ -42,7 +42,7 @@ if(WIN32)
     target_link_libraries(mm6r_render PRIVATE dxgi)
 endif()
 
-foreach(group dome fire fireshadow gem imgui lacquer outline plasma portrait precipitation shadow sky smoke tube world)
+foreach(group dome film fire fireshadow gem imgui lacquer outline plasma portrait precipitation shadow sky smoke tube world)
     set(shader_dir ${PROJECT_SOURCE_DIR}/shaders/${group})
     mm6r_add_shaders(mm6r_render
         GROUP ${group}

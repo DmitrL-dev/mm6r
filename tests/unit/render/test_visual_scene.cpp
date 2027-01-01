@@ -1,6 +1,7 @@
 #include "mm6r/assets/made_images.h"
 #include "mm6r/assets/outdoor_lighting.h"
 #include "mm6r/core/png.h"
+#include "mm6r/render/canvas.h"
 #include "mm6r/render/outdoor_background.h"
 #include "mm6r/render/renderer.h"
 #include "mm6r/render/shadow_map.h"
@@ -11,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <numbers>
@@ -20,6 +22,7 @@
 
 #include "support/data_path.h"
 #include "support/object_tables.h"
+#include "support/temp_dir.h"
 #include "visual_street.h"
 
 namespace {
@@ -68,6 +71,63 @@ void saveSample(const std::filesystem::path& path, const core::Image& image) {
     out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     out.close();
     REQUIRE(out.good());
+}
+
+// The canvas is composited after captureScene(). Read the actual window
+// to exercise both texture uploads, the resampling kernel and alpha blend.
+void checkFilmFrame(Renderer& renderer, IVec2 viewport) {
+    using render::Canvas;
+    using render::Texture;
+    auto layer = Canvas::create();
+    REQUIRE(layer.ok());
+    auto front = Texture::changing({160, 120}, Texture::Filter::Linear);
+    auto next = Texture::changing({160, 120}, Texture::Filter::Linear);
+    REQUIRE(front.valid());
+    REQUIRE(next.valid());
+    const auto handle = front.handle();
+    core::Image image(160, 120);
+    std::ranges::fill(image.pixels(), core::Rgba8{120, 120, 120, 255});
+    REQUIRE(next.update(image));
+    REQUIRE(front.update(image));
+    for (u32 y = 0; y < image.height(); ++y) {
+        for (u32 x = 0; x < image.width(); ++x) {
+            const u8 shade = x < 80 ? 40 : 200;
+            image.at(x, y) = {shade, shade, shade, 255};
+        }
+    }
+    REQUIRE(front.update(image));
+    CHECK(front.handle() == handle);
+    CHECK_FALSE(front.update(core::Image(160, 119)));
+    const test::TempDir temp;
+    const auto path = temp.path() / "film.png";
+    renderer.beginFrame(0x000000ff);
+    layer.value()->begin(viewport);
+    layer.value()->film(front, {.position = {160, 30}, .size = {640, 480}});
+    layer.value()->film(next, {.position = {160, 30}, .size = {640, 120}}, 0xffffff80);
+    Renderer::captureFrame(path);
+    Renderer::endFrame();
+    for (int i = 0; i < 12 && !Renderer::frameCaptured(); ++i)
+        renderer.clearFrame(0x000000ff);
+    REQUIRE(Renderer::frameCaptured());
+    auto window = assets::readPngFile(path);
+    REQUIRE(window.has_value());
+    REQUIRE(window->width() == 960);
+    REQUIRE(window->height() == 540);
+    const auto expect = [&](u32 x, u32 y, int shade) {
+        CAPTURE(x);
+        CAPTURE(y);
+        CHECK(std::abs(static_cast<int>(window->at(x, y).r) - shade) <= 2);
+    };
+    expect(159, 270, 0);
+    expect(160, 270, 40);
+    expect(799, 270, 200);
+    expect(800, 270, 0);
+    // At 4x magnification the outer two sample centres across the step
+    // lie at 1/8 and 7/8. Linear filtering would give 60 and 180.
+    expect(478, 270, 53);
+    expect(481, 270, 187);
+    expect(240, 90, 80);
+    expect(720, 90, 160);
 }
 
 TEST_CASE("Visual scene: daylight, actors and sea without game files" *
@@ -229,5 +289,6 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
         const std::array people{left, right};
         sample(pair.name, pairView, pair.hour, people);
     }
+    checkFilmFrame(*renderer.value(), viewport);
 }
 } // namespace

@@ -1,5 +1,6 @@
 #include "mm6r/assets/smacker_video.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <smacker.h>
@@ -137,14 +138,16 @@ Result<std::vector<std::byte>> SmackerVideo::sound(std::span<const std::byte> by
     return out;
 }
 
-Result<void> SmackerVideo::next() {
+Result<void> SmackerVideo::next(bool picture) {
     auto* video = static_cast<smk>(m_video.get());
     const char state = m_frame + 1 < m_frameCount ? smk_next(video) : smk_first(video);
     if (state < 0) {
         return makeError("a frame does not decode", "smk_next");
     }
     m_frame = m_frame + 1 < m_frameCount ? m_frame + 1 : 0;
-    decode();
+    if (picture) {
+        decode();
+    }
     return {};
 }
 
@@ -155,13 +158,19 @@ void SmackerVideo::decode() {
     if (m_image.width() != m_width || m_image.height() != m_height) {
         m_image = core::Image(m_width, m_height);
     }
-    for (u32 y = 0; y < m_height; ++y) {
-        const u32 source = m_doubledLines ? y / 2 : y;
-        for (u32 x = 0; x < m_width; ++x) {
-            const std::size_t index = indices[(std::size_t{source} * m_width) + x];
-            const unsigned char* rgb = palette + (index * 3);
-            m_image.at(x, y) = {.r = rgb[0], .g = rgb[1], .b = rgb[2], .a = 255};
+    std::array<core::Rgba8, 256> colours;
+    for (std::size_t i = 0; i < colours.size(); ++i) {
+        const unsigned char* rgb = palette + (i * 3);
+        colours[i] = {.r = rgb[0], .g = rgb[1], .b = rgb[2], .a = 255};
+    }
+    core::Rgba8* out = m_image.pixels().data();
+    for (u32 y = 0; y < m_height; ++y, out += m_width) {
+        if (m_doubledLines && y % 2 == 1) {
+            std::copy_n(out - m_width, m_width, out);
+            continue;
         }
+        const unsigned char* row = indices + (std::size_t{m_doubledLines ? y / 2 : y} * m_width);
+        std::transform(row, row + m_width, out, [&colours](unsigned char index) { return colours[index]; });
     }
 }
 

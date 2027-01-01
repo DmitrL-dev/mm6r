@@ -4759,7 +4759,7 @@ core::Result<void> InGame::stepHarm() {
         react(*one, rules::reactionNamed(m_portraits, "revived"));
     }
     // The death's video first, Guardian Angel or not (read from the exe).
-    m_movie = Movie::open(*m_catalog, m_harm.deathVideo, m_mixer);
+    m_movie = Movie::open(*m_catalog, m_harm.deathVideo, m_mixer, {});
     if (m_movie) {
         playSound(m_harm.deathSound);
     }
@@ -11279,7 +11279,7 @@ core::Result<void> InGame::update(float seconds) {
         if (video.empty() && picture != nullptr) {
             video = picture->video;
         }
-        m_houseScreen = HouseScreen::open(*m_catalog, video, portraits, m_mixer);
+        m_houseScreen = HouseScreen::open(*m_catalog, video, portraits, m_mixer, /*once=*/!filmName.empty());
         m_screenFilm = filmName;
         m_filmRounds.reset();
         m_screenExitAsked = m_world.houseExitAsked();
@@ -11302,9 +11302,7 @@ core::Result<void> InGame::update(float seconds) {
         }
     }
     if (m_houseScreen) {
-        if (auto played = m_houseScreen->update(seconds); !played) {
-            return played.error();
-        }
+        m_houseScreen->update(seconds);
         stepHouseFilm();
     }
     mark("house");
