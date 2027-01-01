@@ -4178,6 +4178,12 @@ void InGame::storeSaves(const core::Image& picture) {
         const auto bytes = game::packSave(std::move(save.files), picture);
         const auto stored = bytes ? game::storeSave(save.file, bytes.value()) : bytes.error();
         if (stored) {
+            // Only a successful manual save changes the slot played. An
+            // autosave can move that same slot from the installation to VirtualStore.
+            if (save.file != m_saves.write("AutoSave.MM6") ||
+                (m_saves.under && m_playedFrom == *m_saves.under / "AutoSave.MM6")) {
+                m_playedFrom = save.file;
+            }
             m_world.logStored(save.file, save.logged, save.logHash); // the log there now, not kept
         }
         if (!stored) {
@@ -4228,10 +4234,6 @@ void InGame::saveAs(const std::filesystem::path& file, const std::string& name) 
         m_message = std::string(m_maps->text().at(static_cast<std::size_t>(m_saveRules.neverText)));
         m_messageSeconds = kMessageSeconds;
         return;
-    }
-    // The player's save, not the autosave: the quick save's from now on.
-    if (!m_world.storyDoomed()) {
-        m_playedFrom = file;
     }
     saveGame(file, name, SavePicture::World);
 }
@@ -4521,7 +4523,7 @@ void InGame::silenceLoops(bool keepWeather) {
     m_decorationLoops.clear();
 }
 
-void InGame::playWorldSounds() {
+void InGame::updateMapMusic() {
     // A map come to plays its track, chosen as the exe chooses it.
     if (m_music != nullptr && !m_world.mapFile().empty() && m_musicLoads != m_world.mapLoads()) {
         m_musicLoads = m_world.mapLoads();
@@ -4535,6 +4537,10 @@ void InGame::playWorldSounds() {
     if (m_music != nullptr) {
         m_music->update(static_cast<int>(m_world.clock().hour()));
     }
+}
+
+void InGame::playWorldSounds() {
+    updateMapMusic();
     // The book opens and closes with its sounds (read from the exe); the
     // spell book, Town Portal's and Lloyd's Beacon's pages open without one.
     if (m_bookOpen != m_soundedBook) {
@@ -4586,11 +4592,24 @@ void InGame::playWorldSounds() {
         constexpr int kFirstDecoration = kFirstDecorationLoop;
         std::set<std::size_t> sounding;
         if (!m_world.paused() && m_world.house() == nullptr) {
+            const bool fountains = m_options.wantsModern() && m_options.models3D && m_options.sprites &&
+                                   m_view && m_shownLoads == m_world.mapLoads();
             for (const auto& decoration : m_world.soundingDecorations()) {
                 if (const auto ambient =
                         m_soundBank != nullptr ? m_soundBank->wave(decoration.id) : nullptr) {
+                    float gain = 1.f;
+                    using Pool = render::MapView::FountainState;
+                    const auto pool = fountains ? m_view->fountain(decoration.decoration) : Pool::None;
+                    // A recall can start the voice one frame before the pool's first
+                    // draw. Start at the predicted level to avoid a full-volume tick.
+                    if (pool == Pool::Confirmed ||
+                        (pool == Pool::Candidate && !m_decorationLoops.contains(decoration.decoration))) {
+                        const float distance = glm::distance(m_camera.position, decoration.at);
+                        const float beyond = std::max(0.f, distance - 384.f) / 768.f;
+                        gain = 1.f / std::sqrt(1.f + beyond * beyond);
+                    }
                     m_mixer->loop(
-                        kFirstDecoration + static_cast<int>(decoration.decoration), ambient, 1.0f,
+                        kFirstDecoration + static_cast<int>(decoration.decoration), ambient, gain,
                         audio::Place{.at = decoration.at, .near = 0.0f, .far = m_soundRules.hearing});
                     sounding.insert(decoration.decoration);
                 }
@@ -9927,7 +9946,12 @@ std::pair<const rules::CharacterItem*, std::size_t> InGame::bagItemPointed() con
 
 void InGame::pick(const Choice& choice) {
     if (choice.enter) {
-        (void)m_world.goThrough();
+        const auto door = m_world.entranceDoor();
+        if (m_world.goThrough() && door && m_visits && m_visits->confirmedDoor(*door)) {
+            // Stop the entrance video now. Keep the panel number until the
+            // usual message handoff on exit or the keeper opens a new panel.
+            m_houseScreen.reset();
+        }
         return;
     }
     if (choice.shopAll) {
@@ -10192,6 +10216,12 @@ bool InGame::handleEvent(const platform::Event& event) {
         } else {
             m_wheelWait = kWheelStepSeconds;
         }
+    }
+    // Text entry accepts repeats, but the global shortcuts still act once per press.
+    if (event.repeat &&
+        (m_controls.keys().fullscreen.pressedBy(event) || m_controls.keys().frameRate.pressedBy(event) ||
+         m_controls.keys().spot.pressedBy(event))) {
+        return true;
     }
     if (m_controls.keys().fullscreen.pressedBy(event)) {
         m_fullscreenAsked = true;
@@ -10714,8 +10744,10 @@ core::Result<void> InGame::update(float seconds) {
     if (m_visits && m_visits->active()) {
         silenceLoops(m_visits->inRoom());
         m_visits->update(seconds);
-        if (m_visits->active())
+        if (m_visits->active()) {
+            updateMapMusic();
             return {};
+        }
         // Restore street exposure or open the keeper's screen before drawing.
         // The room has already advanced the weather for this frame.
         seconds = 0;
@@ -10799,9 +10831,7 @@ core::Result<void> InGame::update(float seconds) {
     }
     // The mouse turns the party at once and tilts the view.
     const Vec2 look = m_controls.takeLook();
-    game::Placement turned = m_world.party();
-    turned.yaw += look.x;
-    m_world.placeParty(turned);
+    m_world.turnParty(look.x);
     m_previous.yaw += look.x;
     // No further up or down than the limit of free look (the user's: sprites
     // seen from high above go flat).
@@ -10841,6 +10871,7 @@ core::Result<void> InGame::update(float seconds) {
                                        characters[m_world.selected()].sex == 0 ? "maleYell" : "femaleYell"));
         }
     }
+    const bool travelling = m_portalTo || m_recallTo || m_journey;
     // Town Portal: the party at the town's fountain, moved on its own map,
     // else the town's map loaded, no time passing (read from the exe).
     if (const auto* town = std::exchange(m_portalTo, nullptr)) {
@@ -10878,7 +10909,7 @@ core::Result<void> InGame::update(float seconds) {
         m_choice = 0;
     }
     // In a house the party stands where it entered: no acting, no walking.
-    const bool inside = m_world.house() != nullptr;
+    bool inside = m_world.house() != nullptr;
     const bool chest = m_world.openedChest() != nullptr;
     const bool sheltered = inside || chest;
     // A chest opened lets the one selected say how an identification or a
@@ -10921,10 +10952,24 @@ core::Result<void> InGame::update(float seconds) {
     // A monster's sprite within reach and nearer than what else is there is
     // clicked by its pixels, as the hint names it: one of the street talks.
     // So is a decoration's, by its depth less its radius (read from the exe).
+    // A castle question appears after the usual pause check above. The
+    // same frame must not run a second input or move the party past it.
+    const bool modernDoors = m_visits && m_options.modernGraphics && m_view &&
+                             m_view->outdoorEnhancements() && !m_world.turnBased();
+    const auto pauseEntrance = [&] {
+        if (const auto* house = m_world.house(); modernDoors && house && m_world.entranceDoor()) {
+            inside = true;
+            m_wasInside = true;
+            m_world.setPaused(game::World::Pause::House, house->type != kTrainingHall);
+        }
+    };
     const bool clicked = m_controls.takeAction();
     const bool triggered = m_controls.takeTrigger();
     const bool repeated = m_controls.takeTriggerRepeat(seconds);
-    if (clicked && !inside) {
+    // Consume presses queued before a window opened or a destination was
+    // picked. They must not act behind the window or at the arrival point.
+    const bool acceptInput = !modernDoors || (!m_world.paused() && !travelling && !m_loadAsked);
+    if (clicked && !inside && acceptInput) {
         const Vec3 direction = pointed();
         const auto world = m_world.pointed(m_camera.position, direction, m_movement.reach);
         const auto sprite = m_view ? m_view->spriteAt(m_camera.position, direction) : std::nullopt;
@@ -10964,6 +11009,7 @@ core::Result<void> InGame::update(float seconds) {
             taken = m_world.act(m_camera.position, direction, m_movement.reach);
             if (m_visits && m_visits->tryDoor(direction, taken))
                 return {};
+            pauseEntrance();
         }
         // With an item in the hand a click that does nothing else throws it
         // towards the pointer (the exe's).
@@ -10983,7 +11029,7 @@ core::Result<void> InGame::update(float seconds) {
     // or the like (the user's design); the rest it does once a press.
     // With an item in the hand too: what an event gives pushes it into a
     // bag, or onto the ground (World::takeInHand, as the exe).
-    if ((triggered || repeated) && !inside) {
+    if ((triggered || repeated) && !inside && acceptInput) {
         const float up = std::tan(m_camera.fieldOfView / 2.0f);
         const Vec3 forward = m_camera.forward();
         const Vec3 right = m_camera.right();
@@ -11013,6 +11059,7 @@ core::Result<void> InGame::update(float seconds) {
             view, m_movement.reach, triggered ? game::World::Nearest::Anything : game::World::Nearest::Lying);
         if (triggered && m_visits && m_visits->tryDoor(forward, used))
             return {};
+        pauseEntrance();
     }
     mark("trigger");
     if (m_controls.takeAttack(seconds) && !inside && !m_world.paused()) {
@@ -11203,7 +11250,7 @@ core::Result<void> InGame::update(float seconds) {
     // (the way out asked at an edge, a door clicked) is drawn in this very
     // frame, not the world without it. What was said in a house stays in
     // it: it goes on leaving.
-    if (m_world.house() == nullptr && m_houseScreen) {
+    if (m_world.house() == nullptr && (m_houseScreen || m_screenHouse != 0)) {
         m_message = std::exchange(m_happened, {});
         m_messageSeconds = std::exchange(m_happenedSeconds, 0.0f);
     }
@@ -11380,6 +11427,12 @@ core::Result<void> InGame::update(float seconds) {
         return group.empty() || spark.seconds >= static_cast<float>(group.front().totalTime) * kSparkUnit;
     });
     mark("messages");
+    // A decoration taken away (a sack) leaves the map.
+    if (m_world.decorationChanges() != m_shownDecorations) {
+        m_view->retypeDecorations(m_world.decorationKinds());
+        m_view->hideDecorations(m_world.goneDecorations());
+        m_shownDecorations = m_world.decorationChanges();
+    }
     playWorldSounds();
     mark("sounds");
     const std::span<const Vec3> vertices =
@@ -11404,12 +11457,6 @@ core::Result<void> InGame::update(float seconds) {
             m_view->refreshIndoor(*map, vertices, shifts);
         }
         m_shownFaces = m_world.faceChanges();
-    }
-    // A decoration taken away (a sack) leaves the map.
-    if (m_world.decorationChanges() != m_shownDecorations) {
-        m_view->retypeDecorations(m_world.decorationKinds());
-        m_view->hideDecorations(m_world.goneDecorations());
-        m_shownDecorations = m_world.decorationChanges();
     }
     mark("changes");
     if (m_world.groundChanges() != m_shownGround || m_world.missileChanges() != m_shownMissiles) {
@@ -11511,7 +11558,10 @@ void InGame::placeCamera() {
     const auto shown = game::interpolate(m_previous, m_world.party(), m_clock.alpha());
     m_camera.position = shown.position + Vec3(0.0f, 0.0f, m_movement.eyeHeight);
     // In flight, not going up or down, the party sways (read from the exe).
+    m_options.flightEye.reset();
     if (m_world.body().flying && !m_flightHeld) {
+        // The view moves, but hovering must not change nearby meshes twice per sway.
+        m_options.flightEye = m_camera.position;
         const std::chrono::duration<double, std::milli> since =
             std::chrono::steady_clock::now() - m_swayClock;
         m_camera.position.z += rules::flySway(m_movement, since.count());
@@ -11774,16 +11824,20 @@ void InGame::draw(IVec2 viewport, IVec2 origin) {
     // Once a frame: drawn again, its sky would cover the sprites drawn first.
     const auto drawMap = [&] {
         std::optional<Vec3> landing, eye;
-        if (m_options.wantsModern() && !m_view->outdoorEnhancements() && m_visits && m_world.outdoor() &&
+        if (m_options.wantsModern() && !m_view->outdoorEnhancements() && m_world.outdoor() &&
             m_shownLoads == m_world.mapLoads()) {
-            landing = m_visits->wagonExit(m_world.party().position);
+            const auto feet = m_world.party().position;
+            if (m_visits)
+                landing = m_visits->wagonExit(feet);
+            if (!landing)
+                landing = game::chimneyLanding(feet, m_view->mesh().chimneys);
             if (landing)
-                eye = Vec3(Vec2(*landing), m_camera.position.z);
+                eye = Vec3(Vec2(*landing), m_camera.position.z + (landing->z - feet.z));
         }
         m_view->draw(m_camera, viewport, m_mapSeconds, m_world.clock().hour(), m_options, eye);
         // A device falling back to the original pass must never leave
         // invisible walls. The departing view above belongs to the old map.
-        m_world.setRoofs(m_view->roofs());
+        m_world.setRoofs(m_view->roofs(), m_view->mesh().chimneys);
         if (landing && m_view->outdoorEnhancements())
             placeParty(*landing, m_world.party().yaw);
         drawWeather(viewport);
@@ -11839,10 +11893,11 @@ void InGame::draw(IVec2 viewport, IVec2 origin) {
                 m_minimap->drawIndoor(*m_canvas, map->geometry, vertices,
                                       m_world.seenOutlines(m_world.mapFile()), party.position, party.yaw,
                                       centre, radius, arrowPixels(kArrowScale, scale), marks,
-                                      buffRules.wizardEyeEvents > 0 && sight >= buffRules.wizardEyeEvents);
+                                      buffRules.wizardEyeEvents > 0 && sight >= buffRules.wizardEyeEvents,
+                                      m_options.modernGraphics);
             } else {
                 m_minimap->draw(*m_canvas, m_world.mapFile(), party.position, party.yaw, centre, radius,
-                                arrowPixels(kArrowScale, scale), marks);
+                                arrowPixels(kArrowScale, scale), marks, m_options.modernGraphics);
             }
         }
         // The clock at the top left, outdoors and in;

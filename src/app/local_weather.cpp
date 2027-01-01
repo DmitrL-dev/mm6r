@@ -69,6 +69,10 @@ std::string LocalWeather::portrait(const InGame& play, std::size_t slot, bool vi
 void LocalWeather::thunder(InGame& play, double elapsed, bool indoors) {
     const auto& air = play.m_options.sky.atmosphere;
     auto* mixer = play.m_mixer;
+    // The indoor takes measure 3.7 dB lower. Give the outdoor take the
+    // shelter at the listener's position from the very first sample.
+    constexpr float kSheltered = .65313f;
+    const float target = std::lerp(kSheltered, 1.f, std::clamp(air.exposure, 0.f, 1.f));
     if (const auto clap = m_echo.update(m_seconds, air)) {
         m_tail = {};
         if (!mixer || mixer->soundVolume() <= 0)
@@ -77,7 +81,8 @@ void LocalWeather::thunder(InGame& play, double elapsed, bool indoors) {
                                              : audio::thunder(clap->variant, indoors);
         // Indoor recordings already include the wall. Keep the same playhead
         // when a strike heard outside follows the party through a doorway.
-        if (mixer->once(StormEcho::kVoice, wave, clap->volume) && !indoors)
+        m_tail.gain = indoors ? 1.f : target;
+        if (mixer->once(StormEcho::kVoice, wave, clap->volume * m_tail.gain) && !indoors)
             m_tail.volume = clap->volume;
         return;
     }
@@ -87,10 +92,7 @@ void LocalWeather::thunder(InGame& play, double elapsed, bool indoors) {
         m_tail = {};
         return;
     }
-    // The indoor takes measure 3.7 dB lower. Reach 95% of the change in
-    // a quarter second, always relative to the original pre-slider level.
-    constexpr float kSheltered = .65313f;
-    const float target = std::lerp(kSheltered, 1.f, std::clamp(air.exposure, 0.f, 1.f));
+    // Reach 95% of a change in a quarter second, relative to the original level.
     if (target == m_tail.gain || mixer->soundVolume() <= 0)
         return;
     m_tail.gain = std::lerp(target, m_tail.gain, static_cast<float>(std::exp(-12 * elapsed)));
@@ -125,6 +127,7 @@ void LocalWeather::update(InGame& play, const rules::WeatherNow& forecast, doubl
     const auto& world = play.m_world;
     const auto& clock = world.clock();
     const auto& pace = clock.pace();
+    m_streetSeconds = seconds;
     seconds += m_roomSeconds;
     const auto daysPerYear = std::max(1, pace.monthsPerYear * pace.daysPerMonth);
     constexpr auto dayTicks = game::GameClock::kTicksPerMinute * game::GameClock::kMinutesPerDay;
@@ -212,7 +215,9 @@ void LocalWeather::atWindow(InGame& play, double elapsed, bool talking) {
     if (!m_prepared || elapsed <= 0)
         return;
     m_roomSeconds += elapsed;
-    m_seconds += elapsed;
+    // Use the same sum as on the first street frame. Accumulating a
+    // second clock can round ahead and look like a rewind on leaving.
+    m_seconds = m_streetSeconds + m_roomSeconds;
     m_sample.seconds = m_seconds;
     m_sample.wet = play.m_wet;
     auto& sky = play.m_options.sky;

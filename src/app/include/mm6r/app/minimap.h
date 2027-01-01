@@ -26,6 +26,14 @@ namespace mm6r::app {
 // (radians, 0 east, counter-clockwise): 1 north-east, 2 north ... 8 east.
 [[nodiscard]] int mapArrow(float yaw) noexcept;
 
+// Copies of the same MAPDIR mask, one step out on each side. The party
+// keeps the original sprite and its pixel-aligned centre in both modes.
+struct MinimapArrow {
+    render::Canvas::Quad face;
+    std::array<render::Canvas::Quad, 4> outline;
+};
+[[nodiscard]] std::optional<MinimapArrow> placeMinimapArrow(IVec2 source, Vec2 centre, float pixel) noexcept;
+
 // How many pixels of a map's picture the minimap shows across at its widest:
 // as many as keep the circle on the picture while the party stands at
 // `edge` (rules::Travel::edge), the farthest it walks from the middle; the
@@ -98,7 +106,8 @@ public:
     // `marks`: Wizard Eye's (game::World::mapMarks), each a dot of the exe's
     // colour over the map.
     void draw(render::Canvas& canvas, std::string_view mapFile, Vec3 position, float yaw, Vec2 centre,
-              float radius, float arrowPixel, std::span<const game::World::MapMark> marks = {});
+              float radius, float arrowPixel, std::span<const game::World::MapMark> marks = {},
+              bool outlineArrow = false);
     // The same indoors (read from the exe, FUN_00437220): over
     // indoorBackground the
     // outlines of `map` the party has seen (`seen`, by outline; none: none),
@@ -109,12 +118,14 @@ public:
     // exe's cyan (Wizard Eye at Master).
     void drawIndoor(render::Canvas& canvas, const data::BlvMap& map, std::span<const Vec3> vertices,
                     const std::vector<bool>* seen, Vec3 position, float yaw, Vec2 centre, float radius,
-                    float arrowPixel, std::span<const game::World::MapMark> marks = {}, bool events = false);
+                    float arrowPixel, std::span<const game::World::MapMark> marks = {}, bool events = false,
+                    bool outlineArrow = false);
 
 private:
     // The cut `m_view` in the circle, the party's arrow, the glass over them.
     void present(render::Canvas& canvas, float yaw, Vec2 centre, float radius, float arrowPixel,
-                 std::span<const game::World::MapMark> marks, Vec3 position, float unitsAcross);
+                 std::span<const game::World::MapMark> marks, Vec3 position, float unitsAcross,
+                 bool outlineArrow);
 
     const assets::AssetCatalog* m_catalog;
     std::string m_map;            // whose picture `m_overview` is

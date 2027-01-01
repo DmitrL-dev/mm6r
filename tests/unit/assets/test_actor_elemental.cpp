@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <map>
 
 namespace {
 using namespace mm6r;
@@ -188,6 +189,36 @@ TEST_CASE("Genies: the deltoids stay joined to the chest through a strike and a 
                 REQUIRE(chestCrossings(actor, y, z, &bones) == 1);
             }
         }
+    }
+}
+
+TEST_CASE("Genies: the chest and deltoids sample the same skin along both front seams") {
+    for (u32 id = 12; id <= 14; ++id) {
+        CAPTURE(id);
+        const auto actor = elemental(id);
+        const auto& mesh = actor.surface;
+        std::map<std::array<float, 3>, std::size_t> seen;
+        std::array<int, 2> joined{};
+        for (std::size_t i = 0; i < actor.skin.size(); ++i) {
+            const auto b = actor.skin[i];
+            const auto p = mesh.positions[i] / actor.rig.height;
+            if (b.first != Spine || b.metalness > 0 || p.x <= 0 || std::abs(p.y) < .06f || p.z < .64f ||
+                p.z > .76f)
+                continue;
+            const auto [it, inserted] = seen.emplace(std::array{p.x, p.y, p.z}, i);
+            if (inserted)
+                continue;
+            const auto k = it->second;
+            CAPTURE(i);
+            REQUIRE(mesh.uvs[i] == mesh.uvs[k]);
+            CHECK(mesh.normals[i] == mesh.normals[k]);
+            CHECK(b.second == actor.skin[k].second);
+            CHECK(b.blend == actor.skin[k].blend);
+            ++joined[p.y > 0];
+        }
+        // Include the collarbone and the crease above the armpit on each side.
+        for (int count : joined)
+            CHECK(count >= 24);
     }
 }
 

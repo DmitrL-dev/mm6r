@@ -368,6 +368,9 @@ public:
                 World::Entrance asked{.house = 0, .move = std::move(to), .event = m_event, .next = 0};
                 if (move->entrance != 0 && m_world->m_maps->houses().find(move->entrance) != nullptr) {
                     asked.house = move->entrance;
+                    if (!asked.move && m_world->m_acting && !m_world->m_actingDecoration &&
+                        m_world->m_actedFace && m_world->m_actedFace->event == m_event)
+                        asked.door = m_world->m_actedFace;
                     m_world->m_entrance = std::move(asked);
                     if (m_world->m_soundRules) {
                         m_world->sayKeeper(move->entrance, m_world->m_soundRules->greeting);
@@ -1031,6 +1034,7 @@ Result<void> World::load(std::string_view file, std::optional<Placement> placeme
     }
     m_arenaFight.reset();
     m_roofs.clear();
+    m_chimneys.clear();
     buildCollider();
     m_snows = false;
     m_scriptCasts.clear();
@@ -1299,8 +1303,18 @@ World::Target World::targetAlong(Vec3 eye, Vec3 direction, float distance, float
                 }
                 const bool clickable = (face.attributes & data::OdmFace::kClickable) != 0 && face.event > 0;
                 const auto event = clickable ? static_cast<u16>(face.event) : u16{0};
-                consider(best, rayPolygon(points, normalOf(face.normal), eye, direction, distance), event, {},
-                         {}, {}, OutdoorFace{m, f, event});
+                const auto depth = rayPolygon(points, normalOf(face.normal), eye, direction, distance);
+                // On outb1 an invisible collision face lies exactly on each tower door.
+                // Break only that tie. A nearer wall or a prior click target still wins.
+                if (depth && best && *depth == best->distance && best->face && !best->event && clickable &&
+                    !face.invisible() && !face.untouchable()) {
+                    const auto& cover = geometry.models[best->face->model].faces[best->face->face];
+                    if (cover.invisible() &&
+                        glm::cross(normalOf(cover.normal), normalOf(face.normal)) == Vec3(0.0f) &&
+                        houseOfEvent(event) && mapOfEvent(event).empty())
+                        best.reset();
+                }
+                consider(best, depth, event, {}, {}, {}, OutdoorFace{m, f, event});
             }
         }
         // Solid additions (including wagons) stop the ray. Test them after the
@@ -5998,11 +6012,42 @@ bool World::refillDue(const std::string& file) const {
                                               today - refilled->second >= static_cast<std::uint64_t>(*days));
 }
 
-void World::setRoofs(std::span<const std::array<Vec3, 3>> roofs) {
-    if (!outdoor() || std::ranges::equal(m_roofs, roofs))
+std::optional<Vec3> chimneyLanding(Vec3 feet, std::span<const core::RoofChimney> chimneys) {
+    for (const auto& c : chimneys) {
+        const auto d = feet - c.foot;
+        const float x = glm::dot(d, c.downhill);
+        // The original 1:2 pitch, allowing for rounded save coordinates.
+        if (d.z < -.5f * x - 1 || d.z >= c.cap.x)
+            continue;
+        const auto across = Vec3(-c.downhill.y, c.downhill.x, 0);
+        const float y = glm::dot(d, across);
+        const float taper = std::max(0.f, (d.z - c.shoulder.x) / (c.cap.x - c.shoulder.x));
+        if (std::max(std::abs(x), std::abs(y)) >= std::lerp(c.shoulder.y, c.cap.y, taper))
+            continue;
+        // Keep the same horizontal position where the narrower cap supports it.
+        const float edge = c.cap.y - 1;
+        return c.foot + c.downhill * std::clamp(x, -edge, edge) + across * std::clamp(y, -edge, edge) +
+               Vec3(0, 0, c.cap.x);
+    }
+    return std::nullopt;
+}
+
+void World::placeParty(Placement placement) noexcept {
+    if (const auto landing = chimneyLanding(placement.position, m_chimneys))
+        placement.position = *landing;
+    m_body.placement = placement;
+}
+
+void World::setRoofs(std::span<const std::array<Vec3, 3>> roofs,
+                     std::span<const core::RoofChimney> chimneys) {
+    if (roofs.empty())
+        chimneys = {};
+    if (!outdoor() || (std::ranges::equal(m_roofs, roofs) && std::ranges::equal(m_chimneys, chimneys)))
         return;
     m_roofs.assign(roofs.begin(), roofs.end());
+    m_chimneys.assign(chimneys.begin(), chimneys.end());
     buildCollider();
+    placeParty(m_body.placement);
 }
 
 void World::buildCollider() {
@@ -6336,7 +6381,8 @@ void World::speak(std::uint32_t npc) {
 
 Result<void> World::moveParty(const Move& move) {
     if (move.map.empty()) {
-        m_body = PartyBody{.placement = move.placement};
+        m_body = {};
+        placeParty(move.placement);
         m_house.reset();
         return {};
     }

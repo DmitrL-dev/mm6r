@@ -142,7 +142,12 @@ vec4 seaWaves(vec2 at, vec2 dx, vec2 dy, vec2 down, float river)
 		// Remove the atlas's preferred axis and restore the stronger
 		// along-wind slope. Its unresolved variance stays in wind space.
 		vec2 slope = waves.xy * vec2(0.89, 1.15);
-		waves.xy = 0.84 * slope + 0.30 * wind * dot(slope, wind);
+		// Opposing winds can cancel. Fade to the average over all
+		// bearings before windWay falls back to an arbitrary axis.
+		float steer = smoothstep(0.001, 0.02, length(u_water.zw));
+		vec2 directed = 0.84 * slope + 0.30 * wind * dot(slope, wind);
+		waves.xy = mix(0.99 * slope, directed, steer);
+		waves.zw = mix(vec2_splat(0.5 * (waves.z + waves.w)), waves.zw, steer);
 		return waves;
 	}
 	return vec4(wind * waves.x + side * waves.y, waves.zw);
@@ -172,12 +177,14 @@ vec3 waterSky(vec3 ray, vec2 origin)
 	float clear = 1.0 - smoothstep(0.54, 0.97, cover);
 	if (day > 0.0 && cover > 0.0)
 	{
-		vec2 at = origin + ray.xy * (u_skyPlane.x / max(ray.z, 0.08));
+		vec2 at = origin + ray.xy * cloudRange(ray.z, 0.08, true);
 		vec2 p = at * u_skyPlane.y + u_skyPlane.zw + vec2(0.0, u_clouds.w * 0.002);
 		float edge = cloudThreshold();
-		float cloud = smoothstep(edge - 0.12, edge + 0.23, fbm(p, 2));
+		vec2 relief = cloudRelief(p, sun, u_moon.xyz);
+		float cloud = smoothstep(edge - 0.12, edge + 0.23, relief.x / 0.75);
 		float visible = smoothstep(0.08, 0.38, ray.z) * smoothstep(0.0, 0.14, cover);
-		vec3 light = sunColour(sun.z) * mix(0.83, 0.44, cover * cover);
+		float lightness = mix(0.83, 0.44, cover * cover) - 0.07 * u_atmosphere.x;
+		vec3 light = sunColour(sun.z) * (lightness * (1.0 + 0.42 * relief.y));
 		sky = mix(sky, light, cloud * visible * day * 0.75);
 	}
 	if (day < 1.0)

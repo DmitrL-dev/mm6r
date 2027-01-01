@@ -28,6 +28,7 @@ TANN = {
     "last_post": ("washer", "wet", {"buckle": "@neighbours.luck_keep"}),
     "thaw": ("pilot", "cold", {"halves": "@neighbours.luck_half", "pockets": "@neighbours.luck_none"}),
 }
+POSE_PROPS = {"turned_cuffs": "coat", "frost_hook": "lantern"}
 MAPS = {f"out{x}{y}.odm" for x in "abcde" for y in "123"}
 WEATHER = {"rain", "snow", "fog", "dust", "thunder", "aurora", "rainbow", "eclipse", "dawn", "nightsky"}
 FOLEY = {"dip", "wet_coins", "dry_coins", "jar_rain", "breath", "lid", "brass_tap",
@@ -173,7 +174,7 @@ def validate(story):
                 path = f"{pid}.clue.appearance.{i}"
                 phase = change["phase"]
                 require(re.fullmatch(r"[a-z][a-z0-9_]{0,47}", phase) and phase not in phases
-                        and phase != "turned_cuffs",
+                        and phase not in POSE_PROPS,
                         f"{path} invalid or duplicate phase")
                 phases.add(phase)
                 when = names(change, "when", path)
@@ -207,8 +208,8 @@ def validate(story):
                 require("when" not in node and isinstance(node["foley"], str) and node["foley"] in FOLEY,
                         f"{path} invalid action sound")
             if "pose" in node:
-                require(pid.endswith(".clue") and "when" not in node and place["prop"] == "coat"
-                        and node["pose"] == "turned_cuffs", f"{path} invalid temporary clue pose")
+                require(pid.endswith(".clue") and "when" not in node and isinstance(node["pose"], str)
+                        and POSE_PROPS.get(node["pose"]) == place["prop"], f"{path} invalid temporary clue pose")
             if "look" in node:
                 require(node["look"] in {"player", "clue", "away", "counter"}, f"{path} invalid look")
                 if node["look"] == "clue":

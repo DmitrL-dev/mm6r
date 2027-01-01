@@ -122,8 +122,8 @@
             "id": "lamp",
             "when": [],
             "text": {
-              "en": "The pilot lamp burns without a sound. A thin skin of ice is creeping up the wick. The handle casts a pale, luminous hook on the wall.",
-              "ru": "Лоцманский фонарь горит беззвучно. По фитилю ползёт корочка льда. На стене вместо тени ручки бледный светящийся крюк."
+              "en": "A little flame flickers behind the glass. The closer you hold your hand, the colder your fingers get.",
+              "ru": "За стеклом пляшет огонёк. Чем ближе к нему ладонь, тем сильнее мёрзнут пальцы."
             },
             "choices": [
               {
@@ -147,11 +147,12 @@
           },
           {
             "id": "move",
+            "pose": "frost_hook",
             "foley": "hinge",
             "look": "clue",
             "text": {
-              "en": "The hook on the wall moves before the lamp does. A stripe of frost follows the hook across the boards.",
-              "ru": "Крюк на стене двигается раньше фонаря. На досках за ним остаётся полоса изморози."
+              "en": "Before the lamp even moves, the handle’s shadow slips up the post, a pale hook trailing frost.",
+              "ru": "Фонарь ещё не сдвинулся, а тень от ручки уже взбежала по стойке. Бледный крюк, за ним дорожка инея."
             },
             "choices": [
               {
@@ -231,6 +232,11 @@
           "text": {"en": "Naturally. Someone has to steer this wagon. It's been taking on children through every window all morning.", "ru": "Естественно. Кто-то же должен этим фургоном править. С утра детей через все окна набираем."}
         },
         {
+          "id": "beacon",
+          "when": ["joined"],
+          "text": {"en": "Nel’s beacon is ready. Both islands used to shout “Us first!” before I’d even rounded the bend. Now they’re quiet. Waiting for your signal.", "ru": "Маяк у Нель готов. Я, бывало, ещё за поворотом, а с обоих островов уже кричат «Нас первых!» Сейчас молчат. Вашего сигнала ждут."}
+        },
+        {
           "id": "remember",
           "when": ["pilot"],
           "text": {"en": "Two islands, two feuding crews, a single strip of ice. Nel needs my bearing, the north key from Ors and the south lamp from Ivna. Take all three to the fork. By land. No boat can get there now.", "ru": "Два острова, на них давние враги, а полоса льда одна. Нель на развилке нужны мой расчёт, северный ключ Орса и южный фонарь Ивны. Соберёте всё, идите к ней посуху. На лодке туда уже не попасть."},
@@ -275,7 +281,7 @@
           "when": ["@neighbours.luck_half"],
           "text": {"en": "You tell Runa how Tann split a feather. “Here's how I share out water. Equal shares, mind.” She holds out both hands. Water drips from her left palm. Her right is dry. “Which hand did I put in the fire?”", "ru": "Вы рассказываете Руне, как Танн поделил пёрышко. «А я вот как воду делю. Поровну, заметьте». Она протягивает обе ладони. С левой капает вода. Правая сухая. «Какую руку я сунула в огонь?»"},
           "weather": {
-            "rain": {"en": "Half the roof for you, half for me. Guess whose side the rain runs off.", "ru": "Вам полкрыши, мне полкрыши. Угадайте, на чью сторону вода стекает."},
+            "rain": {"en": "Half a roof each. Guess who gets the rain.", "ru": "Вам полкрыши, мне полкрыши. Угадайте, на чью сторону вода стекает."},
             "thunder": {"en": "I’ll take the thunder. You get the echo. Shake on it?", "ru": "Мне гром, вам эхо. По рукам?"}
           },
           "choices": [
@@ -292,7 +298,7 @@
           "text": {"en": "“So Tann put both hands in his pockets? I'd have to hang my trousers out to dry.” Runa holds out both hands. Water drips from her left palm. Her right is dry. “Which hand did I put in the fire?”", "ru": "«Танн, говорите, обе руки в карманы спрятал? Мне бы потом штаны сушить пришлось». Руна протягивает ладони. С левой капает вода. Правая сухая. «Какую руку я сунула в огонь?»"},
           "weather": {
             "rain": {"en": "Rain got into my charts. There’s a new channel all the way down my sleeve.", "ru": "Дождь размыл мне карты. Теперь по рукаву идёт новая протока."},
-            "thunder": {"en": "One more clap and I'll have to cover my ears. That'll be one wet ear.", "ru": "Ещё раз громыхнёт — зажму уши руками. Одно потом придётся вытирать."}
+            "thunder": {"en": "I’d rather listen to the thunder. If I cover my ears I’ll have to dry one.", "ru": "Лучше уж гром послушаю. Зажму уши — одно потом вытирать придётся."}
           },
           "choices": [
             {"say": {"en": "The wet one.", "ru": "Мокрую."}, "next": "wet"},

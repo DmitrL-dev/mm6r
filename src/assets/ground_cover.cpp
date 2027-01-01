@@ -6,7 +6,9 @@
 #include <glm/geometric.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <string_view>
 
 namespace mm6r::assets {
 namespace {
@@ -55,7 +57,55 @@ float elevation(Vec4 z, float u, float v) {
     return u >= v ? (1 - u) * z.x + (u - v) * z.y + v * z.z : (1 - v) * z.x + (v - u) * z.w + u * z.z;
 }
 
-void tuft(ModelPart& out, Scatter& random, Vec3 root, Vec4 z, Vec2 uv, float margin) {
+// Join two pairs of vertices, sharing the entire cross section at the bend.
+void band(ModelPart& out, u32 a, u32 b) {
+    out.indices.insert(out.indices.end(), {a, a + 1, b, a + 1, b + 1, b});
+}
+
+void shoot(ModelPart& out, Vec3 p, Vec3 normal, Vec2 uv) {
+    out.positions.push_back(p);
+    out.normals.push_back(glm::normalize(normal));
+    out.uvs.push_back(uv);
+}
+
+// A V section keeps the stem visible even from the edge of either face.
+// Five blades pay for the folded stalk (8 triangles), throat (3) and ear (4).
+void seedHead(ModelPart& out, Vec3 root, float angle, float age, float vigour) {
+    const Vec2 lean(std::cos(angle), std::sin(angle)), side(-lean.y, lean.x);
+    const float height = 27 + 4 * age + 2 * vigour;
+    const float neck = 3 + 2 * age;
+    const float drop = 2.3f + 4 * (1 - vigour) + 1.6f * age;
+    const auto n = static_cast<u32>(out.positions.size());
+    const auto stem = [&](float d, float h, float radius, Vec2 uv) {
+        for (float s : {-1.f, 0.f, 1.f}) {
+            const auto offset = side * s - lean * (1.4f * (1 - s * s));
+            shoot(out, root + Vec3(lean * d + offset * radius, h), Vec3(offset * .32f, 1), uv);
+        }
+    };
+    stem(0, -1.25f, .33f, {.29f, .75f});
+    stem(.22f * neck, height - 6.25f, .28f, {.22f, .33f});
+    stem(.65f * neck, height - 1.74f, .30f, {.255f, .25f});
+    for (u32 i : {n, n + 1, n + 3, n + 4})
+        band(out, i, i + 3);
+
+    // Keep the fold up to the shoulder. Beyond it the ribbon rolls over
+    // the crest and descends with the same wind exposure as the throat.
+    const auto ear = [&](float d, float h, float width, float roll, float u) {
+        const auto centre = root + Vec3(lean * (neck + d), height + h);
+        const auto axis = glm::normalize(Vec3(side * .93f + lean * roll, .72f));
+        for (float s : {-1.f, 1.f})
+            shoot(out, centre + axis * (width * s), Vec3(lean * (.62f * roll) + side * (.23f * s), 1),
+                  {u, .25f});
+    };
+    ear(.83f, 0, .40f, -.19f, .405f);
+    ear(4, -.21f * drop, .50f, .41f, .495f);
+    ear(6 + 2.4f * vigour, -drop, .038f, .72f, .37f);
+    out.indices.insert(out.indices.end(), {n + 6, n + 7, n + 9, n + 7, n + 10, n + 9, n + 7, n + 8, n + 10});
+    band(out, n + 9, n + 11);
+    band(out, n + 11, n + 13);
+}
+
+void tuft(ModelPart& out, Scatter& random, Vec3 root, Vec4 z, Vec2 uv, float margin, bool meadow) {
     float angle = random.next() * 6.283185f;
     const float age = random.next();
     // Broad leaves grow in colonies. This field crosses cell boundaries;
@@ -64,11 +114,32 @@ void tuft(ModelPart& out, Scatter& random, Vec3 root, Vec4 z, Vec2 uv, float mar
                          .24f * std::sin(root.y * .029f - root.x * .024f);
     const bool rosette = vigour > .48f && age < .31f;
     const float size = (.60f + .46f * vigour) * (.24f + .76f * margin * margin);
-    const int leaves = rosette ? 5 : 3 + static_cast<int>(4.9f * margin * (.42f + .58f * vigour));
+    int leaves = rosette ? 5 : 3 + static_cast<int>(4.9f * margin * (.42f + .58f * vigour));
     const auto at = [&](Vec2 delta, float lift) {
         const float h = elevation(z, uv.x + delta.x / kSize, uv.y - delta.y / kSize);
         return Vec3(root.x + delta.x, root.y + delta.y, h + lift);
     };
+    // A slower wave selects small colonies inside the lushest swaths.
+    // Keep even a fully bent head inside its own cell at a missing neighbour.
+    if (meadow && age > .55f && margin > .97f && std::min({uv.x, uv.y, 1 - uv.x, 1 - uv.y}) * kSize > 32 &&
+        vigour > .72f + .18f * std::sin(root.x * .013f + root.y * .009f)) {
+        seedHead(out, root, angle, age, vigour);
+        leaves -= 5;
+    }
+    // On open meadow, trade five flat blades for three longer arcs, or
+    // five cupped leaves for four. Only the buried root is a single vertex.
+    const auto foot = static_cast<u32>(out.positions.size());
+    int arches = 0;
+    if (meadow && margin >= .10f) {
+        if (rosette) {
+            leaves = 4;
+            arches = 4;
+        } else if (leaves >= 5) {
+            leaves -= 2;
+            arches = 3;
+        }
+        shoot(out, at(Vec2(0), -1), Vec3(0, 0, 1), {.32f, .75f});
+    }
     for (int i = 0; i < 7; ++i) {
         // Preserve the scatter sequence even at a clipped verge.
         const float turn = random.next(), reach = random.next(), length = random.next(), tint = random.next();
@@ -78,6 +149,32 @@ void tuft(ModelPart& out, Scatter& random, Vec3 root, Vec4 z, Vec2 uv, float mar
         const Vec2 lean(std::cos(angle), std::sin(angle)), wide(-lean.y, lean.x);
         const float u = .125f + .25f * (.57f * (1 - vigour) + .43f * tint);
         const auto n = static_cast<u32>(out.positions.size());
+        if (meadow) {
+            const bool arch = i < arches;
+            const float h = rosette ? (5 + 5 * length) * size
+                                    : (9 + age * 16) * size * (.64f + .43f * length) * (arch ? 1 : .73f);
+            const float distance = (rosette ? 8 + 6 * reach : 4 + 8 * reach) * margin;
+            const float width = (rosette ? .97f + .54f * length : .69f + .45f * length) * margin;
+            const float wind = rosette ? .36f : .50f - .24f * std::max(0.f, .84f - size);
+            const auto pair = [&](float along, float lift, float radius, float tilt, float exposure) {
+                const auto centre =
+                    lean * (distance * along) + wide * ((turn - .5f) * along * along * margin);
+                for (float s : {-1.f, 1.f}) {
+                    const auto p = centre + wide * (radius * width * s);
+                    shoot(out, at(p, h * lift), Vec3(lean * tilt + wide * (.24f * s), 1),
+                          {u, .75f - wind * exposure});
+                }
+            };
+            if (arch)
+                pair(.18f, .53f, .76f, -.63f, .38f);
+            pair(arch ? .54f : .31f, arch ? .84f : .68f, arch ? 1.f : .74f, -.18f, arch ? .80f : .57f);
+            pair(1, rosette ? .92f - .29f * reach : 1.00f - .16f * reach, .045f, .40f, 1);
+            out.indices.insert(out.indices.end(), {foot, n + 1, n});
+            band(out, n, n + 2);
+            if (arch)
+                band(out, n + 2, n + 4);
+            continue;
+        }
         if (rosette) {
             // A cupped leaf with a lifted rib. Keep its tip low and less
             // exposed to the wind than the tops of the narrow blades.
@@ -160,11 +257,46 @@ void pebble(ModelPart& out, Scatter& random, Vec3 root, Vec4 z, float diagonal) 
 
 } // namespace
 
+MeadowCells::MeadowCells(const data::OdmMap& map, std::span<const data::TileDesc> tiles) {
+    for (std::size_t i = 0; i < std::min({m_open.size(), map.tiles.size(), map.attributes.size()}); ++i) {
+        const auto index = data::terrainTileIndex(map, map.tiles[i]);
+        if (index >= tiles.size() || map.attributes[i] != 0)
+            continue;
+        const auto& tile = tiles[index];
+        // Plain grass is set 0, tropical grass set 8. Road set 25 also
+        // names troptyl, and must stay clear even with identical pixels.
+        m_open[i] = !tile.attributes && (tile.tileSet == 0 || tile.tileSet == 8);
+    }
+    // A model may lay a floor or a pond over otherwise green terrain.
+    constexpr int side = data::kOdmCells;
+    for (const auto& model : map.models) {
+        int west = side, east = -1, north = side, south = -1;
+        for (const auto& p : model.vertices) {
+            const auto xy = GroundCover::cell(Vec3(p[0], p[1], 0));
+            const int col = side / 2 + xy.x, row = side / 2 - 1 - xy.y;
+            west = std::min(west, col);
+            east = std::max(east, col);
+            north = std::min(north, row);
+            south = std::max(south, row);
+        }
+        for (int r = std::max(0, north); r <= std::min(side - 1, south); ++r)
+            for (int c = std::max(0, west); c <= std::min(side - 1, east); ++c)
+                m_open.reset(static_cast<std::size_t>(r * side + c));
+    }
+}
+
+bool MeadowCells::contains(IVec2 cell) const {
+    constexpr int side = data::kOdmCells;
+    const int col = side / 2 + cell.x, row = side / 2 - 1 - cell.y;
+    return col >= 0 && row >= 0 && col < side - 1 && row < side - 1 &&
+           m_open.test(static_cast<std::size_t>(row * side + col));
+}
+
 IVec2 GroundCover::cell(Vec3 eye) {
     return {static_cast<int>(std::floor(eye.x / kSize)), static_cast<int>(std::floor(eye.y / kSize))};
 }
 
-void GroundCover::add(const MeshBatch& batch, const core::Image& tile) {
+void GroundCover::add(const MeshBatch& batch, const core::Image& tile, const MeadowCells* meadow) {
     if (!batch.terrain || batch.water || batch.colorKey || tile.empty()) {
         return;
     }
@@ -188,15 +320,29 @@ void GroundCover::add(const MeshBatch& batch, const core::Image& tile) {
             }
         }
     }
+    // The full picture matters: a painted track or puddle may fall
+    // between the centres of the 16 by 16 sample.
+    const auto named = [&](std::string_view key) {
+        return std::ranges::equal(batch.texture, key,
+                                  [](unsigned char c, char k) { return std::tolower(c) == k; });
+    };
+    const bool grassland =
+        meadow && batch.animation.empty() && (named("grastyl") || named("troptyl")) && tile.width() == 128 &&
+        tile.height() == 128 &&
+        std::ranges::all_of(tile.pixels(), [](auto p) { return p.a == 255 && p.g >= p.r && p.g > p.b + 10; });
     const auto& vertices = batch.vertices;
     for (std::size_t i = 0; i + 3 < vertices.size(); i += 4) {
         const auto& sw = vertices[i + 3];
         const Vec4 z(vertices[i].z, vertices[i + 1].z, vertices[i + 2].z, sw.z);
-        if (std::max({z.x, z.y, z.z, z.w}) - std::min({z.x, z.y, z.z, z.w}) > 0.5f * kSize) {
+        const float rise = std::max({z.x, z.y, z.z, z.w}) - std::min({z.x, z.y, z.z, z.w});
+        if (rise > 0.5f * kSize) {
             continue;
         }
         const auto xy = cell({sw.x, sw.y, 0});
-        m_cells[{xy.x, xy.y}] = {z, m_samples.size() - 1};
+        // The shader sinks the last ring by 40 units. Allow for the
+        // slope beneath the wind-blown tip of a 34.25-unit stem.
+        const bool open = grassland && rise <= .125f * kSize && meadow->contains(xy);
+        m_cells[{xy.x, xy.y}] = {z, m_samples.size() - 1, open};
     }
 }
 
@@ -256,7 +402,7 @@ ModelPart GroundCover::patch(IVec2 xy) const {
         if (green(c)) {
             grass += Vec3(c.r, c.g, c.b);
             ++plants;
-            tuft(out, random, at, z, {u, v}, margin(u, v));
+            tuft(out, random, at, z, {u, v}, margin(u, v), tile.meadow);
         } else if (dirt(c)) {
             ground += Vec3(c.r, c.g, c.b);
             ++samples;
@@ -267,6 +413,10 @@ ModelPart GroundCover::patch(IVec2 xy) const {
     if (!out.indices.empty()) {
         out.picture = palette(ground / static_cast<float>(std::max(samples, 1)),
                               grass / static_cast<float>(std::max(plants, 1)));
+        // No stones on pure grass. Blend straw with the green tip colour
+        // across their shared texel boundary, still below the wind cutoff.
+        if (tile.meadow)
+            out.picture.at(2, 0) = {179, 149, 82, 255};
     }
     return out;
 }

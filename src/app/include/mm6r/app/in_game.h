@@ -1361,6 +1361,8 @@ private:
     void reactFace(std::size_t character, int expression);
     // Plays sound `id` (dsounds.bin): flat, or heard from `at` in the world.
     void playSound(std::uint32_t id, std::optional<Vec3> at = std::nullopt, float pitch = 1.0f);
+    // Map music continues while a visit holds the world clock still.
+    void updateMapMusic();
     // The sounds the world made, heard from where the party stands.
     void playWorldSounds();
     [[nodiscard]] audio::Wave footstepWave(std::uint32_t sound, bool inRoom) const;

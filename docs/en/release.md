@@ -32,6 +32,21 @@ the name ends in `-dirty.zip`. The packager checks the format of all 21 WAV
 files in [ui/sounds](../../ui/sounds) and compares each archived resource
 with the corresponding file in the working tree.
 
+Check each unpacked build with `lipo -archs mm6r.app/Contents/MacOS/mm6r`.
+The packager copies the executable's `minos` to `LSMinimumSystemVersion` in
+`mm6r.app/Contents/Info.plist`. An arm64 build with a deployment target of
+26.0 requires Apple silicon and macOS 26.0 or later.
+
+For a new build, launch from Finder and check `~/Library/Application Support/mm6r/mm6r.log`.
+Look for `graphics API: Metal`. The `window:` line gives the window size in points
+and pixels and the scene size in pixels. Load a map for `first map frame` with the active
+`ModernGraphics` and `Models3D` modes and model counts. `WorldPass unavailable`
+reports a fallback to Classic for that frame. If `Saves` is read-only, the path
+after `the saves go into` should be under `VirtualStore/` in the same support folder.
+Check for `bedrock.png: 512x512 tile` loaded from the bundle's `Resources/ui/images`.
+On a machine that previously used a relative CLI path, check for `Possible older saves`
+and preserve both locations before attempting to recover any slots.
+
 ## Preparation (feature branch `release/vX.Y.Z`, via PR)
 
 - [ ] Version in `CMakeLists.txt` bumped.

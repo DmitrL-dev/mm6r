@@ -3,6 +3,7 @@
 #include "mm6r/app/controls.h"
 #include "mm6r/app/story_text.h"
 #include "mm6r/assets/actor_gesture.h"
+#include "mm6r/assets/atmosphere.h"
 #include "mm6r/data/house_table.h"
 #include "mm6r/game/fixed_step.h"
 #include "mm6r/game/settlement.h"
@@ -29,6 +30,7 @@ public:
     [[nodiscard]] bool looking() const;
     [[nodiscard]] bool offersEntry(Vec3 direction) const;
     bool tryDoor(Vec3 direction, bool used);
+    bool confirmedDoor(const game::World::OutdoorFace& hit);
     bool tryFocused(Vec3 direction);
     bool handle(const platform::Event& event);
     void update(float seconds);
@@ -45,6 +47,8 @@ private:
         assets::FurnishingRoom decor;
         render::RoomWindow window;
         [[nodiscard]] render::RoomWindow sideWindow() const;
+        [[nodiscard]] std::string_view courtNote(u32 house, const assets::Atmosphere& air, float base,
+                                                 float aspect) const;
         std::vector<Vec3> vertices;
         game::Collider collider;
         assets::AttentionTrack attention; // survives replacing the view when the room changes
@@ -124,6 +128,7 @@ private:
     [[nodiscard]] bool input(const platform::Event& event);
     void panel(IVec2 viewport);
     void ledger(IVec2 viewport);
+    [[nodiscard]] std::string observationCaption(IVec2 viewport, float base);
     void observationPage(IVec2 viewport);
     void hint(IVec2 viewport, std::string_view action);
     void threshold(IVec2 viewport);

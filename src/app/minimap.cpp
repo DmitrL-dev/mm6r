@@ -115,6 +115,23 @@ int mapArrow(float yaw) noexcept {
     return direction == 0 ? 8 : direction;
 }
 
+std::optional<MinimapArrow> placeMinimapArrow(IVec2 source, Vec2 centre, float pixel) noexcept {
+    if (source.x <= 0 || source.y <= 0 || pixel <= 0.0f) {
+        return std::nullopt;
+    }
+    const Vec2 size = Vec2(source) * pixel;
+    const Vec2 at = centre - size / 2.0f;
+    MinimapArrow arrow{};
+    arrow.face = {.position = {std::round(at.x), std::round(at.y)}, .size = size};
+    const float step = std::min(pixel, 2.0f);
+    const std::array<Vec2, 4> offsets{{{-step, 0}, {step, 0}, {0, -step}, {0, step}}};
+    for (std::size_t i = 0; i < offsets.size(); ++i) {
+        arrow.outline[i] = arrow.face;
+        arrow.outline[i].position += offsets[i];
+    }
+    return arrow;
+}
+
 Minimap::Minimap(const assets::AssetCatalog& catalog, float edge)
     : m_catalog(&catalog), m_zoom(kFirstZoom), m_windows(kWindows.begin(), kWindows.end()) {
     if (const int widest = widestWindow(edge); widest > m_windows.back()) {
@@ -189,7 +206,8 @@ bool eventOutline(const data::BlvMap& map, const data::BlvOutline& outline) noex
 }
 
 void Minimap::draw(render::Canvas& canvas, std::string_view mapFile, Vec3 position, float yaw, Vec2 centre,
-                   float radius, float arrowPixel, std::span<const game::World::MapMark> marks) {
+                   float radius, float arrowPixel, std::span<const game::World::MapMark> marks,
+                   bool outlineArrow) {
     m_centre = centre;
     m_radius = radius;
     m_indoor = false;
@@ -232,12 +250,13 @@ void Minimap::draw(render::Canvas& canvas, std::string_view mapFile, Vec3 positi
         m_cutAt = at;
     }
     present(canvas, yaw, centre, radius, arrowPixel, marks, position,
-            static_cast<float>(across) * kUnitsPerPixel);
+            static_cast<float>(across) * kUnitsPerPixel, outlineArrow);
 }
 
 void Minimap::drawIndoor(render::Canvas& canvas, const data::BlvMap& map, std::span<const Vec3> vertices,
                          const std::vector<bool>* seen, Vec3 position, float yaw, Vec2 centre, float radius,
-                         float arrowPixel, std::span<const game::World::MapMark> marks, bool events) {
+                         float arrowPixel, std::span<const game::World::MapMark> marks, bool events,
+                         bool outlineArrow) {
     m_centre = centre;
     m_radius = radius;
     if (!m_indoor) {
@@ -312,14 +331,31 @@ void Minimap::drawIndoor(render::Canvas& canvas, const data::BlvMap& map, std::s
         m_indoorCutAt = at;
         m_indoorMap = &map;
     }
-    present(canvas, yaw, centre, radius, arrowPixel, marks, position, across);
+    present(canvas, yaw, centre, radius, arrowPixel, marks, position, across, outlineArrow);
 }
 
 void Minimap::present(render::Canvas& canvas, float yaw, Vec2 centre, float radius, float arrowPixel,
-                      std::span<const game::World::MapMark> marks, Vec3 position, float unitsAcross) {
+                      std::span<const game::World::MapMark> marks, Vec3 position, float unitsAcross,
+                      bool outlineArrow) {
     const Vec2 corner = centre - Vec2(radius);
     const std::array<render::Canvas::Quad, 1> view{{{.position = corner, .size = Vec2(2.0f * radius)}}};
     canvas.draw(m_view, view);
+
+    // The party's arrow in the middle, `arrowPixel` screen pixels a pixel of it.
+    if (!m_arrowsLoaded) {
+        for (std::size_t i = 0; i < m_arrows.size(); ++i) {
+            if (auto image = m_catalog->icon(std::format("MAPDIR{}", i + 1), true)) {
+                m_arrows.at(i) = render::Texture(image.value(), render::Texture::Filter::Point);
+            }
+        }
+        m_arrowsLoaded = true;
+    }
+    const auto& arrow = m_arrows.at(static_cast<std::size_t>(mapArrow(yaw)) - 1);
+    const auto placed = arrow.valid() ? placeMinimapArrow(arrow.size(), centre, arrowPixel) : std::nullopt;
+    if (outlineArrow && placed) {
+        // Keep the outline under the marks. Only MAPDIR's own alpha casts it.
+        canvas.draw(arrow, placed->outline, 0x0D1523B0U);
+    }
 
     // Wizard Eye's dots in the exe's colours (FUN_00437220), two of the
     // original's pixels across, a missile's one.
@@ -342,22 +378,8 @@ void Minimap::present(render::Canvas& canvas, float yaw, Vec2 centre, float radi
         canvas.fill(*at - Vec2(side / 2.0f), Vec2(side), colour);
     }
 
-    // The party's arrow in the middle, `arrowPixel` screen pixels a pixel of it.
-    if (!m_arrowsLoaded) {
-        for (std::size_t i = 0; i < m_arrows.size(); ++i) {
-            if (auto image = m_catalog->icon(std::format("MAPDIR{}", i + 1), true)) {
-                m_arrows.at(i) = render::Texture(image.value(), render::Texture::Filter::Point);
-            }
-        }
-        m_arrowsLoaded = true;
-    }
-    const auto& arrow = m_arrows.at(static_cast<std::size_t>(mapArrow(yaw)) - 1);
-    if (arrow.valid()) {
-        const Vec2 arrowSize = Vec2(arrow.size()) * arrowPixel;
-        const Vec2 arrowAt = centre - (arrowSize / 2.0f);
-        const std::array<render::Canvas::Quad, 1> quad{
-            {{.position = {std::round(arrowAt.x), std::round(arrowAt.y)}, .size = arrowSize}}};
-        canvas.draw(arrow, quad);
+    if (placed) {
+        canvas.draw(arrow, std::span(&placed->face, 1));
     }
     // The glass over it all.
     canvas.dome(view[0]);

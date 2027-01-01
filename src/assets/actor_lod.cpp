@@ -29,6 +29,7 @@ bool sameChart(const Actor& actor, u32 a, u32 b) {
     const auto& mesh = actor.surface;
     const auto uv = glm::abs(mesh.uvs[a] - mesh.uvs[b]);
     return std::max(uv.x, uv.y) < 0.09f && glm::dot(mesh.normals[a], mesh.normals[b]) > 0.25f &&
+           actor.skin[a].material == actor.skin[b].material &&
            std::abs(actor.skin[a].metalness - actor.skin[b].metalness) < 0.1f &&
            std::abs(actor.skin[a].roughness - actor.skin[b].roughness) < 0.12f;
 }
@@ -95,6 +96,7 @@ void reduceActor(Actor& actor, ActorDetail detail) {
             result.uvs.push_back(mesh.uvs[c.vertex]);
             result.normals.push_back(mesh.normals[c.vertex]);
             auto binding = actor.skin[anchor];
+            binding.material = actor.skin[c.vertex].material;
             binding.roughness = actor.skin[c.vertex].roughness;
             binding.metalness = actor.skin[c.vertex].metalness;
             skin.push_back(binding);

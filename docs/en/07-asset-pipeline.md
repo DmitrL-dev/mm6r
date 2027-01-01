@@ -14,7 +14,11 @@ The renderer builds human figures for street residents listed in the rules. For 
 
 Residents use a twenty-bit face code derived from their place in the map and their home position, independently of the camera and animation. Four settings for each of ten proportions give 1,048,576 combinations. These control the jaw, chin, cheeks, nose length, projection and width, spacing and opening of the eyes, mouth width and brow arch. The skin, hair and iris colours do not count towards the total. The renderer builds the head and its atlas on demand. Different codes can look similar at gameplay distance.
 
-For each human face, the renderer fits one of the eight skin textures from `ui/images/resident_faces.png` to facial landmarks. It builds the eyes, eyelids and lower jaw as movable geometry. The face code sets the blink timing. During conversation the [speech animation](../../src/assets/actor_speech.cpp) moves the jaw, head and hands.
+The two sheets in `ui/images/`, `resident_faces.png` and `resident_faces_extra.png`, each contain eight portraits in a 4 × 2 grid. The renderer picks a portrait from the row for the resident’s body type and fits it to facial landmarks. Each portrait on the second sheet has its own eye, nose and lip coordinates.
+
+The macOS package requires both sheets. The app reads them from `mm6r.app/Contents/Resources/ui/images/`. If only one sheet loads, the renderer uses it for all residents. If neither loads, it paints the skin procedurally. Facial proportions and animation stay the same.
+
+The renderer builds the eyes, eyelids and lower jaw as movable geometry. The face code sets the blink timing. During conversation the [speech animation](../../src/assets/actor_speech.cpp) moves the jaw, head and hands.
 
 The eyelids follow the curve of each cornea. The neck follows the head under the chin and widens toward the collarbones. The garment, shoulder strap, cuffs and fingers use the posed body as their reference. In conversation a hand can turn over, catch a drop and lower again without resetting the wrist between replies.
 
@@ -23,6 +27,25 @@ For genies, [the mesh builder](../../src/assets/actor_elemental.cpp) fits both s
 For residents, spiders and rats the gait follows distance at the game's current speed and scale. A stop, a slow spell or a size change preserves the phase of the planted foot. The pose clock remains available to the original sprites. If a particular action has no frame group, the rig keeps the action and uses the standing group as a fallback.
 
 The catalogue assigns clothing independently of the face code. Within each of its 17 outfit groups, the list position selects one of three variants. The renderer fits clothing, armour and equipment to the figure and binds them to its skeleton. `ui/images/resident_fabrics.png` supplies hair, leather, linen and brocade detail.
+
+Vertices on the face, ears and neck carry `ActorMaterial::Skin`. Hair layers use `ActorMaterial::Hair`. The shader produces an elongated GGX highlight on hair without an extra texture.
+
+The corneal highlight follows the light and the head turn. The painted eye supplies
+the iris, eyelid rim and sclera. In a closing hand the four fingertips follow
+separate arcs to the palm and the thumb reaches across the index and middle fingers.
+Extra story wagons include the story and resident IDs in the host's starting
+coordinates for appearance selection. The door seed still controls the room.
+
+### Terrain materials
+
+The original rock study in [`bedrock.png`](../../ui/images/bedrock.png) was generated
+with ChatGPT ImageGen. [`bedrockTile`](../../src/assets/bedrock.cpp) downsamples the
+opaque image, blends overlapping strips and prepares a 512 × 512 repeating tile.
+Each texel stores tangent slopes in RG, roughness in B and luminance in A.
+A minimum alpha of one keeps the darkest crevices in the mip chain.
+The soil under the rock supplies its tint.
+The macOS package checks for the source image. If the file is missing or unusable
+at runtime, the terrain retains its usual materials.
 
 ### Street materials
 

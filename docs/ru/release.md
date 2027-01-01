@@ -32,6 +32,22 @@ CI сохраняет zip как `mm6r-macos`. Это тестовая сбор�
 лежит 21 файл WAV. Упаковщик проверяет их формат и сверяет каждый ресурс
 в архиве с соответствующим файлом в рабочем дереве Git.
 
+Архитектуру каждой распакованной сборки проверьте командой
+`lipo -archs mm6r.app/Contents/MacOS/mm6r`. Упаковщик переносит `minos`
+из исполняемого файла в `LSMinimumSystemVersion` в `mm6r.app/Contents/Info.plist`.
+Для сборки arm64 с целевой версией 26.0 нужны Apple silicon и macOS 26.0 или новее.
+
+Новую сборку запустите из Finder и откройте `~/Library/Application Support/mm6r/mm6r.log`.
+Найдите `graphics API: Metal`. В строке `window:` указаны размеры окна
+в точках и пикселях, а также размер сцены в пикселях. Загрузите карту.
+Строка `first map frame` покажет режимы `ModernGraphics`, `Models3D` и число моделей.
+`WorldPass unavailable` означает переход на Classic для этого кадра.
+Если `Saves` доступна только для чтения, путь после `the saves go into`
+должен вести в `VirtualStore/` внутри той же папки в Application Support.
+Проверьте, что за `bedrock.png: 512x512 tile` указан путь к `Resources/ui/images` внутри приложения.
+Если раньше игру запускали из терминала по относительному пути, проверьте наличие
+предупреждения `Possible older saves`. Перед восстановлением сделайте копии обеих папок.
+
 ## Подготовка (feature-ветка `release/vX.Y.Z`, через PR)
 
 - [ ] Версия в `CMakeLists.txt` поднята.

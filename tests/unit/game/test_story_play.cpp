@@ -194,6 +194,27 @@ TEST_CASE("Stories: turning the cuffs lasts only for that inspection of the coat
     CHECK(post.appearance(meret, party.flags) == "coat");
 }
 
+TEST_CASE("Stories: the hook lasts only while following the moving lamp") {
+    const auto ice = loadStory("thaw.json");
+    Play direct{ice, {}}, moving{ice, {}};
+    const auto& pilot = moving.resident("pilot");
+    const auto& lamp = moving.inspect("pilot");
+    CHECK(ice.appearance(pilot, moving.flags, &lamp).empty());
+    const auto& move = moving.inspect("pilot", {"move"});
+    const auto phase = ice.appearance(pilot, moving.flags, &move);
+    REQUIRE(phase == "frost_hook");
+    CHECK(moving.flags == StoryFlags{"thaw.seen.pilot"});
+    CHECK(ice.appearance(pilot, moving.flags, nullptr, phase).empty());
+    CHECK(ice.appearance(pilot, moving.flags, &lamp, phase).empty());
+
+    const auto& palm = direct.inspect("pilot", {"palm"});
+    CHECK(ice.appearance(pilot, direct.flags, &palm) == "border");
+    REQUIRE(ice.choose(pilot, *pilot.clue, move, 0, moving.flags) == &palm);
+    CHECK(moving.flags == direct.flags);
+    CHECK(ice.appearance(pilot, moving.flags, &palm, phase) == "border");
+    CHECK(ice.appearance(pilot, moving.flags) == "border");
+}
+
 TEST_CASE("Stories: Tann opens his left fist only for the noisy choice") {
     const auto town = loadStory("neighbours.json");
     Play local{town, {}};

@@ -113,10 +113,19 @@ The app remembers the selected folder. No Windows runtime is needed to run
 the engine. You still need the original game files.
 
 Back up `Saves` before testing. The app shares that directory with the original
-when writable. Settings, logs and the selected path live in
-`~/Library/Application Support/mm6r/`. Put optional art packs in the `art/`
-subfolder there. Remove just `game-path` there to choose
-another installation. See [the macOS layout](docs/en/adr/0020-macos-bundle.md).
+when writable. Otherwise it stores saves by installation path under
+`~/Library/Application Support/mm6r/VirtualStore/`. Back up those saves
+before moving the game or changing permissions.
+Older Mac builds could share one save folder between two installations
+started from the command line with the same relative path. If the log
+reports `Possible older saves`, back up both locations and check which
+installation the slots belong to. The app leaves those older files in place.
+`~/Library/Application Support/mm6r/` holds `mm6r.ini`, `mm6r.log`, optional `art/` packs
+and `game-path`. Remove just `game-path` to choose another installation.
+See [the macOS layout](docs/en/adr/0020-macos-bundle.md).
+
+On macOS, `WindowWidth` and `WindowHeight` are in points. A 1280×720 window
+at 2× uses 2560×1440 pixels. See [build and display checks](docs/en/release.md#macos-test-builds).
 
 ## Building
 
@@ -127,8 +136,8 @@ conan install . -pr:a conan/profiles/release --output-folder=build/release --bui
 cmake --preset release && cmake --build --preset release
 ```
 
-For a local app, use macOS 26 or newer, Xcode, Python 3, CMake, Ninja and
-Conan 2. The table reader uses floating-point `std::from_chars` in libc++.
+The local build below targets macOS 26.0. Use Xcode, Python 3, CMake, Ninja
+and Conan 2. The table reader uses floating-point `std::from_chars` in libc++.
 Run `conan profile detect` once if there is no default profile. Use these
 commands from the root of a Git checkout.
 

@@ -547,6 +547,76 @@ void Visits::ledger(IVec2 viewport) {
                 words(m_mark == address ? "unmark" : "mark"), true);
 }
 
+// The room camera and air stop when the journal opens. Look back along
+// that sightline, ending just in front of the invisible service plane.
+std::string_view Visits::Room::courtNote(u32 house, const assets::Atmosphere& air, float base,
+                                         float aspect) const {
+    if (!native || !decor.host || decor.style != assets::InteriorStyle::Court || !air.active)
+        return {};
+    const float depth = decor.size.y;
+    const auto seen = [&](float x, float z, float inset) {
+        const Vec3 point(x, depth - inset, z);
+        const auto p = camera.onView(point, aspect);
+        if (!p || std::abs(p->x) > .97f || std::abs(p->y) > .9f)
+            return false;
+        const float front = depth - 18 - camera.position.y;
+        const auto ray = point - camera.position;
+        return front > 0 && ray.y > front &&
+               collider.clear(camera.position, camera.position + ray * (front / ray.y));
+    };
+    switch (house) {
+    case 154: {
+        const float x = decor.size.x / 2 - 72;
+        if (air.wind > base + .01f && (seen(x, 250, 7) || seen(-x, 250, 7)))
+            return "courtGust";
+        break;
+    }
+    case 156:
+        if (air.sun.x > 0 && air.sun.z > -.07f && air.sun.z < .18f && depth - camera.position.y > depth / 2 &&
+            seen(0, 48, 15))
+            return "courtDawn";
+        break;
+    case 158:
+        if (air.weather.w > .19f && seen(0, 393, 14))
+            return "courtFog";
+        break;
+    case 160:
+        if (air.sun.z < -.14f && air.cover < .56f && seen(0, 393, 14))
+            return "courtNight";
+        break;
+    case 162:
+        if (air.weather.y > .15f && seen(0, 393, 14))
+            return "courtSnow";
+        break;
+    case 164:
+        if (air.weather.x > .06f && air.damp > .05f && seen(0, 48, 15))
+            return "courtRain";
+        break;
+    }
+    return {};
+}
+
+std::string Visits::observationCaption(IVec2 viewport, float base) {
+    const auto context = words(m_room ? "outside" : "snapshot");
+    const auto* house = m_play.m_world.house();
+    // inRoom() is false while the journal is open. The native house
+    // remains the authority even if several entrances share its script.
+    if (m_room && house && m_play.m_options.modernGraphics && viewport.x > 0 && viewport.y > 0) {
+        const auto key = m_room->courtNote(house->number, m_play.m_options.sky.atmosphere, base,
+                                           static_cast<float>(viewport.x) / viewport.y);
+        const auto it = m_labels.find(key);
+        if (!key.empty() && it != m_labels.end() && !it->second.in(m_russian).empty()) {
+            const Ink ink(*m_play.m_canvas, m_text, viewport, m_play.m_pointer);
+            auto line = std::format("{}    {}", context, it->second.in(m_russian));
+            const float available =
+                ink.bounds(true, m_play.facesTop()).w - 60 - ink.width(words("weather"), 34, true) - 24;
+            if (ink.width(line, 16) <= available)
+                return line;
+        }
+    }
+    return std::string(context);
+}
+
 void Visits::observationPage(IVec2 viewport) {
     const Ink ink(*m_play.m_canvas, m_text, viewport, m_play.m_pointer);
     const auto frame = ink.bounds(true, m_play.facesTop());
@@ -565,7 +635,9 @@ void Visits::observationPage(IVec2 viewport) {
         ink.label(words("noReadings"), left, top, 18, kFaint);
         return;
     }
-    endLabel(words(m_room ? "outside" : "snapshot"), frame.y + 73 - ink.step(16) / 2, 16, kFaint);
+    const auto weather = m_play.m_world.weatherNow();
+    const float base = weather.snow ? std::max(0.56f, weather.windStrength) : weather.windStrength;
+    endLabel(observationCaption(viewport, base), frame.y + 73 - ink.step(16) / 2, 16, kFaint);
     const auto shortcut = shortcutFor(m_play.m_controls.keys().liveWeather, words("middleMouse"));
     if (!shortcut.empty()) {
         endLabel(ui::filledPattern(words("weatherShortcut"), {shortcut}), bottom + 30 - ink.step(16) / 2, 16,
@@ -616,8 +688,6 @@ void Visits::observationPage(IVec2 viewport) {
             endLabel(percent(level), y, 17, colour);
         }
     };
-    const auto weather = m_play.m_world.weatherNow();
-    const float base = weather.snow ? std::max(0.56f, weather.windStrength) : weather.windStrength;
     gauge(0, words("wind"), air.wind, kAmber, base);
     gauge(1, words("humidity"), air.humidity, kWater);
     gauge(2, words("clouds"), air.cover, kFaint);
@@ -734,8 +804,8 @@ void Visits::threshold(IVec2 viewport) {
     if (room.clue && room.occupant && resident().clue && story().greeting(*resident().clue, flags)) {
         mark(*room.clue, false, words("object"));
     }
-    if (room.time < 5.0 && room.decor.style != assets::InteriorStyle::Wagon && size.x >= 896 &&
-        size.y >= 1024) {
+    if (room.time < 5.0 && room.decor.style != assets::InteriorStyle::Wagon &&
+        room.decor.style != assets::InteriorStyle::Court && size.x >= 896 && size.y >= 1024) {
         mark({size.x / 2 - 103, 214, 20}, true, words("stairs"));
     }
 }

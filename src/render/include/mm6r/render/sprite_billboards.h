@@ -4,6 +4,7 @@
 #include "mm6r/assets/actor_attention.h"
 #include "mm6r/assets/actor_gesture.h"
 #include "mm6r/assets/atmosphere.h"
+#include "mm6r/assets/ground_cover.h"
 #include "mm6r/assets/indoor_sprites.h"
 #include "mm6r/core/image.h"
 #include "mm6r/core/result.h"
@@ -100,13 +101,14 @@ public:
     SpriteBillboards& operator=(const SpriteBillboards&) = delete;
 
     // At load time, while the tile's pixels are still available.
-    void addGround(const assets::MeshBatch& batch, const core::Image& tile);
+    void addGround(const assets::MeshBatch& batch, const core::Image& tile,
+                   const assets::MeadowCells* meadow);
 
     // Choose the level of detail from the player's eye once for all passes.
     // Modern outdoor pools supply their splash rings for the same frame.
     void beginFrame(const Camera& camera, IVec2 viewport, bool models3D, bool culling,
                     const assets::Atmosphere& air = {}, const ActorFocus& focus = {},
-                    std::span<const Vec4> splashes = {});
+                    std::span<const Vec4> splashes = {}, std::optional<Vec3> lodEye = std::nullopt);
 
     // Before the pool draws, match its foam to the same picture and model as draw().
     void fountainSplashes(IndoorLighting& lighting, std::span<const assets::SpritePlacement> sprites,

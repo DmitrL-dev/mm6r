@@ -87,26 +87,35 @@ void main()
 
 	// Protect eyes, cuts, magical effects and pale paint. A little colour
 	// comes to warm midtones on the cheeks; heat brings a sheen to the brow.
+	float red = source.r - source.g;
 	float skin = smoothstep(0.025, 0.17, source.r - source.b)
-	           * (1.0 - smoothstep(0.16, 0.34, source.r - source.g))
 	           * smoothstep(0.09, 0.35, source.g) * (1.0 - smoothstep(0.69, 0.91, source.g));
+	// The painted cheeks are redder than the brow. Admit those tones
+	// only below the eyes and to either side of the mouth.
 	vec2 cheek = vec2((abs(p.x) - 0.37) * 3.8, (p.y + 0.18) * 4.2);
-	float blush = skin * (1.0 - smoothstep(0.1, 1.0, length(cheek)));
+	float blush = skin * (1.0 - smoothstep(0.34, 0.54, red)) * (1.0 - smoothstep(-0.22, -0.10, p.y))
+	            * (1.0 - smoothstep(0.1, 1.0, length(cheek)));
 	float chill = 1.0 - smoothstep(-18.0, 15.0, u_portrait[7].x);
 	float warmth = smoothstep(14.0, 36.0, u_portrait[7].x);
 	colour += vec3(0.068, -0.014, 0.004) * blush * chill * (0.82 + 0.18 * sky * u_portrait[5].y);
 	colour += vec3(0.076, 0.010, -0.018) * blush * warmth;
-	float brow = skin * smoothstep(0.24, 0.52, p.y) * (1.0 - smoothstep(0.17, 0.59, abs(p.x)));
+	float brow = skin * (1.0 - smoothstep(0.16, 0.34, red)) * smoothstep(0.24, 0.52, p.y)
+	           * (1.0 - smoothstep(0.17, 0.59, abs(p.x)));
 	colour += vec3(0.11, 0.096, 0.073) * heat * brow * (0.3 + humidity) * (0.18 + ridge) * (0.35 + incidence);
 
 	float wet = max(damp, 0.27 * u_portrait[8].w);
 	if (rain > 0.001 || wet > 0.001 || u_portrait[4].y > 0.001)
 	{
-		float bead = runoff(uv, seconds, u_portrait[8].z, seed) * exposed;
+		// The wind blows towards the sheltered cheek. Under a roof the
+		// water already on the temples still runs down as the skin dries.
+		float wind = u_portrait[8].z;
+		float fresh = rain * (1.0 - 0.72 * smoothstep(0.04, 0.58, p.x * wind));
+		float drain = 0.60 * smoothstep(0.45, 0.85, damp) * smoothstep(0.18, 0.48, uv.y) * (1.0 - frost);
+		float bead = runoff(uv, seconds, wind, seed) * max(exposed, 0.90 * blush);
 		float glint = ridge * (0.15 + 0.85 * exposed) * (0.4 + 0.6 * incidence);
 		colour *= 1.0 - 0.104 * wet * exposed;
 		colour += vec3(0.125, 0.15, 0.17) * wet * glint;
-		colour += vec3(0.13, 0.18, 0.23) * rain * (bead + 0.37 * glint);
+		colour += vec3(0.13, 0.18, 0.23) * (max(fresh, drain) * bead + 0.37 * fresh * glint);
 		vec3 spectrum = 0.5 + 0.5 * cos(vec3(0.0, 2.1, 4.2) + normal.x * 4.0 + normal.y * 3.0);
 		colour += 0.095 * spectrum * u_portrait[4].y * glint;
 	}

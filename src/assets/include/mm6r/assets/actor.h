@@ -91,10 +91,19 @@ enum Joint : u8 {
     JointCount
 };
 
+// Passed in v_range.y by vs_skin. The wet eye surfaces and equipment
+// keep their own ordinary roughness and metalness response.
+enum class ActorMaterial : i8 { Hair = -1, Default = 0, Skin = 1 };
+
 struct Binding {
-    Joint first = Pelvis, second = Pelvis;
-    float blend = 0;
-    float roughness = 0.75f, metalness = 0;
+    Joint first, second;
+    ActorMaterial material;
+    float blend;
+    float roughness, metalness;
+
+    constexpr Binding(Joint a = Pelvis, Joint b = Pelvis, float weight = 0, float rough = .75f,
+                      float metal = 0, ActorMaterial finish = ActorMaterial::Default)
+        : first(a), second(b), material(finish), blend(weight), roughness(rough), metalness(metal) {}
 };
 struct Rig {
     Body body = Body::Upright;
@@ -139,6 +148,7 @@ struct Actor {
 };
 struct ResidentArt {
     core::Image faces;                  // 4 x 2 tiles
+    core::Image extraFaces;             // 4 x 2 tiles with their own landmarks
     core::Image fabrics;                // 2 x 2 tiles
     std::map<std::size_t, Body> groups; // standing frame -> outfit
     std::map<std::size_t, u32> variants;

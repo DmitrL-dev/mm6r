@@ -65,8 +65,19 @@ gameFolder(const std::optional<std::filesystem::path>& argument,
 // The folder Windows gives a program with no manifest instead of `dir`
 // where it may not write (Program Files): VirtualStore of `localAppData`,
 // then the path of `dir` without its drive.
+// On macOS an empty result signals that the overlay path could not be
+// resolved. Check it before appending a file name.
 [[nodiscard]] std::filesystem::path virtualStoreFor(const std::filesystem::path& dir,
                                                     const std::filesystem::path& localAppData);
+
+#if defined(__APPLE__)
+// Old builds keyed the overlay by the CLI argument, even when relative.
+// Different installations could share a key. Report it without loading it.
+[[nodiscard]] std::optional<std::filesystem::path> previousSaveFolder(const std::filesystem::path& dir,
+                                                                      const std::filesystem::path& written,
+                                                                      const std::filesystem::path& support,
+                                                                      int slots);
+#endif
 
 // A folder whose files mm6r shares with the original (Saves, mm6.ini):
 // written where the original writes them. In a folder the player may not

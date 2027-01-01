@@ -15,6 +15,139 @@ namespace {
 using namespace mm6r;
 using namespace mm6r::assets;
 
+constexpr int kStone = 0, kWood = 1, kMetal = 2, kIron = 5, kAshlar = 8, kTrimRows = 9;
+bool onStrip(float v, int row) {
+    return v * kTrimRows > row && v * kTrimRows < row + 1;
+}
+
+TEST_CASE("Surface: bedrock wraps across consecutive source samples on both axes") {
+    CHECK(bedrockTile({}).empty());
+    CHECK(bedrockTile(core::Image(63, 128)).empty());
+    core::Image source(80, 64);
+    for (u32 y = 0; y < source.height(); ++y)
+        for (u32 x = 0; x < source.width(); ++x) {
+            const auto grey = static_cast<u8>(x + y);
+            source.at(x, y) = {grey, grey, grey, 255};
+        }
+    auto tile = bedrockTile(source);
+    REQUIRE(tile.width() == 56);
+    REQUIRE(tile.height() == tile.width());
+    for (u32 i = 0; i < tile.width(); ++i) {
+        CHECK(tile.at(0, i).a == tile.at(55, i).a + 1);
+        CHECK(tile.at(i, 0).a == tile.at(i, 55).a + 1);
+        CHECK(tile.at(55, i).r == tile.at(54, i).r);
+        CHECK(tile.at(i, 55).g == tile.at(i, 54).g);
+    }
+    source.at(44, 4).a = 0;
+    CHECK(bedrockTile(source).empty());
+    core::Image large(1254, 1254);
+    std::ranges::fill(large.pixels(), core::Rgba8{70, 84, 101, 255});
+    tile = bedrockTile(large);
+    CHECK(tile.width() == 512);
+    CHECK(tile.height() == 512);
+    CHECK(std::ranges::all_of(tile.pixels(),
+                              [](auto p) { return p.r == 128 && p.g == 128 && p.b == 184 && p.a == 82; }));
+    // A zero alpha would be treated as transparency by the colour mip builder.
+    std::ranges::fill(source.pixels(), core::Rgba8{0, 0, 0, 255});
+    tile = bedrockTile(source);
+    REQUIRE_FALSE(tile.empty());
+    while (tile.width() > 1)
+        tile = core::downsample(tile);
+    CHECK(tile.at(0, 0).r == 128);
+    CHECK(tile.at(0, 0).g == 128);
+    CHECK(tile.at(0, 0).b == 207);
+    CHECK(tile.at(0, 0).a == 1);
+}
+
+TEST_CASE("Surface: steep ground shares rock across tiles and tapers off at roads and replacements") {
+    const auto add = [](WorldMesh& mesh, float x, const char* name, float height) {
+        auto& b = mesh.batches.emplace_back();
+        b.texture = name;
+        b.terrain = true;
+        b.vertices = {{.x = x, .y = 0},
+                      {.x = x + 512, .y = 0},
+                      {.x = x + 512, .y = -512, .z = height},
+                      {.x = x, .y = -512, .z = height}};
+        b.indices = {0, 2, 1, 0, 3, 2};
+    };
+    WorldMesh mesh;
+    add(mesh, -512, "grass", 768);
+    add(mesh, 0, "mixed", 768);
+    add(mesh, 512, "road", 768);
+    add(mesh, 1536, "flat", 0);
+    add(mesh, 2048, "gentle", 128);
+    add(mesh, 3072, "overlay", 768);
+    mesh.batches.back().terrain = false;
+    mesh.batches.back().vertices.front().sector = 9;
+    const auto original = [](std::string_view name) { return name != "road"; };
+    const auto before = mesh;
+    markOutcrops(mesh, original);
+    const auto& left = mesh.batches[0].vertices;
+    const auto& right = mesh.batches[1].vertices;
+    CHECK(left[1].sector == -1);
+    CHECK(left[1].sector == right[0].sector);
+    CHECK(left[2].sector == right[3].sector);
+    CHECK(right[1].sector == 0);
+    CHECK(right[2].sector == 0);
+    for (std::size_t i = 0; i < mesh.batches.size(); ++i) {
+        const auto& b = mesh.batches[i];
+        CHECK(b.indices == before.batches[i].indices);
+        for (std::size_t j = 0; j < b.vertices.size(); ++j) {
+            const auto& p = before.batches[i].vertices[j];
+            const auto& v = b.vertices[j];
+            CHECK(v.z == p.z);
+            CHECK(v.nz == p.nz);
+            if (i >= 2)
+                CHECK(v.sector == p.sector);
+        }
+    }
+    for (int blocked = 0; blocked < 4; ++blocked) {
+        auto stop = before;
+        auto& b = stop.batches[1];
+        if (blocked == 0)
+            b.water = true;
+        if (blocked == 1)
+            b.colorKey = true;
+        if (blocked == 2)
+            b.animation.emplace_back();
+        if (blocked == 3)
+            b.texture = "replacement";
+        markOutcrops(stop, [](std::string_view name) { return name != "replacement"; });
+        CHECK(stop.batches[0].vertices[0].sector < 0);
+        CHECK(stop.batches[0].vertices[1].sector == 0);
+        CHECK(stop.batches[0].vertices[2].sector == 0);
+        CHECK(std::ranges::all_of(b.vertices, [](const auto& v) { return v.sector == 0; }));
+    }
+    // A flat doorstep shares two corners with the bank. Use its zero
+    // exposure on both sides and leave the far side of the cliff rocky.
+    WorldMesh bank;
+    add(bank, -512, "grass", 0);
+    add(bank, 0, "grass", 0);
+    bank.batches[0].vertices[0].z = 768;
+    bank.batches[0].vertices[3].z = 768;
+    markOutcrops(bank, original);
+    CHECK(bank.batches.front().vertices[0].sector == -1);
+    CHECK(bank.batches.front().vertices[1].sector == 0);
+    CHECK(bank.batches.front().vertices[2].sector == 0);
+    CHECK(std::ranges::all_of(bank.batches.back().vertices, [](const auto& v) { return v.sector == 0; }));
+
+    // Two steep triangles meet at the bottom of a gully. Both walls
+    // should carry the same rock onto its sloping lip. A single steep
+    // triangle or a neighbouring flat field must still end in grass.
+    for (float lip : {0.f, 32.f, 64.f}) {
+        WorldMesh gully;
+        add(gully, -512, "grass", 0);
+        add(gully, 0, "grass", lip);
+        auto& steep = gully.batches.front().vertices;
+        steep[0].z = steep[3].z = 1152;
+        steep[2].z = lip;
+        markOutcrops(gully, original);
+        CHECK(steep[1].sector == 0);
+        CHECK(steep[2].sector == gully.batches.back().vertices[3].sector);
+        CHECK((steep[2].sector < 0) == (lip == 64));
+    }
+}
+
 TEST_CASE("Surface: tangent relief and material properties stay in range") {
     CHECK(surfaceMap({}, false, false).empty());
     core::Image flat(17, 9);
@@ -190,9 +323,8 @@ TEST_CASE("Surface: exterior frames, gables and roof courses stay on their own f
             }));
         }
         // Entry trim uses the same wood strip on the next atlas repeat.
-        CHECK(std::ranges::all_of(panel.vertices, [](const auto& p) {
-            return p.v < 1 || (p.v > 1.125f && p.v < 1.25f && p.z >= 14);
-        }));
+        CHECK(std::ranges::all_of(
+            panel.vertices, [](const auto& p) { return p.v < 1 || (onStrip(p.v - 1, kWood) && p.z >= 14); }));
         CHECK(std::ranges::all_of(panel.vertices, [width](const auto& v) {
             return v.x >= 0 && v.x <= width && v.z >= 0 && v.z <= 256;
         }));
@@ -606,13 +738,14 @@ TEST_CASE("Surface: narrow timber bays follow the painted brace and stand on a s
         CHECK(std::ranges::all_of(trim.vertices, [](const auto& p) {
             return p.x >= 0 && p.x <= 128 && p.z >= 0 && p.z <= 256 && p.y <= 0 && p.y >= -16;
         }));
-        CHECK(std::ranges::any_of(
-            trim.vertices, [](const auto& p) { return p.v < .125f && p.z > 24 && p.z < 36 && p.y < -7; }));
+        CHECK(std::ranges::any_of(trim.vertices, [](const auto& p) {
+            return onStrip(p.v, kStone) && p.z > 24 && p.z < 36 && p.y < -7;
+        }));
         bool diagonal = false;
         for (std::size_t i = 0; i < trim.indices.size(); ++i) {
             const auto& a = trim.vertices.at(trim.indices[i]);
             const auto& b = trim.vertices.at(trim.indices[i / 3 * 3 + (i + 1) % 3]);
-            if (std::abs(a.x - b.x) < 80 || a.y > -5 || b.y > -5 || a.v < .125f || a.v >= .25f)
+            if (std::abs(a.x - b.x) < 80 || a.y > -5 || b.y > -5 || !onStrip(a.v, kWood))
                 continue;
             const float x = (a.x + b.x) * .5f;
             const float u = mirrored ? 1 - x / 128 : x / 128;
@@ -784,8 +917,30 @@ TEST_CASE("Surface: hinged shutters fold only onto a full unobstructed neighbour
     REQUIRE(addArchitecture(mesh, {}, glass, &solids, &rain, {timber, doors, {}}) > 0);
     CHECK(solids.empty());
     CHECK(rain.empty());
-    unsigned boards = 0, hardware = 0;
+    unsigned boards = 0, hardware = 0, returns = 0, barrels = 0;
     for (const auto& v : mesh.batches.back().vertices) {
+        if (onStrip(v.v, kIron)) {
+            // Reflect the opposite window onto the first. Low bits are
+            // the lower pair of hinges, high bits the upper pair.
+            const float x = std::min(v.x, 384.f - v.x);
+            const bool lower = v.z < 158;
+            const unsigned bit = (v.x < 192 ? 1u : 2u) << (lower ? 0 : 2);
+            const float dz = std::abs(v.z - (lower ? .38f * 256 + 20 : 256.f - 39 - 19));
+            constexpr float jamb = 64 + .405f * 128 + 3;
+            CHECK(x > jamb - 3);
+            CHECK(v.y >= -23.51f);
+            if (v.y > -19) {
+                // At the jamb only the narrow return may be visible.
+                CHECK(dz < 1.8f);
+                CHECK(std::abs(x - jamb) < 1.3f);
+                if (v.y > -10)
+                    returns |= bit;
+            }
+            if (dz > 3 && std::abs(v.nz) < .01f) {
+                CHECK(std::abs(std::hypot(x - jamb, v.y + 21.4f) - 2.1f) < .01f);
+                barrels |= bit;
+            }
+        }
         if (v.y >= -17 || std::abs(v.nx) > .99f || std::abs(v.x - 143) < 8)
             continue;
         if (v.x < 116 || v.x > 268 || std::abs(v.x - 192) < 12 || v.y <= -25 || v.z < 97 || v.z >= 218)
@@ -794,6 +949,198 @@ TEST_CASE("Surface: hinged shutters fold only onto a full unobstructed neighbour
     }
     CHECK(boards == expected);
     CHECK(hardware == expected);
+    CHECK(returns == (expected | (expected << 2)));
+    CHECK(barrels == returns);
+    // Two assemblies per leaf, at most 52 triangles apiece.
+    const auto& trim = mesh.batches.back();
+    unsigned indices = 0;
+    for (const auto index : trim.indices) {
+        const auto& v = trim.vertices.at(index);
+        if (onStrip(v.v, kIron) || (onStrip(v.v, kMetal) && v.y < -21.9f))
+            ++indices;
+    }
+    const unsigned leaves = (expected & 1u) + (expected >> 1);
+    CHECK(indices == leaves * 2 * 52 * 3);
+}
+
+TEST_CASE("Surface: a glazed bay continues the timber plinth clear of entrances and steps") {
+    auto mesh = timberWall(1);
+    auto pane = timberWall(1, true);
+    auto& glass = pane.batches.front();
+    glass.texture = "glass";
+    for (auto& p : glass.vertices)
+        p.x += 128;
+    mesh.batches.push_back(std::move(glass));
+    std::vector<DoorPanel> doors;
+    std::vector<u8> ground(128 * 128, 3);
+    bool expected = false;
+    SUBCASE("The stone reaches snow 48 units below the window") {
+        expected = true;
+    }
+    SUBCASE("The window arrives before the supporting timber") {
+        std::ranges::reverse(mesh.batches);
+        expected = true;
+    }
+    SUBCASE("The glazing has no neighbouring frame") {
+        mesh.batches.erase(mesh.batches.begin());
+    }
+    SUBCASE("A new entrance replaces the window") {
+        doors.push_back({{192, 0, 256}, {0, -1, 0}, 80, 224});
+    }
+    SUBCASE("The window is above a gallery") {
+        std::ranges::fill(ground, 0);
+    }
+    SUBCASE("A landing occupies the foot of the window") {
+        exteriorFace(mesh, {{144, 0, 0}, {168, 0, 0}, {168, -32, 0}, {144, -32, 0}}, {0, 0, 1});
+    }
+    for (auto& batch : mesh.batches)
+        for (auto& v : batch.vertices)
+            v.z += 144;
+    std::vector<std::array<Vec3, 3>> solids, shelters;
+    REQUIRE(addArchitecture(mesh, {}, [](auto s) { return s == "glass"; }, &solids, &shelters,
+                            {[](auto s) { return s == "oak-panel"; }, doors, ground}) > 0);
+    CHECK(solids.empty());
+    CHECK(shelters.empty());
+    bool stone = false, drip = false, rail = false;
+    for (const auto& v : mesh.batches.back().vertices) {
+        if (v.x <= 128 || v.z > 204)
+            continue;
+        CHECK(v.x < 256);
+        CHECK(v.z >= 95.99f);
+        CHECK(v.z < 189);
+        CHECK(v.y >= -14.01f);
+        stone |= v.z < 97 && onStrip(v.v, kAshlar);
+        drip |= v.y < -13 && v.z > 170;
+        rail |= v.z > 181 && onStrip(v.v, kWood);
+    }
+    CHECK(stone == expected);
+    CHECK(drip == expected);
+    CHECK(rail == expected);
+}
+
+TEST_CASE("Surface: the stable limestone and rail meet only at unobstructed full-width joints") {
+    // The south wall of StablesE, left edge of the last mirrored window.
+    constexpr float seam = -10752, wall = -9728;
+    auto mesh = timberWall(1);
+    mesh.batches.push_back(timberWall(1, true).batches.front());
+    mesh.batches.back().texture = "glass";
+    for (auto& b : mesh.batches) {
+        for (auto& v : b.vertices) {
+            v.x += seam - (b.texture == "glass" ? 0.f : 128.f);
+            v.y += wall;
+            v.z += 160;
+        }
+    }
+    bool joined = true;
+    SUBCASE("The glazed panel faces its neighbour") {}
+    SUBCASE("Opposite batch order") {
+        std::ranges::reverse(mesh.batches);
+    }
+    SUBCASE("A second timber bay") {
+        mesh.batches.back().texture = "oak-panel";
+    }
+    SUBCASE("The rounded post key hides a real offset") {
+        for (auto& v : mesh.batches.back().vertices)
+            v.x += .25f;
+        joined = false;
+    }
+    SUBCASE("A narrow return projects through the seam") {
+        exteriorFace(mesh,
+                     {{seam, wall, 160}, {seam, wall - 24, 160}, {seam, wall - 24, 176}, {seam, wall, 176}},
+                     {-1, 0, 0});
+        joined = false;
+    }
+    std::vector<u8> heights(128 * 128, 5);
+    std::vector<std::array<Vec3, 3>> solids, shelters;
+    REQUIRE(addArchitecture(mesh, {}, [](auto s) { return s == "glass"; }, &solids, &shelters,
+                            {[](auto s) { return s == "oak-panel"; }, {}, heights}) > 0);
+    CHECK(solids.empty());
+    CHECK(shelters.empty());
+    const auto& trim = mesh.batches.back();
+    unsigned fronts = 0;
+    for (const auto& p : trim.vertices) {
+        if (p.x == seam && p.ny < -.999f && p.z < 205) {
+            if (p.y == wall - 9 && onStrip(p.v, kAshlar))
+                fronts |= 1;
+            if (p.y == wall - 14 && onStrip(p.v, kStone))
+                fronts |= 2;
+            if (p.y == wall - 11 && onStrip(p.v, kWood))
+                fronts |= 4;
+        }
+        if (onStrip(p.v, kAshlar)) {
+            CHECK(p.x > seam - 128);
+            CHECK(p.x < seam + 128);
+            CHECK(p.y >= wall - 9);
+        }
+    }
+    CHECK(fronts == (joined ? 7u : 0u));
+    const auto indices =
+        std::ranges::count_if(trim.indices, [&](u32 i) { return onStrip(trim.vertices.at(i).v, kAshlar); });
+    CHECK(indices == (joined ? 24 : 32) * 3);
+}
+
+TEST_CASE("Surface: each limestone course bridges the joints below it") {
+    const auto atlas = trimAtlas();
+    REQUIRE(atlas.height() == kTrimRows * atlas.width());
+    // Count runs of dark mortar halfway down each course, away from its bed.
+    const auto mortar = [&](u32 x, u32 y) { return atlas.at(x, kAshlar * atlas.width() + y).r < 106; };
+    for (u32 y = 17; y + 18 < atlas.width(); y += 18) {
+        unsigned joints = 0;
+        for (u32 x = 0; x < atlas.width(); ++x) {
+            if (!mortar(x, y))
+                continue;
+            CHECK_FALSE(mortar(x, y + 18));
+            if (!mortar(x ? x - 1 : atlas.width() - 1, y))
+                ++joints;
+        }
+        CHECK(joints == 3);
+    }
+}
+
+TEST_CASE("Surface: limestone beds line up below a mirrored window on a slope") {
+    auto mesh = timberWall(1);
+    mesh.batches.push_back(timberWall(1, true).batches.front());
+    mesh.batches.back().texture = "glass";
+    // Face east at negative Y. The two bases reach 48 and 16 units below
+    // the same wall. The window's UVs run in the opposite direction.
+    for (auto& b : mesh.batches) {
+        for (auto& p : b.vertices) {
+            p.y = p.x - (b.texture == "glass" ? 384 : 512);
+            p.x = 1000;
+            p.z += 144;
+            p.nx = 1;
+            p.ny = 0;
+        }
+    }
+    std::vector<u8> ground(128 * 128, 3);
+    std::fill_n(ground.begin() + 64 * 128, 128, 7);
+    REQUIRE(addArchitecture(mesh, {}, [](auto s) { return s == "glass"; }, nullptr, nullptr,
+                            {[](auto s) { return s == "oak-panel"; }, {}, ground}) > 0);
+    REQUIRE(mesh.batches.size() == 3);
+    const auto& trim = mesh.batches.back();
+    REQUIRE(trim.texture == kTrimTexture);
+    const auto atlas = trimAtlas();
+    REQUIRE(atlas.height() == kTrimRows * atlas.width());
+    unsigned feet = 0, fronts = 0;
+    for (const auto& p : trim.vertices) {
+        if (!onStrip(p.v, kAshlar))
+            continue;
+        const bool window = p.y > -384;
+        if (std::abs(p.z - (window ? 128 : 96)) < .01f)
+            feet |= window ? 2 : 1;
+        if (p.nx < .01f)
+            continue;
+        // The front and both bevels use one projection. Neither the bay
+        // boundary nor a bevel restarts the pattern.
+        ++fronts;
+        CHECK(std::abs(p.u * 144 - p.y) < .01f);
+        const float down = 144 + .132f * 256 - 4 - p.z;
+        CHECK(std::abs(p.v * atlas.height() - kAshlar * atlas.width() - 8.5f - down * 18 / 21) < .01f);
+    }
+    CHECK(feet == 3);
+    CHECK(fronts == 24);
+    CHECK(std::ranges::count_if(trim.indices,
+                                [&](u32 i) { return onStrip(trim.vertices.at(i).v, kAshlar); }) == 32 * 3);
 }
 
 TEST_CASE("Surface: footings reach the low side of sloping ground but spare the upper storey") {
@@ -807,10 +1154,12 @@ TEST_CASE("Surface: footings reach the low side of sloping ground but spare the 
     }
     REQUIRE(fitTimber(wall, {}, heights) > 0);
     const auto& trim = wall.batches.back();
-    CHECK(std::ranges::any_of(trim.vertices,
-                              [](const auto& p) { return p.v < .125f && p.x < 8 && p.z <= 97 && p.y < -5; }));
-    CHECK(std::ranges::none_of(trim.vertices,
-                               [](const auto& p) { return p.z < 95 || (p.z > 384 && p.v < .125f); }));
+    CHECK(std::ranges::any_of(trim.vertices, [](const auto& p) {
+        return onStrip(p.v, kAshlar) && p.x < 8 && p.z <= 97 && p.y < -5;
+    }));
+    CHECK(std::ranges::none_of(trim.vertices, [](const auto& p) {
+        return p.z < 95 || (p.z > 384 && (onStrip(p.v, kStone) || onStrip(p.v, kAshlar)));
+    }));
 }
 
 TEST_CASE("Surface: a two-storey six-bay timber wall keeps the floor over an added entrance") {
@@ -849,6 +1198,104 @@ TEST_CASE("Surface: a two-storey six-bay timber wall keeps the floor over an add
         if (std::min({a.z, b.z, c.z}) < 256 && std::max({a.x, b.x, c.x}) > 256 &&
             std::min({a.x, b.x, c.x}) < 512)
             FAIL("Lower timber crosses the entrance");
+    }
+}
+
+TEST_CASE("Surface: an offset cottage chimney needs a complete hip and room to fly") {
+    // Three neighbours from the same street. They share a plan, not a skyline.
+    const Vec3 up(0, 0, 1);
+    float x = -13488, offset = 110, top = 632;
+    bool stack = false, entrance = true, reverse = false;
+    int pitches = 4;
+    Vec3 obstruction(0);
+    SUBCASE("One clay pot on the east pitch") {
+        stack = true;
+    }
+    SUBCASE("A bare roof in the middle") {
+        x = -12616;
+    }
+    SUBCASE("West pitch, reversed material order") {
+        x = -11760;
+        offset = -110;
+        top = 636;
+        reverse = true;
+        stack = true;
+    }
+    SUBCASE("Open roof") {
+        pitches = 3;
+    }
+    SUBCASE("Missing entrance") {
+        entrance = false;
+    }
+    SUBCASE("Foreign face below the apex") {
+        obstruction.z = 520;
+    }
+    SUBCASE("Too little room beside the cap") {
+        obstruction = {0, 100, 580};
+    }
+    SUBCASE("Too little headroom above the pot") {
+        obstruction.z = top + 180;
+    }
+    WorldMesh mesh;
+    const Vec3 base(x, -8392, 160), foot(x + offset, -8392, 489);
+    Vec3 out(0, 1, 0);
+    for (int i = 0; i < 4; ++i) {
+        const auto right = glm::cross(up, out);
+        const auto at = [&](float u, float z) { return base + out * 256.f + right * u + up * z; };
+        if (i < pitches)
+            exteriorFace(mesh, {at(256, 256), base + up * 384.f, at(-256, 256), at(-128, 256), at(128, 256)},
+                         glm::normalize(up + .5f * out));
+        for (int j = 0; j < 4; ++j) {
+            const float u = j * 128.f - 256;
+            exteriorFace(mesh, {at(u, 0), at(u + 128, 0), at(u + 128, 256), at(u, 256)}, out,
+                         entrance && i == 0 && j == 1);
+            auto& wall = mesh.batches.back();
+            wall.texture = "oak-panel";
+            for (auto& p : wall.vertices) {
+                p.u = (glm::dot(Vec3(p.x, p.y, p.z) - base, right) - u) / 128;
+                p.v = 1 - (p.z - base.z) / 256;
+            }
+        }
+        out = right;
+    }
+    if (reverse)
+        std::ranges::reverse(mesh.batches);
+    if (obstruction.z > 0) {
+        const auto a = Vec3(foot.x, foot.y, 0) + obstruction;
+        exteriorFace(mesh, {a, a + Vec3(8, 0, 0), a + Vec3(8, 8, 0), a + Vec3(0, 8, 0)}, up);
+    }
+    std::vector<std::array<Vec3, 3>> solids, shelters;
+    const auto timber = [](auto name) { return name == "oak-panel"; };
+    // A small foreign face blocks the shaft without producing trim of its own.
+    auto bare = mesh;
+    const auto a = foot + up * 80.f;
+    exteriorFace(bare, {a, a + Vec3(8, 0, 0), a + Vec3(0, 8, 0)}, up);
+    const auto baseline = addArchitecture(bare, {}, {}, nullptr, nullptr, {timber, {}, {}});
+    const auto count = addArchitecture(mesh, {}, {}, &solids, &shelters, {timber, {}, {}});
+    CHECK(shelters.empty());
+    CHECK(count == baseline + (stack ? 232u : 0u));
+    REQUIRE(solids.size() == (stack ? 20u : 0u));
+    REQUIRE(mesh.chimneys.size() == (stack ? 1u : 0u));
+    if (!stack)
+        return;
+    const auto& chimney = mesh.chimneys.front();
+    CHECK(chimney.foot == foot);
+    CHECK(chimney.downhill == Vec3(offset > 0 ? 1 : -1, 0, 0));
+    CHECK(chimney.foot.z + chimney.cap.x == top);
+    game::Collider flight;
+    for (const auto& tri : solids) {
+        const auto n = glm::cross(tri[1] - tri[0], tri[2] - tri[0]);
+        REQUIRE(glm::length(n) > .01f);
+        CHECK(n.z >= -.001f);
+        flight.addFace(tri, n);
+    }
+    CHECK(flight.floorUnder(foot + Vec3(4, 1, 0), top + 1) == doctest::Approx(top));
+    CHECK_FALSE(flight.clear(foot + Vec3(-90, 0, 60), foot + Vec3(90, 0, 60)));
+    const auto contact = foot + Vec3(55, 0, 20);
+    CHECK(flight.pushOut(contact, 37, 192, 32).x > contact.x + 12);
+    for (auto p : {foot + Vec3(0, 74, 60), Vec3(foot.x, foot.y, top + 1)}) {
+        CHECK(flight.clear(p - Vec3(90, 0, 0), p + Vec3(90, 0, 0)));
+        CHECK(flight.pushOut(p, 37, 192, 32) == p);
     }
 }
 
@@ -997,4 +1444,173 @@ TEST_CASE("Surface: exterior window trim follows tiled UVs and leaves both panes
     auto keyed = wall(1);
     keyed.batches.front().colorKey = true;
     CHECK(addArchitecture(keyed, {}, window) == 0);
+}
+
+namespace {
+Vec3 gardenFront(WorldMesh& mesh, int index) {
+    const float left = 384.f * index;
+    for (int i = 0; i < 3; ++i) {
+        auto wall = timberWall(1, index % 2 == 0);
+        auto& panel = wall.batches.front();
+        if (i == 0) {
+            panel.texture = "door";
+            panel.clickableFaces.push_back(0);
+        } else if (i == 1)
+            panel.texture = "glass";
+        for (auto& v : panel.vertices)
+            v.x += left + 128.f * i;
+        mesh.batches.push_back(std::move(panel));
+    }
+    return {left + 64, 0, 128};
+}
+
+std::size_t fitGarden(WorldMesh& mesh, std::span<const Vec3> centres,
+                      std::span<const DoorPanel> panels = {}) {
+    const auto timber = [](auto name) { return name == "oak-panel"; };
+    const auto glass = [](auto name) { return name == "glass"; };
+    const auto before = mesh.batches.size();
+    std::vector<std::array<Vec3, 3>> solids, shelters;
+    const auto clicks = mesh.batches.front().clickableFaces;
+    const auto count = addArchitecture(mesh, {}, glass, &solids, &shelters, {timber, panels, {}, centres});
+    CHECK(solids.empty());
+    CHECK(shelters.empty());
+    CHECK(mesh.faces.empty());
+    REQUIRE(mesh.batches.size() == before + 1);
+    CHECK(mesh.batches.front().clickableFaces == clicks);
+    CHECK(mesh.batches.back().texture == kTrimTexture);
+    CHECK(mesh.batches.back().clickableFaces.empty());
+    return count;
+}
+} // namespace
+
+TEST_CASE("Surface: a garden box hangs between corbels without disturbing the doorway or shutter") {
+    WorldMesh mesh;
+    std::vector<Vec3> centres{gardenFront(mesh, 0)};
+    std::vector<DoorPanel> panels;
+    bool allowed = false;
+    SUBCASE("A full mirrored bay beside an original home") {
+        allowed = true;
+    }
+    SUBCASE("Subpixel rounding in the neighbouring panel") {
+        for (auto& v : mesh.batches.front().vertices) {
+            v.nx = .00001f;
+            v.x += v.x > 0 ? .001f : 0;
+        }
+        centres.front().x += .001f;
+        allowed = true;
+    }
+    SUBCASE("A permit needs a physical clickable door") {
+        mesh.batches.front().clickableFaces.clear();
+    }
+    SUBCASE("Two permits occupy the same centre") {
+        centres.push_back(centres.front());
+    }
+    SUBCASE("Two leaves coincide even though their normals disagree") {
+        auto other = mesh.batches.front();
+        for (auto& v : other.vertices)
+            v.ny = 1;
+        mesh.batches.push_back(std::move(other));
+    }
+    SUBCASE("A skewed normal is not the same wall direction") {
+        for (auto& v : mesh.batches.front().vertices)
+            v.nx = .001f;
+    }
+    SUBCASE("The opposite wall has no authority over this sill") {
+        for (auto& v : mesh.batches.front().vertices)
+            v.ny = 1;
+    }
+    SUBCASE("A narrower entrance is not the original bay") {
+        for (auto& v : mesh.batches.front().vertices)
+            v.x = 64 + .9375f * (v.x - 64);
+    }
+    SUBCASE("A projecting sign crosses the box") {
+        exteriorFace(mesh, {{179, -10, 76}, {179, -60, 76}, {179, -60, 103}, {179, -10, 103}}, {-1, 0, 0},
+                     true);
+    }
+    SUBCASE("A clickable pane") {
+        mesh.batches[1].clickableFaces.push_back(0);
+    }
+    SUBCASE("An added door covers the window") {
+        panels.push_back({{192, 0, 112}, {0, -1, 0}, 80, 224});
+    }
+    SUBCASE("A partial repeat") {
+        for (auto& v : mesh.batches[1].vertices)
+            v.v *= .91f;
+    }
+    SUBCASE("A different wall plane") {
+        centres.front().y += 2;
+    }
+    SUBCASE("An upstairs window") {
+        for (auto& v : mesh.batches[1].vertices)
+            v.z += 256;
+    }
+    auto plain = mesh;
+    const auto base = fitGarden(plain, {}, panels);
+    const auto count = fitGarden(mesh, centres, panels);
+    const auto& before = plain.batches.back();
+    const auto& after = mesh.batches.back();
+    REQUIRE(after.vertices.size() >= before.vertices.size());
+    CHECK(std::ranges::equal(
+        before.vertices, std::span(after.vertices).first(before.vertices.size()),
+        [](const auto& a, const auto& b) { return a.x == b.x && a.y == b.y && a.z == b.z; }));
+    const auto box = std::span(after.vertices).subspan(before.vertices.size());
+    if (!allowed) {
+        CHECK(count == base);
+        CHECK(box.empty());
+        return;
+    }
+    REQUIRE(count > base);
+    CHECK(count - base <= 280);
+    CHECK(box.size() <= 420);
+    CHECK(std::ranges::any_of(before.vertices, [](const auto& v) { return v.x > 256 && v.y < -21; }));
+    unsigned brackets = 0;
+    bool blooms = false;
+    constexpr float sill = .38f * 256;
+    for (const auto& v : box) {
+        const float x = v.x - 192;
+        if (std::abs(x) > 34 || v.y > 0 || v.y <= -32 || v.z < sill - 38 || v.z > sill + 20)
+            FAIL("Box extends beyond the reserved sill or into the collision margin");
+        if (v.z > sill - 8 && v.y >= -16.14f)
+            FAIL("Plant crosses the stone sill");
+        if (v.y == 0 && v.z < sill - 30)
+            brackets |= x < 0 ? 1u : 2u;
+        blooms |= v.z > sill + 10;
+    }
+    CHECK(brackets == 3);
+    CHECK(blooms);
+}
+
+TEST_CASE("Surface: two residential entrances share one window without duplicating the box") {
+    WorldMesh wall;
+    const auto left = gardenFront(wall, 0);
+    auto right = left;
+    right.x += 256;
+    wall.batches.back().texture = "door";
+    wall.batches.back().clickableFaces.push_back(0);
+    auto plain = wall, fromRight = wall;
+    const auto base = fitGarden(plain, {});
+    const auto once = fitGarden(fromRight, std::span(&right, 1));
+    REQUIRE(once > base);
+    const std::array both{left, right};
+    CHECK(fitGarden(wall, both) == once);
+}
+
+TEST_CASE("Surface: a street with nine eligible fronts carries at most six window boxes") {
+    WorldMesh street;
+    std::vector<Vec3> homes;
+    for (int i = 0; i < 9; ++i)
+        homes.push_back(gardenFront(street, i));
+    auto bare = street, single = street;
+    const auto base = fitGarden(bare, {});
+    const auto first = fitGarden(single, std::span(homes).first(1));
+    REQUIRE(first > base);
+    const auto total = fitGarden(street, homes);
+    CHECK(total - base == 6 * (first - base));
+    const auto& trim = street.batches.back();
+    const auto n = bare.batches.back().vertices.size();
+    REQUIRE(trim.vertices.size() > n);
+    std::array<bool, 9> occupied{};
+    for (const auto& v : std::span(trim.vertices).subspan(n))
+        occupied.at(static_cast<std::size_t>(v.x / 384)) = true;
+    CHECK(std::ranges::count(occupied, true) == 6);
 }

@@ -8,6 +8,8 @@
 #include <initializer_list>
 #include <numbers>
 
+#include "actor_neck.h"
+
 namespace mm6r::assets {
 void buildFace(Actor& actor, bool skirt, u32 variant, Vec3 skin, Vec3 hair, const ResidentArt* art, u32 tile);
 namespace {
@@ -162,9 +164,11 @@ core::Image wardrobe(const core::Image& front, Vec3 skin, Vec3 hair, const Resid
         }
         tint = glm::mix(tint, Vec3(157, 106, 57), 0.15f * std::min(2u, costume.rank));
     }
+    // Leave 96 rows between the cloth panels for the exposed neck. Fingers
+    // keep their narrow strip down the left edge of all three panels.
     for (u32 row = 0; row < 2; ++row) {
-        for (u32 j = 0; j < 176; ++j) {
-            const float v = static_cast<float>(j) / 176;
+        for (u32 j = 0; j < 128; ++j) {
+            const float v = static_cast<float>(j) / 128;
             for (u32 i = 0; i < 164; ++i) {
                 const float u = static_cast<float>(i) / 164;
                 const float thread = fabric(1, 0, u, v);
@@ -174,7 +178,7 @@ core::Image wardrobe(const core::Image& front, Vec3 skin, Vec3 hair, const Resid
                 const float dye = costume.style == Outfit::Resident ? .795f + .165f * thread + .05f * grain()
                                                                     : .68f + .28f * thread + .095f * grain();
                 const auto c = base * dye;
-                result.at(i, 160 + row * 176 + j) = {byte(c.x), byte(c.y), byte(c.z), 255};
+                result.at(i, (row ? 384 : 160) + j) = {byte(c.x), byte(c.y), byte(c.z), 255};
             }
         }
     }
@@ -294,7 +298,7 @@ void paintHands(core::Image& atlas, Vec3 skin, u32 variant) {
 
 Vec2 fabricUV(Cloth cloth, float u, float v) {
     if (cloth == Coat || cloth == Hem)
-        return {(16 + 141 * u) / 512, ((cloth == Coat ? 165.0f : 341.0f) + 166 * v) / 512};
+        return {(16 + 141 * u) / 512, ((cloth == Coat ? 165.0f : 389.0f) + 118 * v) / 512};
     return swatch(cloth, u, v);
 }
 
@@ -309,34 +313,41 @@ struct Sample {
 // is the original analytic finger, shared with the static mesh.
 constexpr int kFingerSteps = 40;
 using FingerOffsets = std::array<Vec3, kFingerSteps + 1>;
-void bendDigit(FingerOffsets& offset, float length, float spread, float curl, bool thumb, float amount) {
+void bendDigit(FingerOffsets& offset, float length, float spread, float curl, std::size_t digit,
+               float amount) {
     offset[0] = Vec3(0);
     for (int i = 0; i < kFingerSteps; ++i) {
         const float t = (i + .5f) / kFingerSteps;
         const float rest = .15f + curl * std::max(0.f, t - .27f);
         Vec3 tangent(spread, -length * std::sin(rest), length * std::cos(rest));
         Vec3 bent;
-        if (thumb) {
-            // Swing out of the fingers' path before opposing the thumb.
-            // Roll the distal joint back onto the outside of the index.
+        if (digit == 4) {
+            // Clear the index nail before laying the thumb across the
+            // curled index and middle fingers.
             const float fan = 1.8f - 1.6f * t;
             tangent.x *= fan;
             tangent.y -= 5.1f * fan;
             tangent.z *= .86f;
             const float speed = glm::length(tangent);
-            const float across = .55f - .64f * ramp(.18f, .50f, t) - .90f * ramp(.54f, .86f, t);
-            const float clear = .24f * ramp(.1f, .72f, amount) * ramp(1, .72f, amount);
+            const float across = .37f - .46f * ramp(.18f, .50f, t) - .90f * ramp(.54f, .86f, t);
+            const float clear = .24f * ramp(.1f, .72f, amount) * ramp(1, .81f, amount);
             const float yaw = glm::mix(std::asin(tangent.x / speed), across, ramp(.22f, 1, amount));
             const float flex = glm::mix(std::atan2(-tangent.y, tangent.z),
-                                        1.31f - 1.09f * ramp(.36f, .82f, t) + clear, ramp(0, .77f, amount));
+                                        1.26f - 1.07f * ramp(.36f, .82f, t) + clear, ramp(0, .77f, amount));
             bent =
                 speed * Vec3(std::sin(yaw), -std::cos(yaw) * std::sin(flex), std::cos(yaw) * std::cos(flex));
         } else {
-            // Knuckle, proximal and distal interphalangeal joints.
-            const float closed = .15f + 1.03f * ramp(.02f, .26f, t) + 1.62f * ramp(.37f, .64f, t) +
-                                 .92f * ramp(.665f, .895f, t);
+            // Little finger through index. Fold each pad onto the curved
+            // palm and draw the fingertips together beyond the webbing.
+            constexpr std::array<float, 4> knuckle{1.32f, 1.30f, 1.26f, 1.33f};
+            constexpr std::array<float, 4> inward{8, 2, -1, -5};
+            const float closed = .15f + knuckle[digit] * ramp(.02f, .26f, t) + 1.75f * ramp(.35f, .66f, t) +
+                                 1.05f * ramp(.665f, .895f, t);
             const float angle = glm::mix(rest, closed, amount);
-            bent = Vec3(spread, -length * std::sin(angle), length * std::cos(angle));
+            // Preserve the length of the tangent as its lateral component changes.
+            const float across = spread + amount * inward[digit] * ramp(.20f, .76f, t);
+            const float arc = std::sqrt(length * length + spread * spread - across * across);
+            bent = Vec3(across, -arc * std::sin(angle), arc * std::cos(angle));
         }
         offset[i + 1] = offset[i] + (bent - tangent) / static_cast<float>(kFingerSteps);
     }
@@ -423,25 +434,29 @@ struct Figure {
         const float edge = ramp(.810f, .830f, z) * ramp(.881f, .864f, z);
         const float relief =
             .0025f * ridge(d / .30f) - .0011f * ridge((d + .37f) / .26f) - .001f * ridge((d - .43f) / .32f);
-        p += Vec3(c, s, 0) * (edge * relief);
+        // Curve the nape inward between the raised collar and the base of the skull.
+        const float nape = ramp(-.35f, -.75f, c) * ramp(.852f, .865f, z) * ramp(.878f, .865f, z);
+        p += Vec3(c, s, 0) * (edge * relief - .001f * nape);
         // Tuck in above the thyroid cartilage, then turn the surface under
         // the mandible. Keep the moving chin free in front of this fold.
-        const float fold = ramp(.841f, .853f, z) * ramp(.875f, .858f, z);
+        const float fold = ramp(.836f, .857f, z) * ramp(.875f, .858f, z);
         const float reach = (skirt ? .0105f : .0078f) - .001f * build;
-        p.x += ramp(.42f, .98f, c) * (reach * fold - .0016f * edge * ridge((z - .841f) / .006f));
+        p.x += ramp(.42f, .98f, c) * (reach * fold - .0008f * edge * ridge((z - .838f) / .009f));
         return p;
     }
 
     void head(u32 variant, Vec3 skin, Vec3 hair, const ResidentArt* art, u32 tile) {
         patch(48, 32, true, [&](float u, float v) {
             const float t = kTurn * (u - 0.5f), z = 0.784f + 0.120f * v;
-            // Mirrored half circumference in the first 24 skin columns.
-            const Vec2 uv(1.5f + 20 * std::abs(2 * u - 1), 2.5f + 59 * v);
+            const float angle = std::abs(t);
+            const Vec2 uv(ThroatBand::column(angle), ThroatBand(angle, skirt).row(z * 1000));
             // Carry the short underside of the chin with the skull through
             // head turns. The Neck slot itself belongs to the speaking jaw.
             const float under = ramp(.840f, .860f, z) * ramp(.16f, .95f, std::cos(t));
             const float follow = glm::mix(ramp(.797f, .886f, z), 1.f, under);
-            return Sample{neckSkin(t, z), uv / 512.f, {Spine, Head, follow, .66f + .2f * under, 0}};
+            return Sample{neckSkin(t, z),
+                          uv / 512.f,
+                          {Spine, Head, follow, .66f + .2f * under, 0, ActorMaterial::Skin}};
         });
         buildFace(actor, skirt, variant, skin, hair, art, tile);
         if (skirt && cut != Courier && cut != Mantle) {
@@ -866,7 +881,7 @@ struct Figure {
             const float curl = d.curl + 0.064f * handed * side;
             FingerOffsets offset;
             if (closure > 0)
-                bendDigit(offset, d.length, d.spread, curl, thumb, closure);
+                bendDigit(offset, d.length, d.spread, curl, i, closure);
             const auto centre = [&](float t) {
                 if (held(hand)) {
                     if (thumb)
@@ -1241,19 +1256,27 @@ FingerPose curlFingers(const Rig& rig, bool left, float curl) {
 void buildFigure(Actor& actor, const core::Image& front, u32 variant, const ResidentArt* art) {
     Figure figure{actor, variant};
     const u32 pigment = variant * 2654435761u;
-    const u32 tile = (pigment >> 30) + (figure.skirt ? 0u : 4u);
-    constexpr std::array<Vec3, 8> tones{Vec3(207, 151, 122), Vec3(184, 127, 94),  Vec3(193, 138, 109),
-                                        Vec3(117, 68, 45),   Vec3(201, 141, 109), Vec3(168, 106, 77),
-                                        Vec3(188, 130, 103), Vec3(110, 69, 47)};
-    constexpr std::array<Vec3, 8> shades{Vec3(81, 41, 23), Vec3(48, 29, 20),   Vec3(103, 79, 60),
-                                         Vec3(43, 27, 22), Vec3(145, 107, 68), Vec3(53, 32, 19),
-                                         Vec3(92, 84, 78), Vec3(40, 24, 19)};
+    // Choose the sheet independently of the column. Missing art must not
+    // change the underlying facial proportions, pose or wardrobe.
+    const bool extra = art && !art->extraFaces.empty() && (art->faces.empty() || (pigment & (1u << 28)));
+    const u32 tile = (pigment >> 30) + (figure.skirt ? 0u : 4u) + (extra ? 8u : 0u);
+    constexpr std::array<Vec3, 16> tones{
+        Vec3(207, 151, 122), Vec3(184, 127, 94),  Vec3(193, 138, 109), Vec3(117, 68, 45),
+        Vec3(201, 141, 109), Vec3(168, 106, 77),  Vec3(188, 130, 103), Vec3(110, 69, 47),
+        Vec3(194, 162, 147), Vec3(182, 135, 107), Vec3(191, 147, 118), Vec3(157, 106, 76),
+        Vec3(192, 148, 133), Vec3(181, 132, 105), Vec3(181, 132, 105), Vec3(132, 88, 67)};
+    constexpr std::array<Vec3, 16> shades{
+        Vec3(81, 41, 23),   Vec3(48, 29, 20), Vec3(103, 79, 60),   Vec3(43, 27, 22),
+        Vec3(145, 107, 68), Vec3(53, 32, 19), Vec3(92, 84, 78),    Vec3(40, 24, 19),
+        Vec3(148, 92, 57),  Vec3(53, 37, 32), Vec3(133, 124, 113), Vec3(36, 26, 22),
+        Vec3(129, 68, 35),  Vec3(46, 31, 22), Vec3(123, 111, 98),  Vec3(58, 50, 48)};
     // A different slice of the same stable ID lets each complexion carry
     // the full range of hair colours. Keep the original trim under hats.
     constexpr std::array<Vec3, 8> uncovered{Vec3(33, 25, 27),   shades[0], shades[2], Vec3(126, 84, 47),
                                             Vec3(125, 114, 98), shades[3], shades[1], Vec3(108, 54, 33)};
-    const auto tint =
-        figure.skirt && !hasHeadwear(actor.rig.costume.style) ? uncovered[(pigment >> 20) & 7] : shades[tile];
+    const auto tint = figure.skirt && !hasHeadwear(actor.rig.costume.style) && tile != 10
+                          ? uncovered[(pigment >> 20) & 7]
+                          : shades[tile];
     const auto hair = sample(front, 0.02f, 0.09f, {88, 53, 25}) * 0.10f + tint * 0.90f;
     const auto skin = tones[tile];
     actor.surface.picture = wardrobe(front, skin, hair, art, variant, actor.rig.costume);

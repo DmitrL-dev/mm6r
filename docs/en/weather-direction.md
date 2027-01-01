@@ -14,7 +14,9 @@ Visits need modern graphics (`ModernGraphics=1`), textures, lighting and the enh
 
 **At the counter.** Bramm’s coins land one at a time and bounce to different heights on the towel. Both land with a thud when wet. Once dry, the first one rings out in silver. At Fenla’s you hear rain inside the jar, a low rumble, a breath and a click. If you let the storm out, thunder pushes the lid up from inside. The lid bounces and settles. At the click, [one drop shoots straight up](../../src/app/counter_action.h) out of the jar. At Mell’s the camera frames a honey pot and spoon. The song beyond the door and the apprentice’s voice live in the text. No animated hand picks up the coins or the spoon.
 
-**During a storm.** The [delay before the rumble](../../src/app/storm_echo.h) starts at the flash and continues across the threshold. If the party makes it inside in time, the [sound](../../src/audio/foley.cpp) is muffled. There are three variants of the rumble. At Rupp’s, watch the window catch the flash and the hanging spoon tremble at the thunder. The player’s answer triggers the storm in Fenla’s jar even in clear weather.
+**During a storm.** The [delay before the rumble](../../src/app/storm_echo.h) starts at the flash and continues across the threshold. Each of the three thunderclaps has an outdoor recording and a muffled indoor one. [The game chooses between them](../../src/app/local_weather.cpp) when the sound reaches you. Under an awning, you hear a softer clap from the start. If the thunder begins outside, stepping indoors and back out smoothly changes the volume of the same rumble without replaying the clap.
+
+At Rupp’s, watch the window catch the flash and the hanging spoon tremble at the thunder. Your answer can trigger the storm in Fenla’s jar even on a clear day. The next answer or `Esc` can [cut the jar sound short](../../src/app/visit_controls.cpp). Thunder outside plays on a separate channel.
 
 Section 1 sketches a scene. Section 2 breaks down the movement. Section 3 describes the states of the models. Section 4 collects details to consider when animating individual homes.
 
@@ -60,9 +62,13 @@ Use these timings as starting points. Try them at a walk, at speed, standing sti
 
 On a clear night the moon supplies a directional glint. At new moon, a silhouette against the sky can be enough. Aurora colours the upward rim of a helm. A rainbow needs the right light, droplets and viewing direction. During a solar eclipse direct light falls first, revealing the lamp’s own flame at the window. During a lunar eclipse the moonlit side changes. Local fire and the state of the clue persist.
 
-### Faces, text and silence
+### Weather on HUD portraits
 
-Outdoors the [party and hireling portraits](../../src/ui/painter.cpp) share the light of the sky. The [portrait shader](../../shaders/portrait/fs_portrait.sc) adjusts colour and highlights and adds water, frost and dust. Each face has a different pattern. A roof cuts down the incoming drops while retained moisture dries gradually. The effect works on the image. It does not track a particular drop down a three-dimensional cheek.
+With modern graphics, the [party and hireling portraits](../../src/ui/painter.cpp) share the outdoor sky. The [portrait shader](../../shaders/portrait/fs_portrait.sc) picks out warm tones on the cheeks below the eyes. Cold and heat bring different colours to them. Heat can also give the brow a sheen.
+
+Turn across the wind in rain. The downwind side of the picture catches less fresh rain. Under full cover, fresh drops stop. Water can still run down the sides of a wet face while it [dries](../../src/assets/atmosphere.cpp). This part of the effect fades as `damp` falls from 0.85 to 0.45. Frost weakens it. The shader uses the stronger of fresh rain and runoff for each moving glint. It draws a pattern for each seat without tracking individual drops.
+
+### Faces, text and silence
 
 With modern graphics, watch the four hero portraits on the outdoor HUD when lightning flashes brightly ahead. In a natural pause between expressions, a hero with a neutral face may [blink once](../../src/app/local_weather.cpp). The eyes close 60–100 ms after peak brightness. The delay varies by face and party slot. The HUD shows the hero’s original closed-eye picture (expression 13) for 125 ms. Sleep, death and other conditions keep their own portraits. A grimace of pain or any other expression interrupts the blink immediately. Pausing cannot repeat the response. Entering a house or switching to Classic graphics cancels it.
 
@@ -70,7 +76,7 @@ The portraits respond even with `Models3D` off. A [passer-by’s eyelids](../../
 
 With `Models3D` on, visit the same speaker by day and at night in a room where you can see a side window from the counter. Watch the cheek nearest the window when lightning strikes. As the speaker turns, follow the glint of the window in the eyes.
 
-The 11 residents with clues have **86 weather lines in 44 greetings**. Including general observations by residents, the three collections have 252 bilingual weather lines. All 34 greetings after an ending distinguish rain from thunder. Flags select the greeting first. The [visit controls](../../src/app/visit_controls.cpp) then check conditions in priority order. For each condition the greeting’s line takes precedence over the resident’s general one. When rain and thunder coincide, `thunder` comes before `rain`.
+The 11 residents with clues have **86 weather lines in 44 greetings**. All 34 greetings after an investigation ends distinguish rain from thunder. Speak to Fenla again in the snow, or to Bramm and Mell in the rain. Each has two lines that depend on your earlier choice. Including general observations, the three collections have 258 bilingual weather lines. Flags select the greeting first. The [visit controls](../../src/app/visit_controls.cpp) then check conditions in priority order. For each condition the greeting’s line takes precedence over the resident’s general one. When rain and thunder coincide, `thunder` comes before `rain`.
 
 Save outside before meeting Tann or inspecting any clues. Use that save to compare all three answers in rain without thunder. Split the feather (`2`) and Runa offers to split the roof (`halves`). Leave Tann the luck (`3`) and Runa wonders where to dry her trousers (`pockets`). Her gesture stays the same. If you take the noisy luck (`1`), visit Meret. In `buckle` she wonders how to cover her entire rain-slick yard with a sheet.
 

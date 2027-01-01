@@ -12,12 +12,33 @@ using mm6r::render::kShadowReach;
 using mm6r::render::ShadowCascade;
 using mm6r::render::shadowCascades;
 using mm6r::render::shadowCoverage;
+using mm6r::render::shadowStrength;
 
 namespace {
 
 const Vec3 kLow(-32768.0f, -32768.0f, 0.0f);
 const Vec3 kHigh(32768.0f, 32768.0f, 8000.0f);
 constexpr int kResolution = 2048;
+
+TEST_CASE("shadowStrength: the low sun and the fading moon release their shadows continuously") {
+    const Vec3 daylight(1.f), faint(.01f, 0, 0), dim(.025f, 0, 0);
+    CHECK(shadowStrength(-.1f, daylight, true) == 0);
+    CHECK(shadowStrength(.015f, daylight, true) == 0);
+    CHECK(shadowStrength(.0375f, daylight, true) == doctest::Approx(.5f));
+    CHECK(shadowStrength(.06f, daylight, true) == 1);
+    CHECK(shadowStrength(.9f, faint, true) == 0);
+    CHECK(shadowStrength(.9f, dim, true) == doctest::Approx(.5f));
+    CHECK(shadowStrength(.0375f, dim, true) == doctest::Approx(.25f));
+    const float before = shadowStrength(.04999f, daylight, true);
+    const float after = shadowStrength(.05001f, daylight, true);
+    CHECK(before > .8f);
+    CHECK(after > before);
+    CHECK(after - before < .001f);
+    CHECK(shadowStrength(.05f, daylight, false) == 0);
+    CHECK(shadowStrength(.05001f, daylight, false) == 1);
+    CHECK(shadowStrength(.9f, faint, false) == 0);
+    CHECK(shadowStrength(.9f, dim, false) == 1);
+}
 
 glm::vec4 clip(const ShadowCascade& cascade, Vec3 at) {
     return cascade.projection * cascade.view * glm::vec4(at, 1.0f);

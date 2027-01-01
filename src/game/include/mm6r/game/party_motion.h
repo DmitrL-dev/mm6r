@@ -9,6 +9,7 @@
 
 #include <functional>
 #include <optional>
+#include <span>
 
 namespace mm6r::game {
 
@@ -32,6 +33,7 @@ struct Surroundings {
     // Whether going from the first place to the second walks into a monster
     // (Collider::walksInto): the step is not taken at all.
     std::function<bool(Vec3, Vec3)> blocked{};
+    std::span<const core::RoofChimney> chimneys{};
 };
 
 // Advances the party by `seconds` (08-gameplay-systems.md, read from the

@@ -74,6 +74,15 @@ bool remarks(const Json& weather, WeatherRemarks& into) {
     return true;
 }
 
+// Temporary poses belong to a prop, never to a quest or a saved phase.
+std::string_view poseProp(std::string_view pose) {
+    if (pose == "turned_cuffs")
+        return "coat";
+    if (pose == "frost_hook")
+        return "lantern";
+    return {};
+}
+
 enum class Speaker { Resident, ResidentWithClue, Object };
 
 bool dialogue(const Json& place, Conversation& out, StoryKeys& links, Speaker speaker) {
@@ -90,10 +99,13 @@ bool dialogue(const Json& place, Conversation& out, StoryKeys& links, Speaker sp
         if (item.contains("foley") &&
             (item.contains("when") || !text(item, "foley", node.foley) || !identifier(node.foley)))
             return false;
-        if (item.contains("pose") &&
-            (speaker != Speaker::Object || item.contains("when") || field(place, "prop") != "coat" ||
-             !text(item, "pose", node.pose) || node.pose != "turned_cuffs"))
-            return false;
+        if (item.contains("pose")) {
+            if (speaker != Speaker::Object || item.contains("when") || !text(item, "pose", node.pose))
+                return false;
+            const auto prop = poseProp(node.pose);
+            if (prop.empty() || field(place, "prop") != std::string(prop))
+                return false;
+        }
         if (item.contains("look")) {
             const auto& look = field(item, "look");
             if (look == "player")
@@ -212,7 +224,7 @@ core::Result<Story> parseStory(std::string_view input, std::string_view source) 
                     auto& look = person.appearance.emplace_back();
                     if (!change.contains("when") || !keys(change, "when", look.when) ||
                         !text(change, "phase", look.phase) || !identifier(look.phase) ||
-                        look.phase == "turned_cuffs")
+                        !poseProp(look.phase).empty())
                         return core::makeError("Invalid clue phase", std::string(source) + "/" + person.id);
                 }
             }

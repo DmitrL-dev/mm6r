@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <vector>
 
 namespace {
 
@@ -174,6 +175,42 @@ TEST_CASE("Volume: plant geometry is repeatable and occupies all three axes") {
         for (std::size_t i = 0; i < mesh.indices.size(); i += 3) {
             REQUIRE(material(i) == material(i + 1));
             REQUIRE(material(i) == material(i + 2));
+        }
+    }
+}
+
+TEST_CASE("Volume: leafy tips use the cutout and distant sprays stay on the same branches") {
+    const auto midribs = [](const assets::ModelPart& mesh) {
+        std::vector<Vec3> points;
+        for (std::size_t i = 0; i < mesh.uvs.size(); ++i) {
+            const auto uv = mesh.uvs[i];
+            // A tree has only bark and the masked spray, including the tips.
+            if (uv.x >= 0.4f)
+                FAIL("Solid leaf tip outside the foliage mask");
+            if (std::abs(uv.x - 0.3f) < 0.0001f && std::abs(uv.y - 0.5f) < 0.0001f)
+                points.push_back(mesh.positions[i]);
+        }
+        return points;
+    };
+    auto image = rectangle(80, 120);
+    for (u32 variant = 0; variant < 4; ++variant) {
+        CAPTURE(variant);
+        if (variant == 2)
+            std::ranges::fill(image.pixels(), core::Rgba8{210, 222, 236, 255});
+        const auto close = assets::plantVolume(image, assets::Plant::Tree, variant);
+        const auto far = assets::plantVolume(image, assets::Plant::Tree, variant, true);
+        CHECK(close.indices.size() <= 3u * 12424u);
+        CHECK(far.indices.size() <= 3u * 2064u);
+        const auto high = midribs(close);
+        const auto low = midribs(far);
+        REQUIRE(high.size() == 40u * 19u);
+        REQUIRE(low.size() == 40u * 9u);
+        for (Vec3 p : low) {
+            // A small vertical difference remains when fitting each mesh to the painted height.
+            if (!std::ranges::any_of(high, [p](Vec3 q) {
+                    return glm::length(Vec2(p - q)) < 0.001f && std::abs(p.z - q.z) < 2.4f;
+                }))
+                FAIL("Distant spray moved off the full crown");
         }
     }
 }

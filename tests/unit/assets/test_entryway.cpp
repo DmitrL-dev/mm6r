@@ -14,9 +14,9 @@ using namespace mm6r::assets;
 
 TEST_CASE("Room textures: local keys work without an art pack and keep opaque mip levels") {
     std::set<unsigned> samples;
-    for (const auto* key :
-         {"#room-floor", "#room-wall", "#room-ceiling", "#room-beam", "#room-stone", "#room-door",
-          "#room-window", "#room-service", "#room-lime", "#room-oak", "#room-vault", "#room-rose"}) {
+    for (const auto* key : {"#room-floor", "#room-wall", "#room-ceiling", "#room-beam", "#room-stone",
+                            "#room-door", "#room-window", "#room-service", "#room-lime", "#room-oak",
+                            "#room-vault", "#room-rose", "#room-flags", "#room-court"}) {
         CAPTURE(key);
         const auto tile = roomTexture(key, {});
         REQUIRE(tile.width() == 256);
@@ -41,6 +41,42 @@ TEST_CASE("Room textures: local keys work without an art pack and keep opaque mi
     const auto floor = roomTexture("#room-floor", art);
     REQUIRE_FALSE(floor.empty());
     CHECK(floor.at(42, 43).r < 55);
+}
+
+TEST_CASE("Court: stone fields and centre inlay meet at the world-space strip edges") {
+    ArchitectureArt art;
+    for (bool painted : {false, true}) {
+        if (painted) {
+            art.quarry = core::Image(65, 65);
+            std::ranges::fill(art.quarry.pixels(), core::Rgba8{255, 0, 255, 255});
+            for (u32 y = 0; y < 32; ++y)
+                for (u32 x = 33; x < 65; ++x)
+                    art.quarry.at(x, y) = {157, 145, 130, 255};
+        }
+        auto strip = roomTexture("#room-court", art);
+        auto side = roomTexture("#room-flags", art);
+        REQUIRE(strip.width() == 256);
+        REQUIRE(strip.height() == 256);
+        REQUIRE(side.width() == 256);
+        REQUIRE(side.height() == 256);
+        for (u32 level = 0; level < 4; ++level) {
+            const auto half = strip.width() / 2;
+            for (u32 y = 0; y < strip.height(); ++y)
+                for (u32 x = half - (8u >> level); x < half + (8u >> level); ++x)
+                    REQUIRE(strip.at(x, y) == side.at(x, y));
+            // The heart lies across the U seam at x=0. It still reads red
+            // in the third mip level, with the paired blue bands outside.
+            const auto v = 128u >> level;
+            for (u32 x : {0u, strip.width() - 1}) {
+                const auto p = strip.at(x, v);
+                CHECK(p.r > p.b + 24);
+            }
+            const auto blue = strip.at(106u >> level, 0);
+            CHECK(blue.b > blue.r + 24);
+            strip = core::downsample(strip);
+            side = core::downsample(side);
+        }
+    }
 }
 
 TEST_CASE("Room finishes: the same BLV layout carries plaster, long grain and cross-cut ends") {

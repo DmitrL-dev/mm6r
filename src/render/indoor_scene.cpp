@@ -115,6 +115,7 @@ struct GpuBatch {
     std::size_t triangles = 0;
     bool water = false;
     bool terrain = false;
+    bool outcrops = false;
     bool trim = false;
     bool modernOnly = false;
     float materialSurface = 2.0f;
@@ -297,6 +298,7 @@ struct IndoorScene::State {
     bgfx::UniformHandle material = BGFX_INVALID_HANDLE;
     LightingUniforms lighting;
     Texture white; // for lines
+    Texture bedrock;
     std::shared_ptr<RoomFinishes> rooms;
     std::vector<GpuBatch> batches;
     assets::PavedGround paving;
@@ -403,6 +405,12 @@ void IndoorScene::makeBatches(State& state, const assets::WorldMesh& mesh, const
         gpu.colorKey = batch.colorKey;
         gpu.water = batch.water;
         gpu.terrain = batch.terrain;
+        gpu.outcrops = batch.terrain && !batch.water &&
+                       std::ranges::any_of(batch.vertices, [](const auto& v) { return v.sector < 0; });
+        if (gpu.outcrops && !state.bedrock.valid() && !architecture.bedrock.empty()) {
+            state.bedrock =
+                Texture(std::span(&architecture.bedrock, 1), Texture::Filter::Linear, Texture::Wrap::Repeat);
+        }
         gpu.trim = batch.texture == assets::kTrimTexture;
         if (batch.texture == assets::kFurnishingsTexture)
             gpu.roomSurface = LightingUniforms::kClueSurface;
@@ -602,11 +610,14 @@ void IndoorScene::draw(const Camera& camera, IVec2 viewport, const IndoorDrawOpt
     const auto submit = [this, &options, into](u64 state, const std::array<float, 4>& color,
                                                const Texture& texture, const std::array<float, 4>& uvOffset,
                                                bool water = false, bool terrain = false,
-                                               const Finish* gravel = nullptr) {
+                                               const Finish* gravel = nullptr, bool outcrops = false) {
         // Faces are lit; lines are drawn as they are.
         m_state->lighting.set(state == kFaces ? options.lighting
                                               : IndoorLighting{.enabled = false, .lights = {}},
                               water && state == kFaces, terrain && state == kFaces);
+        const auto& rock = m_state->bedrock;
+        if (outcrops && rock.valid())
+            m_state->lighting.setBedrock({rock.handle()});
         const bgfx::TextureHandle handle{texture.handle()};
         bgfx::setTexture(0, m_state->sampler, handle);
         // The same texture held at its edges, for the faces within one copy of it.
@@ -670,7 +681,7 @@ void IndoorScene::draw(const Camera& camera, IVec2 viewport, const IndoorDrawOpt
                 }
                 submit(kFaces, authored && layer == frame.base ? frame.tint : kWhite,
                        authored ? layer->facade : frame.picture(), faceOffset, batch.water, batch.terrain,
-                       gravel);
+                       gravel, material && batch.outcrops);
                 m_state->drawnTriangles += count / 3;
             };
             // The partition is confined to a single outdoor sector. Lines

@@ -4,7 +4,9 @@ from io import BytesIO
 from pathlib import Path
 import stat
 import sys
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 import warnings
 import wave
 import zipfile
@@ -13,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from check_package import check_archive
 from package import SCENE_SOUNDS, valid_sound
+from package_macos import WORLD_RESOURCES, resources, verify_resources
 
 
 def sound(frames=1, rate=22050):
@@ -25,15 +28,17 @@ def sound(frames=1, rate=22050):
 
 MAC_PROGRAM = "mm6r.app/Contents/MacOS/mm6r"
 MAC_ROOT = "mm6r.app/Contents/Resources/"
-MAC_JSON = ("rules/mm6.json", "ui/visits.json", "ui/stories/last_post.json",
-            "ui/stories/neighbours.json", "ui/stories/thaw.json")
+BEDROCK = "ui/images/bedrock.png"
+FACE_ATLASES = ("ui/images/resident_faces.png", "ui/images/resident_faces_extra.png")
+MAC_RESOURCES = ("rules/mm6.json", "ui/visits.json", "ui/stories/last_post.json",
+                 "ui/stories/neighbours.json", "ui/stories/thaw.json", BEDROCK, *FACE_ATLASES)
 
 
 def check(program, root, sounds, *, omit=None, link=None, empty=None):
     with zipfile.ZipFile(BytesIO(), "w") as archive:
         archive.writestr(program, b"test")
-        if program == MAC_PROGRAM:
-            for name in MAC_JSON:
+        if program.endswith("/Contents/MacOS/mm6r"):
+            for name in MAC_RESOURCES:
                 if name == omit:
                     continue
                 item = zipfile.ZipInfo(root + name)
@@ -74,17 +79,53 @@ class SceneSounds(unittest.TestCase):
                 for bad in (data[:43], data + bytes(2), sound(rate=44100), b"RIFX" + data[4:]):
                     self.assertTrue(check(program, root, entries[:-1] + [(key, bad)]))
 
+    def test_macos_required_images(self):
+        for name in (BEDROCK, *FACE_ATLASES):
+            self.assertTrue((ROOT / name).is_file(), name)
+            index = b"".join(path.encode() + b"\0" for path in sorted(WORLD_RESOURCES - {name}))
+            with self.subTest(omit=name), TemporaryDirectory() as folder:
+                with patch("package_macos.subprocess.check_output", return_value=index):
+                    with self.assertRaises(SystemExit) as failure:
+                        resources(Path(folder))
+                self.assertIn(name, str(failure.exception))
+                self.assertFalse(list(Path(folder).iterdir()))
+
+    def test_macos_bedrock_substitution(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "texture.zip"
+            for source in (BEDROCK, "ui/images/quarry.png"):
+                with zipfile.ZipFile(path, "w") as archive:
+                    archive.write(ROOT / source, MAC_ROOT + BEDROCK)
+                if source == BEDROCK:
+                    verify_resources(path, [BEDROCK])
+                else:
+                    with self.assertRaises(SystemExit) as failure:
+                        verify_resources(path, [BEDROCK])
+                    self.assertIn(BEDROCK, str(failure.exception))
+
+    def test_renamed_macos_bundle(self):
+        sounds = [(key, sound()) for key in sorted(SCENE_SOUNDS)]
+        contents = "Горы и Море 東京.APP/Contents/"
+        program, root = contents + "MacOS/mm6r", contents + "Resources/"
+        self.assertEqual(check(program, root, sounds), [])
+        problems = check(program, root, sounds, omit=BEDROCK)
+        self.assertTrue(any(root + BEDROCK in problem for problem in problems))
+        self.assertTrue(check(program, root, []))
+
     def test_macos_resources(self):
         sounds = [(key, sound()) for key in sorted(SCENE_SOUNDS)]
         self.assertEqual(len(sounds), 21)
         self.assertEqual(check(MAC_PROGRAM, MAC_ROOT, sounds), [])
-        for name in MAC_JSON:
+        for name in MAC_RESOURCES:
             for defect in ("omit", "link", "empty"):
                 with self.subTest(name=name, defect=defect):
                     problems = check(MAC_PROGRAM, MAC_ROOT, sounds, **{defect: name})
                     self.assertTrue(any(MAC_ROOT + name in problem for problem in problems))
             with self.subTest(duplicate=name):
                 self.assertTrue(check(MAC_PROGRAM, MAC_ROOT, sounds + [(name, b"{}")]))
+            with self.subTest(case_duplicate=name):
+                problems = check(MAC_PROGRAM, MAC_ROOT, sounds + [(name.upper(), b"{}")])
+                self.assertTrue(any(MAC_ROOT + name in problem for problem in problems))
         self.assertEqual(check("readme.txt", "", []), [])
 
 

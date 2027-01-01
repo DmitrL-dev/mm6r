@@ -1,13 +1,12 @@
-// One continuous bed of granite across both triangles and neighbouring cells.
-// The atlas has about seven setts across and nine courses down. Work at a
-// slight angle to the road, letting the joints wander over a few metres.
-// Keep the coordinates unwrapped for mip selection and the tangent frame.
+// Wind the granite courses across the street, keeping the original sett
+// density. Two shorter bends vary joint spacing, the long one moves both
+// axes together. Stay in continuous world space for slopes and mip choice.
 vec2 pavingCourses(vec2 at)
 {
 	vec2 p = at * vec2(1.0, -1.0) / 512.0;
-	vec3 bow = sin(vec3(dot(p, vec2(2.13, 3.11)), dot(p, vec2(3.67, -1.72)), dot(p, vec2(0.89, 0.74))));
-	return vec2(1.71 * p.x + 0.15 * p.y, 1.55 * p.y - 0.12 * p.x)
-	       + vec2(0.065, 0.039) * bow.xy + vec2(0.08, -0.033) * bow.z;
+	vec3 bow = sin(vec3(dot(p, vec2(3.31, 4.72)), dot(p, vec2(2.55, -3.29)), dot(p, vec2(-0.08, 2.60))));
+	return vec2(1.625 * p.x + 0.555 * p.y, 1.47 * p.y - 0.50 * p.x)
+	       + vec2(0.055, 0.045) * bow.xy + vec2(0.08, -0.06) * bow.z;
 }
 
 // On paved cells the unused sector darkness carries the eight missing

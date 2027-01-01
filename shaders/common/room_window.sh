@@ -9,7 +9,7 @@
 vec3 roomWindow(vec3 colour, vec3 world, vec3 normal, vec2 uv, vec4 outside, vec4 climate, float seconds)
 {
 	bool exterior = climate.w < 0.0;
-	bool rose = !exterior && normal.y < -0.95;
+	bool rose = !exterior && abs(normal.y) > 0.95;
 	vec2 p = uv - vec2_splat(0.5);
 	// The 144 by 134 lights have a central mullion and a high transom.
 	// The rose is a continuous disc across all its radial triangles.

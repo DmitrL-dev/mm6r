@@ -295,7 +295,8 @@ float nightFog(const WeatherRules& rules, std::span<const float> climates, std::
     const auto draw = [&random] { return static_cast<double>(random.next()) / kWhole; };
     const double chance = draw();
     const double forms = evening + rules.forms[0] + ((rules.forms[1] - rules.forms[0]) * draw());
-    const double lifts = evening + kDay + rules.lifts[0] + ((rules.lifts[1] - rules.lifts[0]) * draw());
+    // Both windows count from the same midnight (31 means 07:00 the next day).
+    const double lifts = evening + rules.lifts[0] + ((rules.lifts[1] - rules.lifts[0]) * draw());
     const double kindDraw = draw();
     if (hours < forms || hours > lifts + rules.ramp) {
         return 0.0f;

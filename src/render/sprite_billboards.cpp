@@ -164,6 +164,7 @@ struct Volume {
                 v[i].uMin = b.blend;
                 v[i].vMin = b.roughness;
                 v[i].uMax = b.metalness;
+                v[i].vMax = static_cast<float>(b.material);
             }
         }
         // Enclose all five source views in one turn-invariant bound.
@@ -512,6 +513,7 @@ struct SpriteBillboards::State {
     };
     std::vector<Drawn> last;
     Vec3 eye{0};
+    Vec3 lodEye{0};
     bool models3D = false;
     assets::Atmosphere air;
     ActorFocus focus;
@@ -563,7 +565,7 @@ struct SpriteBillboards::State {
         if (!models3D || sprite.modelled || sprite.kind == Kind::Mark || sprite.size <= 0) {
             return nullptr;
         }
-        const Vec3 separation = sprite.position - eye;
+        const Vec3 separation = sprite.position - lodEye;
         constexpr float kNear = 6400.0f;
         if (glm::dot(separation, separation) > kNear * kNear) {
             return nullptr;
@@ -647,11 +649,12 @@ struct SpriteBillboards::State {
                              focus.hands != ActorFocus::Hands::Palms;
         if (fingers)
             detail = assets::ActorDetail::Close;
-        // Two bits for detail, one for rigging, twenty for identity and
-        // one for the speaker's hands. The group determines the costume.
+        // A courtier can share a face and standing group with an ordinary resident.
+        const bool courtier = resident && sprite.courtier;
         static_assert(assets::kFaceCount <= (1u << 20));
-        const auto key = (static_cast<u64>(first + pose) << 24) | (static_cast<u64>(fingers) << 23) |
-                         (static_cast<u64>(variant) << 3) | (static_cast<u64>(detail) << 1) | (actor ? 1 : 0);
+        const auto key = (static_cast<u64>(first + pose) << 25) | (static_cast<u64>(courtier) << 24) |
+                         (static_cast<u64>(fingers) << 23) | (static_cast<u64>(variant) << 3) |
+                         (static_cast<u64>(detail) << 1) | (actor ? 1 : 0);
         auto [it, fresh] = volumes.try_emplace(key);
         auto& model = it->second;
         if (fresh) {
@@ -676,7 +679,9 @@ struct SpriteBillboards::State {
             }
             model.plant = plant.has_value();
             if (actor) {
-                const auto outfit = art ? art->costume(first) : assets::Costume{};
+                auto outfit = art ? art->costume(first) : assets::Costume{};
+                if (courtier)
+                    outfit = {assets::Outfit::Noble, variant % 3};
                 auto bound = assets::bindActor(views, body, variant, art, outfit);
                 if (!bound.skin.empty()) {
                     assets::reduceActor(bound, detail);
@@ -805,13 +810,14 @@ SpriteBillboards::~SpriteBillboards() {
     bgfx::destroy(m_state->fountain);
 }
 
-void SpriteBillboards::addGround(const assets::MeshBatch& batch, const core::Image& tile) {
-    m_state->ground.add(batch, tile);
+void SpriteBillboards::addGround(const assets::MeshBatch& batch, const core::Image& tile,
+                                 const assets::MeadowCells* meadow) {
+    m_state->ground.add(batch, tile, meadow);
 }
 
 void SpriteBillboards::beginFrame(const Camera& camera, IVec2 viewport, bool models3D, bool culling,
                                   const assets::Atmosphere& air, const ActorFocus& focus,
-                                  std::span<const Vec4> splashes) {
+                                  std::span<const Vec4> splashes, std::optional<Vec3> lodEye) {
     auto& state = *m_state;
     state.air = air;
     // A replacement view starts with the same speaker's existing history.
@@ -825,6 +831,7 @@ void SpriteBillboards::beginFrame(const Camera& camera, IVec2 viewport, bool mod
         *state.focus.track = {};
     state.focus.track->expire(focus.to.mode, focus.seconds);
     state.eye = camera.position;
+    state.lodEye = lodEye.value_or(camera.position);
     state.models3D = models3D;
     state.splashes = splashes;
     state.culling = culling;

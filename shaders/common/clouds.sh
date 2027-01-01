@@ -5,6 +5,21 @@
 uniform vec4 u_skyPlane; // x: the clouds' height above the camera, y: noise cells a map unit, zw: their drift in cells
 uniform vec4 u_clouds;   // x: cover 0..1, y: size 0 small .. 1 large, z: seconds (the sky's) or how wet the ground is (the world's), w: the clouds' own seconds
 
+// Follow the tangent to H/z at z = 0.30 near the horizon. A finite
+// weather deck recedes below the line of sight. Match both the distance
+// and its slope at the join so the drifting clouds do not bunch up or
+// turn back. All views and light shafts sample the same weather field.
+float cloudRange(float elevation, float classicFloor, bool modern)
+{
+	if (!modern)
+	{
+		return u_skyPlane.x / max(elevation, classicFloor);
+	}
+	float z = max(elevation, 0.0);
+	float distanceToLayer = u_skyPlane.x / max(z, 0.30);
+	return distanceToLayer * (1.0 + max(0.30 - z, 0.0) * (1.0 / 0.30));
+}
+
 // The clouds' noise lies on a lattice of whole numbers kept below 289 and
 // mixed by a polynomial modulo 289, all of it exact in floats: a lattice
 // point has one value whichever cell asks for it, so no cell's side shows as

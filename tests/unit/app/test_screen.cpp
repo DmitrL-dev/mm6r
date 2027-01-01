@@ -1,6 +1,7 @@
 #include "mm6r/app/character_window.h"
 #include "mm6r/app/screen.h"
 #include "mm6r/ui/layout.h"
+#include "mm6r/ui/painter.h"
 
 #include <doctest/doctest.h>
 
@@ -94,8 +95,10 @@ TEST_CASE("the Modern HUD leaves whole corner buttons clickable and lines up the
     CHECK(dials.clockRadius >= 48);
     CHECK(dials.mapRadius >= 52);
     const mm6r::ui::Bindings all = [](std::string_view) { return std::optional<std::string>("1"); };
-    for (const auto screen : {Vec2(640, 480), Vec2(1280, 720), Vec2(1280, 800), Vec2(2592, 1080)}) {
+    for (const auto screen : {Vec2(640, 480), Vec2(1280, 720), Vec2(1280, 800), Vec2(1600, 959),
+                              Vec2(1600, 960), Vec2(2592, 1080)}) {
         CAPTURE(screen.x);
+        CAPTURE(screen.y);
         const float scale = screen.y / 480;
         auto party = mm6r::ui::arrange(layout.value(), {0, 0}, screen, scale, all);
         const auto original = party;
@@ -122,6 +125,27 @@ TEST_CASE("the Modern HUD leaves whole corner buttons clickable and lines up the
         }
         const auto& food = byId("hud.food");
         const auto& gold = byId("hud.gold");
+        // Feed measured advances directly: no particular language or game font.
+        using mm6r::ui::hudLabelScale;
+        const auto lettering = [&](const mm6r::ui::Placed& p, std::string_view ribbon, float wide) {
+            CAPTURE(p.node->id);
+            CHECK_FALSE(hudLabelScale(p, "", scale, 15)); // Classic, including after a switch
+            const auto normal = hudLabelScale(p, ribbon, scale, 15);
+            if (scale == 1) {
+                CHECK_FALSE(normal);
+                return;
+            }
+            REQUIRE(normal);
+            CHECK(*normal == doctest::Approx(scale));
+            const auto fitted = hudLabelScale(p, ribbon, scale, wide);
+            REQUIRE(fitted);
+            CHECK(*fitted * wide == doctest::Approx(p.size.x));
+            CHECK(hudLabelScale(p, ribbon, scale, p.size.x + 1).value_or(0) == 1);
+        };
+        lettering(byId("hud.map"), "#location", 320);
+        lettering(food, "#caption", 36);
+        lettering(gold, "#caption", 110);
+        CHECK_FALSE(hudLabelScale(byId("hud.message"), "#caption", scale, 15));
         CHECK(food.position.y == gold.position.y);
         CHECK_FALSE(overlap(food, byId("hud.buff.fire")));
         CHECK_FALSE(overlap(gold, byId("hud.hireling.3")));

@@ -10,6 +10,7 @@
 #include <numbers>
 
 #include "actor_lids.h"
+#include "actor_neck.h"
 
 namespace mm6r::assets {
 namespace {
@@ -91,6 +92,9 @@ struct Face {
         const float lips = (z - smile(lateral)) / fullness;
         // Glabella, orbital rim, cheek pads and the transition into the jaw.
         float d = (3.7f + cheek) * soft((y - 24) / 27, (z - 897) / 23);
+        // The wider skull and the arch below already carry the cheek forward.
+        // Taper the pad below the lower lid, leaving the temple unchanged.
+        d *= 1 - (.31f + .09f * cheek) * ramp(908, 898, z) * ramp(40, 30, y);
         d -= 4.0f * soft(e / 21, (z - kEyeHeight) / 10.4f);
         d -= .85f * soft((e + 6) / 8, (z - kEyeHeight) / 8);
         d += (gown ? 1.75f : 2.72f) * soft(e / 22, (z - brow(lateral)) / 10);
@@ -163,16 +167,52 @@ struct Face {
     }
 };
 
-// Landmarks of the eight original base-colour tiles, in tile UVs. Attach
-// the albedo to each sculpt's eye corners, brow, nostrils and lip seam.
-Vec3 complexion(const core::Image& atlas, u32 tile, const Face& face, float lateral, float z, float grain) {
+// Coordinates within one portrait, before addressing the 4 by 2 sheet.
+// The centre lines of the eyes, nose and mouth need not coincide.
+struct Landmark {
+    float u, v, halfWidth;
+};
+struct Portrait {
+    Landmark eyes, nose, lips;
+};
+
+Vec2 extraPortrait(u32 slot, const Face& face, float lateral, float z) {
+    constexpr std::array<Portrait, 8> marks{{
+        {{.5005f, .2165f, .2992f}, {.5109f, .5952f, .0850f}, {.5130f, .8489f, .2356f}},
+        {{.5002f, .2063f, .2944f}, {.5110f, .5899f, .0872f}, {.5096f, .8377f, .2401f}},
+        {{.5077f, .2153f, .2731f}, {.5122f, .6019f, .0880f}, {.5130f, .8828f, .2108f}},
+        {{.5079f, .2153f, .2933f}, {.5175f, .5607f, .0951f}, {.5231f, .8331f, .2458f}},
+        {{.4999f, .1939f, .2896f}, {.5094f, .5641f, .0919f}, {.5107f, .8185f, .2266f}},
+        {{.5026f, .1939f, .2832f}, {.5142f, .5706f, .0981f}, {.5164f, .8253f, .2322f}},
+        {{.5065f, .1984f, .2793f}, {.5179f, .5621f, .1019f}, {.5152f, .8140f, .2334f}},
+        {{.5138f, .2029f, .2945f}, {.5164f, .5390f, .1137f}, {.5186f, .8343f, .2458f}},
+    }};
+    const auto& [eyes, nose, lips] = marks[slot];
+    const float y = std::abs(lateral);
+    const float scale = face.gown ? .01595f : .01546f;
+    const float zn = face.nose - 4.2f;
+    const float smile = face.smile(lateral);
+    const float eye = ramp(898, 909, z) * ramp(930, 923, z);
+    const float bridge = ramp(902, zn, z) * ramp(17, 6, y);
+    // Extend along the jaw. Returning to the eye scale below the lower lip
+    // would fold the colour back on itself on the longer faces.
+    const float mouth = ramp(zn, smile + 2, z) * ramp(28, face.mouth, y);
+    float u = glm::mix(.5f + lateral * .0141f, eyes.u + lateral * eyes.halfWidth / face.eye, eye);
+    u = glm::mix(u, nose.u + lateral * (nose.halfWidth / 6) * (1 - .045f * (face.bridge - 8.4f)), bridge);
+    u = glm::mix(u, lips.u + lateral * lips.halfWidth / face.mouth, mouth);
+    float v = eyes.v + (kEyeHeight - z) * scale;
+    v += bridge * (nose.v - (eyes.v + (kEyeHeight - zn) * scale));
+    v += ramp(911, 921, z) * ramp(928, 923, z) * (face.brow(lateral) - 920.5f) * .011f;
+    v = glm::mix(v, lips.v + (smile - z) * .0157f / face.fullness, mouth);
+    return {u, v};
+}
+
+Vec2 basePortrait(u32 tile, const Face& face, float lateral, float z, float eyelid, float brow) {
     const float y = std::abs(lateral);
     const bool woman = tile < 4;
     const float centre = woman ? 0.229f : 0.213f;
     const float eyeSpan = (tile % 4 == 3 ? 0.272f : 0.261f);
-    const float eyelid = ramp(898, 909, z) * ramp(921, 912, z);
     const float bridge = ramp(880, 892, z) * ramp(904, 895, z);
-    const float brow = ramp(911, 921, z) * ramp(928, 923, z);
     const float lips = ramp(886, 877, z) * ramp(861, 870, z);
     const float inner = ramp(15, 5, y);
     const float spread = glm::mix(0.0141f, eyeSpan / face.eye, eyelid + brow);
@@ -192,6 +232,16 @@ Vec3 complexion(const core::Image& atlas, u32 tile, const Face& face, float late
     constexpr std::array<float, 8> lipV{.813f, .811f, .819f, .804f, .780f, .773f, .764f, .753f};
     const float seam = lipV[tile] + (face.smile(lateral) - z) * .0157f / face.fullness;
     v = glm::mix(v, seam, lips * ramp(25, face.mouth, y));
+    return {u, v};
+}
+
+Vec3 complexion(const core::Image& atlas, u32 tile, const Face& face, float lateral, float z, float grain) {
+    const float y = std::abs(lateral);
+    const float eyelid = ramp(898, 909, z) * ramp(921, 912, z);
+    const float brow = ramp(911, 921, z) * ramp(928, 923, z);
+    const auto uv = tile < 8 ? basePortrait(tile, face, lateral, z, eyelid, brow)
+                             : extraPortrait(tile - 8, face, lateral, z);
+    const float u = uv.x, v = uv.y;
     // Extend bare skin at the temples, forehead and jaw. Never sample the
     // adjacent tile, even at the atlas seam.
     const float cover = ramp(.498f, .353f + .049f * (eyelid + brow), std::abs(u - .5f)) *
@@ -199,7 +249,7 @@ Vec3 complexion(const core::Image& atlas, u32 tile, const Face& face, float late
     const auto read = [&](float x, float t) {
         const auto p =
             atlas.at(static_cast<u32>((tile % 4 + std::clamp(x, 0.012f, 0.988f)) * atlas.width() / 4),
-                     static_cast<u32>((tile / 4 + std::clamp(t, 0.012f, 0.988f)) * atlas.height() / 2));
+                     static_cast<u32>((tile % 8 / 4 + std::clamp(t, 0.012f, 0.988f)) * atlas.height() / 2));
         return Vec3(p.r, p.g, p.b);
     };
     const float warmth = 0.035f * soft((y - 16) / 19, (z - 936) / 18);
@@ -213,7 +263,7 @@ Vec3 complexion(const core::Image& atlas, u32 tile, const Face& face, float late
     const float bow = z - 934 - 1.91f * square(y / 25) + .58f * std::sin(.32f * lateral + face.lean);
     const float wrinkle = (line(bow, .61f) + .63f * line(bow - 3.78f, .73f)) -
                           .55f * (line(bow + .88f, .67f) + .63f * line(bow - 2.9f, .78f));
-    const float contrast = tile == 6 ? .15f : woman ? .036f : .072f;
+    const float contrast = tile == 6 || tile == 10 || tile == 14 ? .15f : face.gown ? .036f : .072f;
     const auto side = glm::mix(skin, cheek, .20f) * (1 + .047f * grain - forehead * contrast * wrinkle);
     Vec3 colour = glm::mix(side, read(u, v), cover);
     // The nostrils and vermilion in the tiles already carry some shading.
@@ -244,43 +294,55 @@ Vec3 lidColour(const Face& face, Vec3 base, float e, float z, float grain) {
     const auto gap = face.aperture(e);
     const float upper = z - gap.x, lower = gap.y - z;
     const float along = ramp(11.3f, 8.1f, std::abs(e));
-    const float mask = along * ramp(4.35f, .96f, std::max(upper, lower));
+    // The fold unfolds towards the brow during a blink. Keep the dark
+    // edge in the source portrait out of that moving strip.
+    const float mask = along * ramp(5.1f, 2.25f, std::max(upper, lower));
     const float taper = ramp(9.4f, 3.5f, std::abs(e));
     const float fold = 1.38f + .94f * taper + .23f * (face.arch - 2.5f);
-    const float crease = .20f * line(upper - fold, .85f) * ramp(-9, -4, e);
-    const float rim = .078f * line(lower - .87f, .68f) * taper;
-    const float roll = .059f * soft(e / 9, (upper - 1.12f) / 1.21f);
-    Vec3 lid = face.skin * Vec3(.81f, .715f, .703f) * (1 - crease + rim + roll + .103f * grain);
-    lid = glm::mix(lid, face.skin * Vec3(.54f, .34f, .34f), .78f * line(lower - .16f, .92f));
+    const float crease = .15f * line(upper - fold, .93f) * ramp(-9, -4, e);
+    const float rim = .075f * line(lower - .72f, .49f) * taper;
+    const float roll = .067f * soft(e / 9, (upper - 1.12f) / 1.21f);
+    Vec3 lid = face.skin * Vec3(.85f, .762f, .748f) * (1 - crease + rim + roll + .103f * grain);
+    lid = glm::mix(lid, face.skin * Vec3(.66f, .46f, .44f), .73f * line(lower - .15f, .68f));
     // A fine, tapered lash line stays attached to the moving rim. Let
     // the pink inner corner show through where the lashes run out.
-    const float lashes = line(upper - .27f, (face.gown ? 1.12f : .92f) + .18f * grain);
-    lid = glm::mix(lid, face.skin * .16f, lashes * (.90f + grain * .18f) * ramp(-9, -3, e));
+    const float lashes = line(upper - .22f, (face.gown ? .96f : .78f) + .16f * grain);
+    lid = glm::mix(lid, face.skin * .17f, lashes * (.88f + grain * .18f) * ramp(-8, -2, e));
     return glm::mix(base, lid, mask);
+}
+
+Vec2 irisOffset(const Face& face, float side, float e, float z) {
+    return {e + .20f + side * face.lean * .58f, z - kEyeHeight - .15f};
 }
 
 Vec3 eyeColour(const Face& face, float side, float e, float z, float grain) {
     const auto gap = face.aperture(e);
-    const float y = e + 0.24f + side * face.lean * 1.3f;
-    const float h = z - kEyeHeight - .18f;
-    const float r = std::sqrt(y * y + h * h);
-    const float angle = std::atan2(h, y);
-    const float threads = std::sin(33 * angle + r * .91f) + std::sin(68 * angle - r * 1.64f);
-    const Vec3 pigment = glm::mix(Vec3(124, 85, 44), face.iris, ramp(1.24f, 2.36f, r + .14f * threads));
-    Vec3 iris = pigment * (1.02f - .135f * h + .098f * threads + .26f * grain);
-    iris = glm::mix(Vec3(11, 9, 12), iris, ramp(1.38f, 1.74f, r));
-    iris = glm::mix(iris, Vec3(36, 31, 29), ramp(2.68f, 3.36f, r));
-    Vec3 sclera = glm::mix(Vec3(199, 192, 184), Vec3(151, 118, 111), ramp(3.2f, 9.2f, std::abs(e)));
-    sclera = glm::mix(sclera, Vec3(169, 89, 81), ramp(-6.15f, -8.1f, e));
-    const float shade = .96f - .39f * ramp(3.25f, -.5f, gap.x - z) - .12f * ramp(1.4f, 0, z - gap.y);
-    const auto eye = glm::mix(iris, sclera, ramp(3.1f, 3.87f, r)) * shade;
-    // Keep one subdued ambient catchlight under the moving reflections.
-    const float glint = soft((side * y + .98f) / .84f, (h - .78f) / .67f);
-    return glm::mix(eye, Vec3(224, 230, 234), .76f * glint);
+    const auto offset = irisOffset(face, side, e, z);
+    const float h = offset.y;
+    const float r = glm::length(offset);
+    const float angle = std::atan2(h, offset.x);
+    // Let fibres bend away from the pupil. Vary the transition into the
+    // limbus without distorting the round pupil or outlining the whole iris.
+    const float wave = std::sin(7 * angle + .7f * r) + .42f * std::sin(13 * angle - r);
+    const float fibres = std::sin(23 * angle + wave - .91f * r) + .54f * std::sin(37 * angle + 2.1f * r);
+    const float edge = r + .09f * wave + .08f * grain;
+    const auto pigment = glm::mix(face.iris * Vec3(1.37f, 1.06f, .75f), face.iris, ramp(1.52f, 2.52f, edge));
+    Vec3 iris = pigment * (1.13f - .095f * h + .098f * fibres + .17f * grain);
+    iris *= 1 - .44f * ramp(2.92f, 3.68f, edge);
+    iris = glm::mix(Vec3(12, 10, 13), iris, ramp(1.32f, 1.62f, r));
+
+    // The upper lid shades the globe. Keep the tear duct warm and the
+    // lower sclera subdued even when the head turns into the light.
+    const float corner = ramp(3.35f, 9.f, std::abs(e));
+    Vec3 sclera = glm::mix(Vec3(186, 182, 176), Vec3(145, 115, 108), corner);
+    sclera = glm::mix(sclera, Vec3(162, 91, 83), ramp(-6.15f, -8.1f, e));
+    const float shade = .94f - .38f * ramp(3.84f, -.35f, gap.x - z) - .12f * ramp(1.52f, 0, z - gap.y);
+    return glm::mix(iris, sclera, ramp(3.32f, 4.03f, edge)) * shade;
 }
 
 void paintAtlas(core::Image& image, const Face& face, const ResidentArt* art, u32 tile) {
     const auto size = image.width();
+    const auto* portrait = art ? (tile < 8 ? &art->faces : &art->extraFaces) : nullptr;
     const auto byte = [](float c) { return static_cast<u8>(std::clamp(c, 0.0f, 255.0f)); };
     u32 random = 49;
     for (u32 j = 5 * size / 16; j < size; ++j) {
@@ -305,8 +367,8 @@ void paintAtlas(core::Image& image, const Face& face, const ResidentArt* art, u3
                 const float e = (std::abs(i + 0.5f - 338) - 87) / 8;
                 c = eyeColour(face, side, e, kEyeHeight + (j + 0.5f - kEyeRow - 30) / 6, grain);
             } else {
-                c = art && !art->faces.empty() ? complexion(art->faces, tile, face, y, z, grain)
-                                               : face.paint(y, z, grain);
+                c = portrait && !portrait->empty() ? complexion(*portrait, tile, face, y, z, grain)
+                                                   : face.paint(y, z, grain);
                 const float e = std::abs(y) - face.eye;
                 if (std::abs(e) < 12 && std::abs(z - kEyeHeight) < 10)
                     c = lidColour(face, c, e, z, grain);
@@ -315,25 +377,36 @@ void paintAtlas(core::Image& image, const Face& face, const ResidentArt* art, u3
         }
     }
 
-    // Continue the painted underside of this jaw into the skin strip to
-    // the left of the hands. The contact rises from chin to ear to nape.
-    for (u32 x = 0; x < 24; ++x) {
-        const float angle = kPi * std::clamp((x - 1.f) / 20, 0.f, 1.f);
+    // The throat mirrors left to right. Average the two jaw margins so
+    // a pore or stray whisker on one side cannot extend down the neck.
+    for (u32 x = 16; x < 164; ++x) {
+        const float angle = ThroatBand::angleAt(x);
         const float c = std::cos(angle);
-        const float contact =
-            847 + (face.gown ? 24 : 28) * (1 - c) - (face.gown ? 11 : 14) * square(std::min(0.f, c));
-        const auto uv = skinUv(46, contact) * 512.f;
-        const auto p = image.at(static_cast<u32>(uv.x), static_cast<u32>(uv.y));
-        const Vec3 rim(p.r, p.g, p.b);
-        for (u32 y = 0; y < 64; ++y) {
-            const float z = 784 + (y - 2.f) * (120.f / 59);
+        const ThroatBand band(angle, face.gown);
+        Vec3 rim(0);
+        for (const float side : {-46.f, 46.f}) {
+            const auto uv = skinUv(side, band.contact) * 512.f;
+            for (u32 j = 0; j < 3; ++j) {
+                for (u32 i = 0; i < 3; ++i) {
+                    const auto pixel =
+                        image.at(static_cast<u32>(uv.x) + i - 1, static_cast<u32>(uv.y) + j - 1);
+                    rim += Vec3(pixel.r, pixel.g, pixel.b);
+                }
+            }
+        }
+        rim /= 18.f;
+        for (u32 y = 288; y < 384; ++y) {
+            const float z = band.height(y);
             random = random * 1664525u + 1013904223u;
             const float grain = static_cast<float>(random >> 8) / 16777216.f - .5f;
-            const float fold = soft((z - 830 - 3 * (1 - c)) / 3.2f, angle / 1.6f);
-            const auto base = face.skin * (.94f - .13f * ramp(825, 799, z) - .044f * fold);
-            const float shade = .14f * soft((z - contact + 4) / 16, (angle - 1.28f) / 1.38f);
-            const auto skin =
-                glm::mix(base, rim, .94f * ramp(contact - 21, contact, z)) * (1 + .045f * grain - shade);
+            const float bend = z - 4 * (1 - c);
+            const float fold =
+                soft((bend - 826) / 2.7f, angle / 1.6f) + .76f * soft((bend - 837) / 2.1f, angle / 1.3f);
+            const float tendon = soft((angle - .56f - .022f * (z - 823)) / .38f, (z - 837) / 26);
+            const auto base = face.skin * (.945f - .1f * ramp(825, 799, z) - .032f * fold + .022f * tendon);
+            const float shade = .084f * soft((z - band.contact + 4) / 20, (angle - 1.28f) / 1.38f);
+            const auto skin = glm::mix(base, rim, .94f * ramp(band.contact - 21, band.contact, z)) *
+                              (1 + .078f * grain - shade);
             image.at(x, y) = {byte(skin.x), byte(skin.y), byte(skin.z), 255};
         }
     }
@@ -366,6 +439,7 @@ struct Sample {
     float roughness;
     float blink = 0;
     float jaw = 0;
+    ActorMaterial material = ActorMaterial::Default;
 };
 
 // Normals come from the actual sculpt. Open strips have no texture seam.
@@ -378,7 +452,7 @@ void shell(Actor& actor, int rows, int sides, Shape point, bool wrap = true) {
     for (int j = 0; j <= rows; ++j) {
         for (int i = 0; i <= sides; ++i) {
             const float u = static_cast<float>(i) / sides;
-            const auto [p, uv, r, blink, jaw] = point(u, static_cast<float>(j) / rows);
+            const auto [p, uv, r, blink, jaw, material] = point(u, static_cast<float>(j) / rows);
             const auto k = static_cast<u32>(m.positions.size());
             m.positions.push_back(p * scale);
             m.uvs.push_back(uv);
@@ -386,6 +460,7 @@ void shell(Actor& actor, int rows, int sides, Shape point, bool wrap = true) {
             actor.skin.push_back(blink > 0 ? Binding{Tip, Head, 1 - blink, r, 0}
                                  : jaw > 0 ? Binding{Neck, Head, 1 - jaw, r, 0}
                                            : Binding{Head, Head, 0, r, 0});
+            actor.skin.back().material = material;
             if (i && j)
                 m.indices.insert(m.indices.end(), {k - stride - 1, k - stride, k, k - stride - 1, k, k - 1});
         }
@@ -438,12 +513,35 @@ float mandible(const Face& face, Vec3 p) {
     return ramp(18, 47, p.x) * glm::mix(lip, chin, ramp(2, 10, below));
 }
 
+// Keep UVs and jaw weights on the original sections. Carry the same
+// relief into the temples under the short locks and sideburns.
+Vec3 facialRelief(const Face& face, Vec3 p) {
+    const float y = std::abs(p.y);
+    if (y > 30 && p.z < 932) {
+        // The zygomatic arch stands out above the masseter. A broad
+        // mandible still tapers into it instead of forming a flat wall.
+        const float side = ramp(30, 40, y) * ramp(-10, 5, p.x);
+        const float arch = (.96f - .20f * face.cheek) * soft((p.z - 900) / 21, 0);
+        const float jaw = (.75f + .34f * face.jaw) * soft((p.z - 874) / 23, 0);
+        p.y += std::copysign(side, p.y) * (arch - jaw);
+        p.x += 1.32f * soft((y - 39) / 9, (p.z - 910) / 22) * ramp(2, 30, p.x);
+    }
+    if (p.z < 869) {
+        // Round the turn under the chin without moving the throat contact.
+        const float turn = ramp(847, 848.5f, p.z) * ramp(856, 849, p.z);
+        const float tip = (.42f + .17f * face.chin) * soft(y / 17, (p.z - 860) / 9);
+        p.x += ramp(37, 46, p.x) * (1.64f * turn - tip);
+    }
+    return p;
+}
+
 void portrait(Actor& actor, const Face& face) {
     // Two matching rings meet along the vermilion border. Keep their
     // endpoints coincident beyond the mouth, even with the jaw open.
     constexpr int meridians = 104;
     constexpr int lowerRows = 19;
-    const auto seam = actor.surface.positions.size() + lowerRows * (meridians + 1);
+    // The upper shell starts at the mouth. The lower shell ends there.
+    const auto upperSeam = actor.surface.positions.size();
     for (bool lower : {false, true}) {
         shell(actor, lower ? lowerRows : 59, meridians, [&](float u, float v) {
             // Spend more of the lower rings on the turn under the chin
@@ -458,16 +556,18 @@ void portrait(Actor& actor, const Face& face) {
             const float jawline = 850 + 22 * std::min(1.f, square(p.y / 37));
             const float underside = ramp(jawline + 10, jawline, p.z);
             const float roughness = .66f - .068f * wet + .30f * underside;
-            return Sample{p, skinUv(across, p.z), roughness, 0, lower ? mandible(face, p) : 0};
+            return Sample{facialRelief(face, p),         skinUv(across, p.z), roughness, 0,
+                          lower ? mandible(face, p) : 0, ActorMaterial::Skin};
         });
     }
+    const auto lowerSeam = actor.surface.positions.size() - (meridians + 1);
     // Continue the skin normals across the doubled ring at the cheeks
     // and nape. Keep a sharper crease where the lips meet.
     for (int i = 0; i <= meridians; ++i) {
-        const auto p = actor.surface.positions[seam + i] * (1000 / actor.rig.height);
+        const auto p = actor.surface.positions[lowerSeam + i] * (1000 / actor.rig.height);
         const float blend = p.x < 27 ? 1 : ramp(.67f, 1.f, std::abs(p.y) / face.mouth);
-        auto& lower = actor.surface.normals[seam + i];
-        auto& upper = actor.surface.normals[seam + meridians + 1 + i];
+        auto& lower = actor.surface.normals[lowerSeam + i];
+        auto& upper = actor.surface.normals[upperSeam + i];
         const auto smooth = glm::normalize(lower + upper);
         lower = glm::normalize(glm::mix(lower, smooth, blend));
         upper = glm::normalize(glm::mix(upper, smooth, blend));
@@ -516,9 +616,9 @@ void eye(Actor& actor, const Face& face, float side) {
         const float h = z - kEyeHeight;
         const float span = 1 - square(e / kEyeWidth);
         const float tilt = glm::mix(.25f, slope + .033f, std::max(0.f, span));
-        const float dome = soft(e / 6.5f, h / 5.9f);
-        return plane(face, face.eye + e, kEyeHeight) - 2.24f + span * (1.74f + e * tilt) - .037f * h * h +
-               .82f * dome;
+        const float dome = soft(e / 7.4f, h / 6.9f);
+        return plane(face, face.eye + e, kEyeHeight) - 2.24f + span * (1.52f + e * tilt) - .033f * h * h +
+               .40f * dome;
     };
     const auto travel = [](float x, float z) {
         return std::max(1.0f, (x - kLidPivot.x) * std::sin(kBlinkAngle) +
@@ -526,6 +626,7 @@ void eye(Actor& actor, const Face& face, float side) {
     };
     // Only the exposed segment of the globe needs triangles. Extend its
     // cut edge under both lid margins so it stays covered in profile.
+    const auto first = actor.surface.normals.size();
     shell(
         actor, 9, 28,
         [&](float u, float v) {
@@ -536,10 +637,23 @@ void eye(Actor& actor, const Face& face, float side) {
             // Share the sideways glance with the lid. Bound the downward
             // movement during a blink by the distance to the lower margin.
             const float gaze =
-                ramp(8.3f, 3.1f, std::abs(e)) * std::clamp(0.82f * (z - gap.y) / travel(x, z), 0.0f, 0.33f);
-            return Sample{{x, side * (face.eye + e), z}, eyeUv(side, e, z), 0.31f, gaze};
+                ramp(8.3f, 3.1f, std::abs(e)) * std::clamp(.92f * (z - gap.y) / travel(x, z), 0.f, .38f);
+            return Sample{{x, side * (face.eye + e), z}, eyeUv(side, e, z), .35f, gaze};
         },
         false);
+
+    // Centre a steeper optical dome on the moving iris. Turn each axis
+    // slightly inward and spread the reflection over the flatter sclera.
+    // Keep the actual globe flush against the sliding lids.
+    for (auto i = first; i < actor.surface.normals.size(); ++i) {
+        const auto p = actor.surface.positions[i] * (1000 / actor.rig.height);
+        const auto offset = irisOffset(face, side, side * p.y - face.eye, p.z);
+        const float r = glm::length(offset);
+        const auto optical = glm::normalize(Vec3(3.8f, side * (offset.x - .18f), offset.y));
+        auto& n = actor.surface.normals[i];
+        n = glm::normalize(glm::mix(n, optical, ramp(6.f, 3.f, r)));
+        actor.skin[i].roughness += .17f * ramp(2.4f, 4.f, r);
+    }
 
     // Roll the moist margin out from under the globe and back into the
     // socket. Only the upper tarsal plate rotates. Each meridian has a
@@ -556,28 +670,39 @@ void eye(Actor& actor, const Face& face, float side) {
                 const auto gap = face.aperture(e);
                 const bool upper = direction > 0;
                 const auto p = profile[static_cast<std::size_t>((upper ? v : 1 - v) * 8)];
-                const float z = (upper ? gap.x : gap.y) + direction * p.x;
+                // Rest the upper margin over the iris, retaining the two
+                // corners and the full opening of narrower eyes.
+                const float arch = std::max(0.f, 1 - square(e / kEyeWidth));
+                const float hood = upper ? .5f * (face.lid - 2.28f) * arch : 0;
+                const float z = (upper ? gap.x : gap.y) - hood + direction * p.x;
                 const float join = ramp(upper ? 2.5f : 0.13f, upper ? 4.4f : 4.6f, p.x);
                 const float cover = (1 - join) * ramp(10.2f, 8.7f, std::abs(e));
                 const float socket = plane(face, y, z) + face.contour(y, z);
-                const float x = glm::mix(socket - 0.32f, globe(e, z) + p.y * (upper ? 1 : 0.49f), cover);
-                const float closure = (gap.x - gap.y + 0.27f) / travel(x, z);
+                // Recess the fixed root so the closing plate does not
+                // inherit a steep downward normal from the brow ridge.
+                const float tuck =
+                    upper ? (face.gown ? .85f : 1.25f) * soft((p.x - 4.4f) / 1.6f, e / 9.5f) : 0;
+                const float x = glm::mix(socket - .32f - tuck, globe(e, z) + p.y * (upper ? 1 : .49f), cover);
+                const float closure = (gap.x - hood - gap.y + .27f) / travel(x, z);
                 const float weight = upper ? std::clamp(closure, 0.0f, 1.0f) * cover : 0;
                 // Unfold skin from the crease, never from the eyebrow above it.
-                const float sample = upper ? z - .68f * cover * ramp(.66f, 2.94f, p.x) : z;
+                const float sample = upper ? z + hood - .68f * cover * ramp(.66f, 2.94f, p.x) : z;
                 return Sample{{x, y, z}, skinUv(y, sample), 0.57f, weight};
             },
             false);
     }
 }
 
-void ear(Actor& actor, float side) {
+void ear(Actor& actor, const Face& face, float side) {
+    const auto centre = actor.surface.normals.size();
+    constexpr std::size_t sides = 32;
     // Broader at the top, with the lobe tucked forward around the earring.
-    shell(actor, 17, 32, [&](float u, float v) {
+    shell(actor, 17, sides, [&](float u, float v) {
         const float angle = u * 2 * kPi;
         const float a = v * std::cos(angle), b = v * std::sin(angle) * side;
         const float x = 3 + (7.5f + 1.16f * b) * a - 2.38f * b - 0.52f * b * b;
-        const float z = 900 + 15.6f * b - 1.4f * a;
+        const float z =
+            900 + 15.6f * b - 1.4f * a + 1.65f * ramp(-.44f, .86f, b) - .42f * ramp(-.42f, -.81f, b);
         // The antihelix forks above the concha. Let the rim roll back
         // into the head at the front and flatten into the lobe below.
         const float rim = soft((v - 0.81f) / 0.26f, 0) * ramp(-0.82f, -0.38f, b);
@@ -585,12 +710,27 @@ void ear(Actor& actor, float side) {
                            0.58f * soft((b - 0.29f + a * 0.56f) / 0.32f, a / 0.68f);
         const float tragus = soft((a - 0.52f) / 0.32f, (b + 0.18f) / 0.32f);
         const float bowl = soft((a - 0.1f) / 0.54f, (b + 0.09f) / 0.51f);
-        const float lobe = soft(a / 0.8f, (b + 0.72f) / 0.49f);
-        const float y = 44.8f - 0.54f * (x - 3) + 2.37f * rim + 2.2f * fold + 2.8f * tragus + 3.35f * lobe -
-                        1.09f * bowl - 8.9f * ramp(0.80f, 1, v);
+        const float lobe = soft(a / .8f, (b + .77f) / .5f);
+        // The back edge flares above the bowl and turns in before the lobe.
+        const float helix = ramp(.04f, -.62f, a) * ramp(-.80f, -.48f, b);
+        // Seat the bowl and tragus on this cheekbone. Leave the back
+        // rim and the pierced lobe on their original silhouette.
+        const float wall = facialRelief(face, {x, radius(face, skull(z), z), z}).y;
+        const float root = ramp(-.72f, -.39f, b) * ramp(-.80f, -.10f, a);
+        const float base = glm::mix(44.8f - .54f * (x - 3), wall + 1.58f - .25f * (x - 3), root);
+        const float y = base + 2.37f * rim * (1 - .65f * ramp(.30f, .85f, a)) + 2.2f * fold + 1.7f * tragus +
+                        3.5f * lobe - 1.09f * bowl - 10.55f * ramp(.80f, 1, v) +
+                        helix * (1.72f * b - 1.78f * b * b - .72f);
         const float roll = 1.10f * rim - 2.7f * ramp(0.83f, 1, v) + 1.1f * fold;
-        return Sample{{x + roll, side * y, z}, {(21 + 18 * a) / 512, (112 + 39 * b) / 512}, 0.66f};
+        return Sample{{x + roll, side * y, z}, {(21 + 18 * a) / 512, (112 + 39 * b) / 512}, .66f, 0, 0,
+                      ActorMaterial::Skin};
     });
+    // The central fan has no circumferential tangent at its pole.
+    auto* normals = actor.surface.normals.data() + centre;
+    Vec3 normal(0);
+    for (std::size_t i = 0; i < sides; ++i)
+        normal += normals[sides + 1 + i];
+    std::fill_n(normals, sides + 1, glm::normalize(normal));
 }
 
 // The cap follows the individual cranial sections. Its first row lies
@@ -598,7 +738,7 @@ void ear(Actor& actor, float side) {
 // in the same coordinates as the actual hairline.
 struct Hair {
     const Face& face;
-    bool loose, cropped, covered, swept, bob, raised;
+    bool loose, cropped, covered, swept, bob, raised, split, brushed;
     float direction, part, phase, temple, length, lift;
 
     Hair(const Face& f, u32 variant, bool hat)
@@ -613,11 +753,13 @@ struct Hair {
         raised = !hat && f.gown && shape == 3;
         loose = !hat && f.gown && (bob || (!raised && !(seed & (1u << 18))));
         swept = !hat && (f.gown ? shape == 1 : cut == 2);
+        split = swept && loose;
+        brushed = !hat && (raised || cropped);
         lift = hat ? 0 : cut == 3 ? 5.f : cut == 0 ? .6f : -1.f;
         part =
             direction * (f.gown ? 0.035f + 0.119f * ((seed >> 22) & 3) : 0.27f + 0.09f * ((seed >> 24) & 3));
         if (swept)
-            part = direction * .49f;
+            part = direction * (split ? .085f : f.gown ? .58f : .40f);
         phase = (seed >> 24) * (2 * kPi / 256);
         temple = (f.gown ? 1.2f : 3.1f) + 1.15f * ((seed >> 19) & 3);
         length = loose ? 811 + 6.0f * ((seed >> 14) & 3) : (cropped ? 889 : 877);
@@ -633,7 +775,15 @@ struct Hair {
     float hairline(float a) const {
         const float t = std::abs(a);
         const float peak = (swept ? 0 : 2.1f) * soft((a + 0.12f * direction) / 0.34f, 0);
-        const float sweep = swept ? (face.gown ? 9.f : 11.f) * soft((a + direction * .42f) / .89f, 0) : 0;
+        // A centre part has two falls. A side part has one longer arc.
+        float sweep = 0;
+        if (swept) {
+            const float fall = split       ? 6.3f * soft((std::abs(a - part) - .46f) / .57f, 0)
+                               : face.gown ? 5.5f * soft((a + direction * .22f) / .77f, 0)
+                                           : 10.5f * soft((a + direction * .42f) / .86f, 0);
+            const float side = (face.gown ? 9.f : 11.f) * soft((a + direction * .42f) / .89f, 0);
+            sweep = glm::mix(side, fall, ramp(1.04f, .79f, t));
+        }
         const float recess = temple * soft((t - 0.71f) / 0.41f, 0);
         const float fringe = (face.gown ? 943
                               : cropped ? 948
@@ -645,7 +795,8 @@ struct Hair {
         const float tips =
             (loose ? 3.42f : 1.f) * (2.0f * std::sin(9 * a + phase) + 0.87f * std::sin(19 * a - phase)) +
             (loose ? 10.f * std::sin(4 * a + phase) + 11.f * soft((t - 2.08f) / .41f, 0) : 0);
-        const float wisps = 0.60f * std::sin(26 * a + phase) + 0.36f * std::sin(41 * a);
+        const float wisps = .60f * std::sin(26 * a + phase) + .36f * std::sin(41 * a) +
+                            (covered ? 0 : .87f * std::sin(15 * a + phase) * ramp(1.02f, .72f, t));
         if (bob) {
             const float jaw = length - 10 * soft((t - 1.72f) / .65f, 0);
             return glm::mix(templeLine - .35f * sideburn + wisps, jaw + .17f * tips, ramp(1.08f, 1.62f, t));
@@ -654,36 +805,69 @@ struct Hair {
                         ramp(loose ? 1.68f : 1.65f, loose ? 2.03f : 2.22f, t));
     }
 
+    float strokeDirection(float a) const {
+        const float pivot = swept ? glm::mix(direction * .49f, part, ramp(1.1f, .74f, std::abs(a))) : part;
+        const float flow = std::tanh((a - pivot) * 5.7f) - direction * .38f;
+        if (brushed)
+            return glm::mix(flow, -.16f * direction, ramp(1.12f, .62f, std::abs(a)));
+        return split ? flow + .38f * direction * ramp(1.12f, .54f, std::abs(a)) : flow;
+    }
+
     // Use the *skin* section for the buried root and the fine tips in
     // front of it. The wider, tilted crown has its own centre and radius.
     Vec3 forehead(float a, float z, float offset) const {
+        // Only the free ends skim the skin. Shorten them unevenly and
+        // continue the comb stroke past the root, especially at the temples.
+        if (offset > 0) {
+            const float tip = std::max(0.f, hairline(a) - z) * ramp(1.05f, .82f, std::abs(a));
+            const float tuft = std::sin(6 * a + .57f * phase);
+            z += tip * (.49f + .21f * tuft - .18f * ramp(.43f, .95f, std::abs(a)));
+            a += .0035f * tip * (.42f * tuft - strokeDirection(a));
+        }
         const Vec3 section = skull(z);
         const float c = std::cos(a), s = std::sin(a);
         const float y = radius(face, section, z) * s;
         const float x = glm::mix(section.y, section.x, .5f * (c + 1)) + ramp(0, .6f, c) * face.contour(y, z);
-        return {x + offset * c, y + offset * s, z - 5.7f * ramp(930, 985, z)};
+        const auto p = facialRelief(face, {x, y, z - 5.7f * ramp(930, 985, z)});
+        return p + Vec3(offset * c, offset * s, 0);
     }
 
     // Follow a comb stroke out from the part, then around the temple.
     // The crest leans to the full side, and settles at the occiput.
     Vec3 scalp(float a, float v) const {
-        const float z = glm::mix(hairline(a), 985.0f, std::sin(v * kPi * 0.5f));
+        // Let the short irregularities at the edge die out before the
+        // locks turn sideways. Otherwise neighbouring rows can cross.
+        const float frontBand = covered ? 0 : ramp(1.13f, .86f, std::abs(a));
+        const float riseAtTemple = std::max(0.f, lift) + (face.gown ? 0.f : 6.f);
+        const float level = 951.f + riseAtTemple * ramp(.75f, .42f, v);
+        const float start = glm::mix(hairline(a), level, frontBand * ramp(.015f, .25f, v));
+        const float z = glm::mix(start, 985.0f, std::sin(v * kPi * 0.5f));
         const float high = ramp(930, 985, z);
         const float front = ramp(1.98f, 0.50f, std::abs(a));
-        const float stroke = std::sin(v * kPi) * ramp(0, 0.25f, v);
+        const float stroke = std::sin(v * kPi) * ramp(0, .25f + .11f * frontBand, v);
         const float parting = a - part;
         const float wave = std::sin(11 * a + phase + 5 * v);
         const float sway = 0.045f * std::sin(8 * v + phase + a * 3);
-        const float comb = (std::tanh(parting * 5.7f) - direction * 0.38f) * front;
+        const float comb = strokeDirection(a) * front;
         const float angle = a + stroke * ((cropped ? 0.23f : 0.49f) * comb + sway);
         const auto row = skull(loose ? std::max(897.0f, z) : z);
         const float taper = loose ? ramp(897, 846, z) : 0;
         const float ripple =
             wave + 0.49f * std::cos(22 * a - 7 * v + phase) + 0.19f * std::sin(41 * a + 7 * v);
-        const float crest = soft((parting + direction * 0.24f) / 0.72f, (v - 0.41f) / 0.60f);
-        const float groove = soft(parting / 0.145f, v / 0.93f);
-        const float rise = (cropped ? 2.85f : 5.6f) + (cropped ? 0.72f : 1.45f) * ripple +
-                           (cropped ? 2.1f : 5.5f) * crest - (cropped ? 1.4f : 4.7f) * groove;
+        // Lift both banks of a centre part. A tied crown rises further
+        // back, with the smaller ridges drawn smooth under tension.
+        const float bank = split ? std::abs(parting) - .41f : parting + direction * .24f;
+        const float crest = soft(bank / (split ? .48f : .72f), (v - .41f) / .60f);
+        const float groove = soft(parting / .145f, v / .93f);
+        const float peak = cropped ? 2.1f : !swept ? 5.5f : split ? 6.6f : face.gown ? 3.f : 8.2f;
+        float rise = (cropped ? 2.85f : 5.6f) + (cropped ? .72f : 1.45f) * ripple + peak * crest -
+                     (cropped ? 1.4f : 4.7f) * groove;
+        if (brushed) {
+            const float dome = raised ? 6.f + 5.7f * soft((v - .55f) / .56f, 0) : 2.35f;
+            rise = glm::mix(rise, dome + .64f * ripple, ramp(921, 943, z) * .88f);
+        }
+        // Maintain a continuous shallow bed of hair under the part.
+        rise = std::max(rise, 2.35f * frontBand);
         const float roots = ramp(0, loose && z < 890 ? 0.032f : 0.18f, v);
         const float volume = glm::mix(-0.72f, covered ? 1.43f : rise, roots);
         const float tilt = std::clamp((z - 937) / 48, 0.0f, 1.0f);
@@ -694,8 +878,11 @@ struct Hair {
         const float span = row.z + offset + 7 * taper + fall * (3.8f * drift + 2 * ripple);
         const float back = ramp(922, 886, z);
         const float tuck = loose ? 6 + 4 * taper + 1.8f * wave : 0;
-        float x = (row.x + row.y) * 0.5f + depth * std::cos(angle) - back * tuck - 3.1f * high;
-        float y = span * std::sin(angle) - 2.0f * direction * high + 3 * fall * direction;
+        // A short crop has less depth to spare over the parietal ridge.
+        const float lean =
+            high * (1 - .52f * frontBand * ramp(.38f, .06f, v)) * (cropped && !covered ? .60f : 1.f);
+        float x = (row.x + row.y) * 0.5f + depth * std::cos(angle) - back * tuck - 3.1f * lean;
+        float y = span * std::sin(angle) - 2.0f * direction * lean + 3 * fall * direction;
         if (bob && z < 942) {
             // Sweep behind the lobe, then turn the last two rows back
             // under the jaw. Keep the front edge clear of the earrings.
@@ -706,7 +893,7 @@ struct Hair {
             x = glm::mix(x, (56 + 1.4f * ripple - 7 * hem) * std::cos(angle) - 2 + 7 * curl - 12 * ear, side);
             y = glm::mix(y, width * std::sin(angle) + direction, side);
         }
-        const float crown = glm::mix(volume, cropped ? 2.1f : raised ? 7.2f : 4.5f, ramp(0.70f, 1, v));
+        const float crown = glm::mix(volume, cropped ? 2.1f : raised ? 10.6f : 4.5f, ramp(0.70f, 1, v));
         const float top = z + crown * tilt - 5.7f * high;
         if (covered)
             return {x - 5.6f * ramp(28, 55, x), y, top};
@@ -716,9 +903,20 @@ struct Hair {
         return {x, y, top};
     }
 
-    void pigments(core::Image& atlas) const {
+    void pigments(core::Image& atlas, u32 variant) const {
         const auto byte = [](float n) { return static_cast<u8>(std::clamp(n, 0.0f, 255.0f)); };
         const auto pixel = [&](Vec3 c) { return core::Rgba8{byte(c.x), byte(c.y), byte(c.z), 255}; };
+        // V follows a comb stroke. Keep a fibre's dye along that stroke,
+        // with slower variations between neighbouring groups of three.
+        std::array<float, 453> dyes;
+        for (auto& dye : dyes) {
+            variant = variant * 1664525u + 1013904223u;
+            dye = static_cast<float>(variant >> 8) / 8388608.f - 1;
+        }
+        const auto strandAt = [&](float u) {
+            const auto i = static_cast<u32>(u);
+            return std::lerp(dyes[i % dyes.size()], dyes[(i + 1) % dyes.size()], u - i);
+        };
         for (u32 y = 64; y < 160; ++y) {
             const float v = (y + 0.5f - 68) / 86;
             for (u32 x = 0; x < atlas.width(); ++x) {
@@ -732,26 +930,32 @@ struct Hair {
                     p = pixel(face.skin * Vec3(0.95f, 0.87f, 0.83f) * (0.93f + 0.11f * rim - 0.41f * bowl));
                     continue;
                 }
-                const float a = ((x + 0.5f - 47) / 453 - 0.5f) * 2 * kPi;
+                // Wrap the gutters as well as the vertices at the nape.
+                const float column = (x + 453 - 47) % 453;
+                const float a = ((column + .5f) / 453 - .5f) * 2 * kPi;
                 // Follow the two main ridges of the sculpt. Fibres in a
                 // lock catch different amounts of light along its length.
                 const float wave = std::sin(11 * a + phase + 5 * v);
                 const float ridge = std::cos(22 * a - 7 * v + phase);
-                const float strand = x + 1.32f * wave + .63f * std::cos(31 * a - 9 * v);
-                const float fine = .135f * std::sin(2.21f * strand) + .083f * std::sin(1.15f * strand + v);
-                const float lock = .118f * wave + .068f * ridge + .057f * std::cos(.39f * strand + phase);
+                const float strand = column + 4 + 1.32f * wave + .63f * std::cos(31 * a - 9 * v);
+                const float fibre = strandAt(strand);
+                const float group = strandAt(strand / 3 + 187);
+                const float fine = .215f * fibre + .105f * group;
+                const float lock = .094f * wave + .047f * ridge + .066f * std::cos(27 * a + phase + v);
                 const float root = ramp(0.04f, 0.38f, v);
-                const float partLine = soft((a - part) / 0.078f, v / 0.77f);
-                const float tone = .77f + .20f * root + fine + lock - .13f * partLine;
-                Vec3 c = face.hair * tone + Vec3(14, 11, 8) * ramp(.045f, .26f, lock + fine);
+                const float partLine = brushed ? 0 : soft((a - part) / .078f, v / .77f);
+                const float tone = .72f + .22f * root + fine + lock - .15f * partLine;
+                const float tips = ramp(.28f, .96f, fibre + .25f * group);
+                Vec3 c = face.hair * tone + Vec3(24, 19, 14) * tips * (.45f + .55f * root);
                 // Fine grey strands start at the temples in a swept updo.
                 if (face.gown && swept && !loose) {
                     const float streak = soft((std::abs(a) - .98f) / .61f, (v - .21f) / .62f);
                     c = glm::mix(c, Vec3(196, 187, 172) * tone, streak * (.51f + 1.5f * fine));
                 }
-                const float edge = 0.064f + fine * 0.29f + lock * 0.14f;
+                const float edge =
+                    covered ? .064f + fine * .29f + lock * .14f : .09f + fine * .15f + lock * .09f;
                 const float fringe = ramp(edge + 0.061f, edge - 0.073f, v) * ramp(1.6f, 0.82f, std::abs(a));
-                c = glm::mix(c, face.skin, 0.71f * fringe + 0.18f * partLine);
+                c = glm::mix(c, face.skin, (covered ? .71f : .46f) * fringe + .18f * partLine);
                 p = pixel(c);
             }
         }
@@ -763,9 +967,19 @@ struct Hair {
                 if (std::abs(y) > section.z * 0.98f)
                     continue;
                 const float a = std::asin(y / section.z);
-                const float h = z - hairline(a);
-                const float wisp = std::sin(0.59f * i + phase + a * h) + std::cos(1.71f * i - 0.7f * h);
-                const float fade = ramp(-2.62f, 3.84f, h + 1.33f * wisp) * ramp(1.47f, 1.14f, std::abs(a));
+                const float root = hairline(a);
+                const float h = z - root + 5.7f * ramp(930, 985, root);
+                if (h < -7)
+                    continue;
+                // Follow the part with small groups of hairs. Only a few
+                // fine strands continue below the denser band of roots.
+                const float strand = i - .78f * h * strokeDirection(a);
+                const float tuft = std::sin(.31f * strand + phase) + .45f * std::cos(.77f * strand - phase);
+                const float fibre = std::sin(1.63f * strand + tuft) + .47f * std::cos(2.31f * strand - phase);
+                const float band = ramp(-1.15f, 5.35f, h + 1.52f * tuft + .71f * fibre);
+                const float tips = ramp(-4.1f - 2.1f * ramp(.47f, 1.18f, std::abs(a)), .6f, h);
+                const float fade = glm::mix(band, 1.f, .56f * tips * ramp(.33f, 1.32f, fibre)) *
+                                   ramp(1.37f, 1.13f, std::abs(a));
                 auto& p = atlas.at(i, j);
                 const float shadow = ramp(-6.91f, 1.37f, h);
                 p = pixel(glm::mix(Vec3(p.r, p.g, p.b) * (1 - .12f * shadow), face.hair, .78f * fade));
@@ -776,12 +990,15 @@ struct Hair {
 
 void hairstyle(Actor& actor, const Face& face, u32 variant) {
     const Hair hair(face, variant, hasHeadwear(actor.rig.costume.style));
-    hair.pigments(actor.surface.picture);
+    hair.pigments(actor.surface.picture, variant);
     shell(actor, 27, 144, [&](float u, float v) {
         const float a = (u - 0.5f) * 2 * kPi;
         return Sample{hair.scalp(a, v),
                       {(47 + 453 * u) / 512, (68 + 86 * v) / 512},
-                      .79f - .075f * ramp(.05f, .31f, v)};
+                      .79f - .075f * ramp(.05f, .31f, v),
+                      0,
+                      0,
+                      ActorMaterial::Hair};
     });
     if (hair.covered)
         return;
@@ -793,16 +1010,33 @@ void hairstyle(Actor& actor, const Face& face, u32 variant) {
             shell(
                 actor, 12, 3,
                 [&](float u, float t) {
-                    const float width = (.025f + .016f * std::cos(seed)) * std::sin(kPi * (.025f + .94f * t));
-                    const float end = -hair.direction * (.20f + .077f * k);
-                    const float a = glm::mix(end, hair.part * .72f, t) + (2 * u - 1) * width;
+                    // Keep the secondary locks on the comb stroke instead of
+                    // pulling all nine across the part to the same point.
+                    const float width = (.044f + .012f * std::cos(seed)) * std::sin(kPi * (.055f + .89f * t));
+                    const float side = hair.split ? (k % 2 ? 1.f : -1.f) : -hair.direction;
+                    const float end = side * (hair.split ? .24f + .128f * (k / 2) : .20f + .077f * k);
+                    const float drift = (.068f * std::sin(seed + 3 * t) + side * .07f) * t;
+                    const float across = (2 * u - 1) * width * (.68f + .32f * ramp(0, .31f, t));
+                    float a = end + drift + across;
+                    // Taper the free edge and carry the comb stroke to the
+                    // forehead instead of dropping straight from the cap.
+                    if (t == 0)
+                        a -= .25f * across + hair.strokeDirection(end) * (.022f + .004f * std::sin(seed));
                     const float v = .033f + t * (.48f + .11f * std::sin(seed));
                     auto p = hair.scalp(a, v);
-                    p.z -= (2.54f + 1.69f * std::cos(seed)) * ramp(.38f, 0, t);
-                    const float depth = (1 - square(2 * u - 1)) * (1.33f + .51f * std::sin(seed));
-                    p.x = std::max(p.x, plane(face, p.y, p.z)) +
-                          (.04f + depth * ramp(.0f, .12f, t)) * ramp(1, .33f, t);
-                    return Sample{p, {(268 + k * 11 + u * 6) / 512, (84 + t * 43) / 512}, .69f};
+                    const float middle = 1 - square(2 * u - 1);
+                    const float lift = middle * (.74f + .21f * std::sin(seed)) * square(std::sin(kPi * t));
+                    p += glm::normalize(p - Vec3(0, 0, 935)) * (lift - .19f - .55f * ramp(.55f, .98f, t));
+                    if (t < .22f) {
+                        // Tuck the narrow ends up into the irregular band of roots.
+                        const float z = glm::mix(hair.hairline(a), 985.f, std::sin(v * kPi * .5f)) + 2.35f -
+                                        (2.35f + 1.4f * std::cos(seed)) * ramp(.20f, 0, t);
+                        const auto tip = hair.forehead(a, z, .10f + .13f * middle);
+                        p = glm::mix(p, tip, ramp(.22f, 0, t));
+                    }
+                    // Use the underlying lock's pigment, including its soft root transition.
+                    const Vec2 uv(273.5f + a * (453 / (2 * kPi)), 68 + 86 * v);
+                    return Sample{p, uv / 512.f, .69f, 0, 0, ActorMaterial::Hair};
                 },
                 false);
         }
@@ -834,14 +1068,26 @@ void hairstyle(Actor& actor, const Face& face, u32 variant) {
                                                   : .078f) *
                                         spread * std::sin(kPi * (edge + (.975f - edge) * t));
                     const float bend = wisp ? .062f * std::sin(seed + 7 * t) : .046f * std::sin(t * 5 + seed);
-                    const float a = root + (2 * u - 1) * width + bend;
+                    const float strand = root + (2 * u - 1) * width + bend;
+                    // The scalp spreads rapidly either side of the part.
+                    // Narrow the lock there without moving its pigment sample.
+                    const float fan =
+                        k < 6 ? soft((root + bend - hair.part) / .44f, 0) * ramp(0, .30f, v) : 0;
+                    const float a = strand - .50f * fan * (2 * u - 1) * width;
                     auto p = hair.scalp(a, v);
                     const float middle = 1 - square(2 * u - 1);
                     const float volume = layer      ? 1.65f
                                          : longLock ? 2.9f
                                                     : (hair.cropped ? 1.14f : 2.08f) + .46f * std::cos(seed);
-                    const float elevation = (middle * volume - .31f) * std::sin(kPi * t);
-                    p += elevation * Vec3(std::cos(a), std::sin(a), (longLock ? .46f : 1.34f) * t);
+                    if (k < 6) {
+                        const float taper = (.75f + .14f * std::sin(seed + 4 * t)) * (1 - .25f * fan);
+                        const float tuck = .84f * ramp(.62f + .08f * std::sin(seed), .97f, t);
+                        const float lift = (middle * volume * taper - .36f) * std::sin(kPi * t);
+                        p += glm::normalize(p - Vec3(0, 0, 935)) * (lift - tuck);
+                    } else {
+                        const float elevation = (middle * volume - .31f) * std::sin(kPi * t);
+                        p += elevation * Vec3(std::cos(a), std::sin(a), (longLock ? .46f : 1.34f) * t);
+                    }
                     const float drop = layer      ? 2 + 1.2f * std::sin(seed)
                                        : longLock ? 8 + 5 * std::sin(seed)
                                        : wisp     ? (k >= 6 ? 4.9f : 3.15f) + 1.37f * std::sin(seed)
@@ -853,10 +1099,12 @@ void hairstyle(Actor& actor, const Face& face, u32 variant) {
                         const auto tip = hair.forehead(a, z, .29f + middle * (.21f + 4.5f * t));
                         p = glm::mix(p, tip, ramp(.27f, .09f, t));
                     }
-                    const float row = v + (wisp ? .14f : .062f);
+                    const float row = v + (k < 6 ? (wisp ? .085f : .018f) : wisp ? .14f : .062f);
                     const float roughness = .69f - .047f * middle * std::cos(seed + 4 * t);
                     return Sample{
-                        p, {(273.5f + a * (453 / (2 * kPi))) / 512, (68 + 86 * row) / 512}, roughness};
+                        p,         {(273.5f + strand * (453 / (2 * kPi))) / 512, (68 + 86 * row) / 512},
+                        roughness, 0,
+                        0,         ActorMaterial::Hair};
                 },
                 false);
         }
@@ -874,7 +1122,8 @@ void hairstyle(Actor& actor, const Face& face, u32 variant) {
         const float z = 913 + 24 * r * std::sin(a);
         const float x =
             -54 - 24 * std::cos(turn) + 6 * soft(v / 0.14f, 0) - 0.87f * std::sin(7 * a - 6 * turn) * r;
-        return Sample{{x, y, z}, {0.25f + 0.43f * u + 0.16f * v, 0.16f + 0.13f * v}, 0.71f};
+        return Sample{{x, y, z},          {0.25f + 0.43f * u + 0.16f * v, 0.16f + 0.13f * v}, .71f, 0, 0,
+                      ActorMaterial::Hair};
     });
 }
 } // namespace
@@ -886,7 +1135,7 @@ void buildFace(Actor& actor, bool skirt, u32 variant, Vec3 skin, Vec3 hair, cons
     portrait(actor, face);
     for (float side : {-1.0f, 1.0f}) {
         eye(actor, face, side);
-        ear(actor, side);
+        ear(actor, face, side);
     }
     hairstyle(actor, face, variant);
 }

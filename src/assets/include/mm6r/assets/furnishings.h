@@ -21,7 +21,7 @@ struct StreetMark {
 
 void addStreetMarks(WorldMesh& mesh, std::span<const StreetMark> marks);
 
-enum class InteriorStyle { Timber, Vault, Tower, Wagon };
+enum class InteriorStyle { Timber, Vault, Tower, Wagon, Court };
 
 struct FurnishingRoom {
     Vec2 size{0.0f}; // width, depth. The entrance is at (0, 0) looking along +Y.

@@ -4,6 +4,7 @@
 #include "mm6r/core/image.h"
 
 #include <array>
+#include <cmath>
 #include <functional>
 #include <map>
 #include <set>
@@ -35,7 +36,14 @@ struct ArchitectureArt {
     core::Image detail, street;
     std::map<std::string, StreetFinish> finishes;
     core::Image quarry;
+    core::Image bedrock{};
 };
+
+// Repeating swatch from a rock face. RG tangent slope, B roughness, A luminance.
+[[nodiscard]] core::Image bedrockTile(const core::Image& source);
+// Exposed rock is continuous across the grass/dirt transition. Mark only the
+// render mesh, leaving the map's heights, normals and collision triangles alone.
+void markOutcrops(WorldMesh& mesh, const std::function<bool(std::string_view)>& original);
 
 // Built-in keys from temporary interiors, or an empty image for an unknown key.
 [[nodiscard]] core::Image roomTexture(std::string_view key, const ArchitectureArt& art);
@@ -94,6 +102,8 @@ struct TimberWalls {
     std::function<bool(std::string_view)> matches;
     std::span<const DoorPanel> entrances{};
     std::span<const u8> heights{};
+    std::span<const Vec3> gardenDoors{}; // Centres of original house doors with permission to dress a sill.
+    static bool gardenBay(float w, float h) { return std::hypot(w - 128, h - 256) < .01f; }
 };
 std::size_t addArchitecture(WorldMesh& mesh, std::span<const data::DlvDoor> doors,
                             const std::function<bool(std::string_view)>& window,

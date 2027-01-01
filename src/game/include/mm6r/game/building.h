@@ -60,7 +60,7 @@ struct BuildingDoor {
                                                      const data::TileTable* tiles = nullptr,
                                                      const rules::Movement* movement = nullptr);
 
-enum class RoomStyle { Timber, Vault, Tower, Wagon };
+enum class RoomStyle { Timber, Vault, Tower, Wagon, Court };
 
 // Use the active house or resident's type. An empty type falls back to the
 // geometry of the enclosing building. Wagons always use a 384 by 544 room.

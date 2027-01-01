@@ -74,7 +74,7 @@ void main()
 		                     vec4_splat(0.0));
 		// The sun mirrored by its ripples, as far as the clouds let it through.
 		vec3 sun = normalize(u_sun.xyz);
-		vec2 under = hit + sun.xy * (u_skyPlane.x / max(sun.z, 0.05));
+		vec2 under = hit + sun.xy * cloudRange(sun.z, 0.05, u_sun.w > 0.5);
 		float light = (1.0 - 0.92 * cloudDensity(under)) * (1.0 - 0.7 * clamp(u_mist.w, 0.0, 1.0));
 		color += sunOnWater((u_eye.xyz - surface) / max(far, 1.0), waves, light) * u_eye.w;
 		float t = clamp((max(abs(hit.x), abs(hit.y)) - u_fogEdge.x) / u_fogEdge.y, 0.0, 1.0);

@@ -1,4 +1,4 @@
-// Local origins and axes for the four shells. All furniture below is
+// Local origins and axes for the furnished shells. All furniture below is
 // composed from the same stock used by ordinary houses.
 void clueStand(Vec3 clue, float wall) {
     locate(clue.x, clue.y, wall);
@@ -198,7 +198,8 @@ void clockwork() {
 // Right-hand flight on the ground floor. Keep the landing clear above it
 // and bring the party to the upper furniture from the left-hand gallery.
 bool upstairs() const {
-    return room.style != InteriorStyle::Wagon && room.size.x >= 896 && room.size.y >= 1024;
+    return room.style != InteriorStyle::Wagon && room.style != InteriorStyle::Court && room.size.x >= 896 &&
+           room.size.y >= 1024;
 }
 void upperRoom() {
     const auto x = -room.size.x * .5f, depth = room.size.y;
@@ -259,6 +260,7 @@ void upperRoom() {
         }
         break;
     }
+    case InteriorStyle::Court:
     case InteriorStyle::Wagon:
         break;
     }

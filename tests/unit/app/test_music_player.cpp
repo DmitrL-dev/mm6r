@@ -1,4 +1,5 @@
 #include "mm6r/app/music_player.h"
+#include "mm6r/audio/foley.h"
 
 #include <doctest/doctest.h>
 
@@ -9,6 +10,8 @@
 #include <ostream>
 #include <string>
 #include <vector>
+
+#include "support/temp_dir.h"
 
 using mm6r::app::musicFile;
 using mm6r::app::musicFolder;
@@ -162,4 +165,47 @@ TEST_CASE("MusicPlayer plays the title's, the story's and a map's tracks, silent
     MusicPlayer silent(nullptr, music.path, rules);
     silent.title();
     CHECK(silent.track() == 0);
+}
+
+TEST_CASE("MusicPlayer keeps a video pause across nightfall and a change of map") {
+    const mm6r::test::TempDir tracks;
+    const auto sound = mm6r::audio::foley(mm6r::audio::Foley::Heel);
+    REQUIRE(sound);
+    for (const auto* file : {"2.wav", "7.wav", "13.wav"})
+        tracks.write(file, *sound);
+    const auto mixer = mm6r::audio::Mixer::open(true);
+    REQUIRE(mixer);
+    mm6r::rules::MusicRules rules;
+    rules.nightTrack = 13;
+    rules.nightAfter = 20;
+    MusicPlayer player(mixer.get(), tracks.path(), rules);
+    const auto advances = [&] {
+        mixer->update(.05f);
+        const auto at = mixer->musicTime();
+        REQUIRE(at);
+        CHECK(*at > 0);
+    };
+    player.map(2, true, 20, {});
+    advances();
+
+    // Renting a room advances the clock over the tavern's looping video.
+    mixer->pauseMusic(true);
+    player.update(21);
+    REQUIRE(player.track() == 13);
+    REQUIRE(mixer->once(-4, sound));
+    mixer->update(2);
+    CHECK(mixer->playing() == 0);
+    CHECK(mixer->musicTime() == 0.0);
+    CHECK_FALSE(mixer->musicEnded());
+
+    player.update(0);
+    REQUIRE(player.track() == 2);
+    player.map(7, false, 0, {});
+    REQUIRE(player.track() == 7);
+    mixer->update(.05f);
+    CHECK(mixer->musicTime() == 0.0);
+    mixer->pauseMusic(false);
+    advances();
+    player.map(2, true, 12, {});
+    advances();
 }

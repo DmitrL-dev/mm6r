@@ -35,7 +35,9 @@ void main()
 			position.xy += height * height * (wind * 4.5 + (vec2(0.91, 0.56) + wind) * gust * 2.35);
 		}
 		float clump = sin(position.x * 0.013) * sin(position.y * 0.023);
-		position.z -= 40.0 * smoothstep(630.0 + clump * 320.0, 1490.0, length(position.xy - u_uvOffset.xy));
+		// Delay short grass without steepening the fastest descent or shifting stones.
+		float start = a_texcoord0.x < 0.5 ? 850.0 + clump * 100.0 : 630.0 + clump * 320.0;
+		position.z -= 40.0 * smoothstep(start, 1490.0, length(position.xy - u_uvOffset.xy));
 	}
 	vec4 view = mul(u_modelView, vec4(position, 1.0));
 	// Terrain is pushed away from the eye by a fraction of its distance, so

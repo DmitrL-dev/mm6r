@@ -22,6 +22,7 @@ struct ShadowLook {
     std::array<float, kShadowCascades> texel{};
     std::array<u16, kShadowCascades> textures{};
     float texelShare = 0.0f; // a texel in texture coordinates
+    float fade = 0.0f;       // how much of the direct light passes through a shadow at twilight
 };
 
 // The depth textures of the shadows and the views that draw them, one a

@@ -79,6 +79,7 @@ struct Mixer::Engine {
     float soundVolume = 1.0f;
     float voiceVolume = 1.0f;
     bool withoutDevice = false;
+    bool musicPaused = false;
     std::list<Voice> voices; // they do not move: miniaudio holds their addresses
     std::map<int, std::list<Voice>::iterator> loops;
     Vec3 listener{0.0f};
@@ -401,7 +402,8 @@ bool Mixer::music(const std::filesystem::path& file, double from, bool loop, dou
     if (fade > 0.0) {
         ma_sound_set_fade_in_milliseconds(&music->sound, 0.0f, 1.0f, static_cast<ma_uint64>(fade * 1000.0));
     }
-    if (ma_sound_start(&music->sound) != MA_SUCCESS) {
+    // A night or map change can select another track while a video is playing.
+    if (!m_engine->musicPaused && ma_sound_start(&music->sound) != MA_SUCCESS) {
         return false;
     }
     m_engine->music = std::move(music);
@@ -424,6 +426,7 @@ bool Mixer::musicEnded() const {
 }
 
 void Mixer::pauseMusic(bool paused) {
+    m_engine->musicPaused = paused;
     const auto hold = [paused](Music& music) {
         if (paused) {
             ma_sound_stop(&music.sound);

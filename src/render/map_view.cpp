@@ -2,6 +2,7 @@
 
 #include "mm6r/assets/entryway.h"
 #include "mm6r/assets/fire_sprites.h"
+#include "mm6r/assets/ground_cover.h"
 #include "mm6r/assets/model.h"
 #include "mm6r/assets/outdoor_lighting.h"
 #include "mm6r/assets/outdoor_mesh.h"
@@ -110,8 +111,28 @@ public:
 
     [[nodiscard]] std::vector<std::array<Vec3, 3>>
     addOutdoorArchitecture(assets::WorldMesh& mesh, std::vector<std::array<Vec3, 3>>& roofs,
-                           std::span<const assets::DoorPanel> panels, std::span<const u8> heights) {
+                           std::span<const assets::DoorPanel> panels, std::span<const u8> heights,
+                           std::span<const Vec3> gardenDoors) {
         const auto& art = architecture();
+        if (!art.bedrock.empty()) {
+            assets::markOutcrops(mesh, [this](std::string_view name) {
+                // Dry terrain sets through marsh. Exclude the separate road
+                // sets even where their colour resembles adjacent ground.
+                bool found = false;
+                for (const auto& desc : m_catalog.tiles().entries()) {
+                    if (desc.texture != name)
+                        continue;
+                    if (desc.tileSet > 7 || desc.tileSet == 5 || desc.water() || desc.overWater())
+                        return false;
+                    found = true;
+                }
+                if (!found)
+                    return false;
+                const auto& tile = load(name, false);
+                return tile.original && tile.size == IVec2(128) && !tile.levels.empty() &&
+                       std::ranges::all_of(tile.levels.front().pixels(), [](auto p) { return p.a == 255; });
+            });
+        }
         const auto drawnWith = [&](std::string_view texture, assets::StreetFinish expected) {
             if (art.street.width() < 32 || art.street.height() < 32 || art.detail.width() < 32 ||
                 art.detail.height() < 32) {
@@ -138,7 +159,7 @@ public:
         };
         roofs.clear();
         std::vector<std::array<Vec3, 3>> canopies;
-        assets::addArchitecture(mesh, {}, window, &roofs, &canopies, {timber, panels, heights});
+        assets::addArchitecture(mesh, {}, window, &roofs, &canopies, {timber, panels, heights, gardenDoors});
         return canopies;
     }
 
@@ -162,7 +183,6 @@ public:
         return entry.size;
     }
 
-private:
     const assets::AssetCatalog::WorldTexture& load(std::string_view texture, bool colorKey) {
         texture = assets::classicRoomKey(texture);
         auto [it, fresh] = m_textures.try_emplace({std::string(texture), colorKey});
@@ -172,6 +192,7 @@ private:
         return it->second;
     }
 
+private:
     const assets::AssetCatalog& m_catalog;
     std::map<std::pair<std::string, bool>, assets::AssetCatalog::WorldTexture> m_textures;
 };
@@ -376,6 +397,10 @@ MapViewLoad::MapViewLoad(const assets::AssetCatalog& catalog)
 
 MapViewLoad::~MapViewLoad() = default;
 
+void MapViewLoad::setGardenDoors(std::vector<Vec3> centres) {
+    m_view->m_gardenDoors = std::move(centres);
+}
+
 std::unique_ptr<MapView> MapViewLoad::take() {
     return m_work.finished() ? std::move(m_view) : nullptr;
 }
@@ -474,8 +499,8 @@ std::unique_ptr<MapViewLoad> MapViewLoad::outdoor(const assets::AssetCatalog& ca
         view->m_mesh = assets::buildOutdoorMesh(
             map.geometry, catalog.tiles(), [cache](std::string_view texture) { return cache->size(texture); },
             &catalog.textureFrames());
-        view->addEntrances(
-            cache->addOutdoorArchitecture(view->m_mesh, view->m_roofs, view->m_panels, map.geometry.heights));
+        view->addEntrances(cache->addOutdoorArchitecture(view->m_mesh, view->m_roofs, view->m_panels,
+                                                         map.geometry.heights, view->m_gardenDoors));
         // The art pack's models of decorations, lit and shaded as the world.
         std::ranges::move(*models, std::back_inserter(view->m_mesh.batches));
         models->clear();
@@ -560,15 +585,17 @@ std::unique_ptr<MapViewLoad> MapViewLoad::outdoor(const assets::AssetCatalog& ca
     load->placeModels();
     view->m_drawList = view->m_sprites;
     load->addSprites();
-    load->m_work.add(1, [view, cache] {
+    load->m_work.add(1, [view, cache, &map, &catalog] {
         if (view->m_billboards) {
+            const assets::MeadowCells meadow(map.geometry, catalog.tiles().entries());
             for (const auto& batch : view->m_mesh.batches) {
                 if (!batch.terrain || batch.water || batch.colorKey) {
                     continue;
                 }
-                const auto& levels = cache->levels(batch.texture);
-                if (!levels.empty()) {
-                    view->m_billboards->addGround(batch, levels.front());
+                const auto& tile = cache->load(batch.texture, false);
+                if (!tile.levels.empty()) {
+                    const auto* open = tile.original ? &meadow : nullptr;
+                    view->m_billboards->addGround(batch, tile.levels.front(), open);
                 }
             }
         }
@@ -629,7 +656,8 @@ void MapViewLoad::sinkInWater(const data::OdmMap& map) {
     };
     std::map<std::size_t, std::optional<assets::InWater>> kinds; // by group
     std::map<std::size_t, std::optional<Vec2>> falls;            // by group
-    for (auto& sprite : m_view->m_sprites) {
+    for (std::size_t i = 0; i < m_view->m_sprites.size(); ++i) {
+        auto& sprite = m_view->m_sprites[i];
         if (sprite.kind != assets::SpritePlacement::Kind::Decoration) {
             continue;
         }
@@ -664,6 +692,8 @@ void MapViewLoad::sinkInWater(const data::OdmMap& map) {
                 continue;
             }
             note(sprite.firstFrame, m_view->m_falling);
+            if (m_view->m_splashes.size() < kMaxSplashes)
+                m_view->m_fountains.push_back({i, sprite.firstFrame});
             m_view->m_splashes.emplace_back(sprite.position.x, sprite.position.y,
                                             fall->second->x * sprite.size, *pool);
             continue;
@@ -888,6 +918,11 @@ std::unique_ptr<MapViewLoad> MapViewLoad::indoor(const assets::AssetCatalog& cat
     view->m_lights = assets::indoorLights(geometry);
     load->lightFires();
     if (room) {
+        if (room->host && room->style == assets::InteriorStyle::Court && room->specimen.empty()) {
+            for (auto& sprite : view->m_sprites)
+                if (sprite.kind == assets::SpritePlacement::Kind::Monster && sprite.monster == 0)
+                    sprite.courtier = true;
+        }
         for (const auto& flame : assets::furnishingFires(*room)) {
             const bool hearth = flame.height > 20;
             view->m_fireFeet.push_back(flame.base);
@@ -1020,6 +1055,18 @@ void MapView::dropFireLights() {
     });
 }
 
+MapView::FountainState MapView::fountain(std::size_t decoration) const {
+    if (m_goneDecorations.contains(decoration))
+        return FountainState::None;
+    for (const auto& source : m_fountains) {
+        const auto& sprite = m_sprites[source.sprite];
+        if (sprite.decoration == decoration && sprite.firstFrame == source.frame && !sprite.modelled)
+            return outdoorEnhancements() && source.confirmed ? FountainState::Confirmed
+                                                             : FountainState::Candidate;
+    }
+    return FountainState::None;
+}
+
 void MapView::refreshOutdoor(const data::OutdoorMapFiles& map) {
     if (m_indoor) {
         return;
@@ -1027,9 +1074,11 @@ void MapView::refreshOutdoor(const data::OutdoorMapFiles& map) {
     m_mesh = assets::buildOutdoorMesh(
         map.geometry, m_catalog->tiles(), [this](std::string_view texture) { return sizeOf(texture); },
         &m_catalog->textureFrames());
-    addEntrances(
-        TextureCache(*m_catalog).addOutdoorArchitecture(m_mesh, m_roofs, m_panels, map.geometry.heights));
+    addEntrances(TextureCache(*m_catalog)
+                     .addOutdoorArchitecture(m_mesh, m_roofs, m_panels, map.geometry.heights, m_gardenDoors));
     m_roofsVisible = false;
+    for (auto& source : m_fountains)
+        source.confirmed = false;
     remakeScene();
 }
 
@@ -1112,17 +1161,20 @@ void MapView::draw(const Camera& current, IVec2 viewport, double seconds, float 
     const bool modern = options.wantsModern() && Renderer::enhanceWorld(current, outdoor());
     m_roofsVisible = modern && outdoor();
     Camera camera = current;
-    if (m_roofsVisible && arrivalEye) {
+    const bool arriving = m_roofsVisible && arrivalEye.has_value();
+    if (arriving) {
         camera.position = *arrivalEye;
         // The nearest lights, including the party's torch, follow the eye.
         update(camera, static_cast<float>(viewport.x) / static_cast<float>(std::max(1, viewport.y)), hour, {},
                options);
     }
     if (m_billboards) {
+        // Room views copy the party's options. Both they and a relocated arrival have their own eye.
+        const auto lodEye = outdoor() && !arriving ? options.flightEye : std::nullopt;
         m_billboards->beginFrame(
             camera, viewport, options.models3D, options.culling,
             modern && outdoor() ? options.sky.atmosphere : assets::Atmosphere{}, options.focus,
-            modern && outdoor() ? std::span<const Vec4>(m_splashes) : std::span<const Vec4>{});
+            modern && outdoor() ? std::span<const Vec4>(m_splashes) : std::span<const Vec4>{}, lodEye);
     }
     if (m_background) {
         const float brightness = options.lighting ? outdoorBrightness(hour, options) : 1.0f;
@@ -1306,8 +1358,18 @@ void MapView::draw(const Camera& current, IVec2 viewport, double seconds, float 
         light.waveTurns = OutdoorBackground::waveTurns();
         std::ranges::copy(std::span(m_splashes).first(std::min(m_splashes.size(), kMaxSplashes)),
                           light.splashes.begin());
-        if (modern && options.sprites && m_billboards && !m_splashes.empty())
+        if (modern && options.sprites && m_billboards && !m_splashes.empty()) {
             m_billboards->fountainSplashes(light, m_drawList, m_catalog->frames(), seconds);
+            // A negative radius means the model and its jets were resolved.
+            // Remember the placement across changes of viewpoint and animation.
+            for (std::size_t i = 0; i < m_fountains.size(); ++i) {
+                auto& source = m_fountains[i];
+                const auto& sprite = m_sprites[source.sprite];
+                if (light.splashes[i].z < 0 && sprite.firstFrame == source.frame && !sprite.modelled &&
+                    !m_goneDecorations.contains(sprite.decoration))
+                    source.confirmed = true;
+            }
+        }
     }
     if (m_shore && bgfx::isValid(m_shore->texture)) {
         constexpr float kTerrainHalf =
@@ -1318,10 +1380,9 @@ void MapView::draw(const Camera& current, IVec2 viewport, double seconds, float 
     // The shadows of the sun or the moon, while it stands above the horizon
     // and lights at all.
     const auto& sun = options.daylight;
-    constexpr float kLowest = 0.05f;
-    constexpr float kFaint = 0.01f;
-    if (m_shadows && !m_indoor && options.lighting && options.shadows && sun.on &&
-        sun.direction.z > kLowest && glm::dot(sun.direct, Vec3(1.0f)) > kFaint && m_low.x <= m_high.x) {
+    const float strength = shadowStrength(sun.direction.z, sun.direct, modern);
+    if (m_shadows && !m_indoor && options.lighting && options.shadows && sun.on && strength > 0.0f &&
+        m_low.x <= m_high.x) {
         const auto cascades = shadowCascades(camera.position, camera.forward(), sun.direction, m_low, m_high,
                                              ShadowMap::kResolution, ShadowMap::homogeneousDepth());
         m_shadows->begin(cascades);
@@ -1331,6 +1392,7 @@ void MapView::draw(const Camera& current, IVec2 viewport, double seconds, float 
                                       sun.direction);
         }
         light.shadows = m_shadows->look();
+        light.shadows.fade = 1.0f - strength;
     }
     // The world mirrored under the water, at half the size, for the water
     // to mirror; drawn first, so that what the pointer is on stays the
@@ -1408,6 +1470,12 @@ void MapView::draw(const Camera& current, IVec2 viewport, double seconds, float 
                                           m_outlineColour, static_cast<float>(viewport.y), m_outlinePixels);
             }
         }
+    }
+    if (!m_reportedDraw && bgfx::getRendererType() == bgfx::RendererType::Metal) {
+        m_reportedDraw = true;
+        const bool models = options.models3D && options.sprites && m_billboards;
+        core::logger("render")->info("first map frame: ModernGraphics={} Models3D={} volumes={} actors={}",
+                                     int(modern), int(models), drawnVolumes(), drawnActors());
     }
 }
 

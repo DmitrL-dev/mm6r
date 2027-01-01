@@ -60,6 +60,40 @@ TEST_CASE("Distant actor meshes keep the silhouette, UVs and skeleton across pos
             REQUIRE(m.indices.size() % 3 == 0);
             REQUIRE(*std::ranges::max_element(m.indices) < model.skin.size());
             REQUIRE_FALSE(m.picture.empty());
+            bool face = false, neck = false, hair = false;
+            for (std::size_t i = 0; i < model.skin.size(); ++i) {
+                const auto& b = model.skin[i];
+                if (b.material == ActorMaterial::Default)
+                    continue;
+                const auto uv = m.uvs[i] * 512.f;
+                if (b.material == ActorMaterial::Hair) {
+                    if (uv.x < 42 || uv.x > 512 || uv.y < 64 || uv.y >= 160 || b.metalness > 0 ||
+                        b.roughness < .6f)
+                        FAIL("Hair sampled outside its scalp panel");
+                    hair = true;
+                    continue;
+                }
+                if (b.second != Head || b.first == Tip || b.metalness > 0 || b.roughness <= .57f)
+                    FAIL("An eye, metal or garment acquired the skin finish");
+                if (b.first == Spine) {
+                    if (uv.x < 16 || uv.x >= 164 || uv.y < 288 || uv.y >= 384)
+                        FAIL("The throat lost its own material at a UV seam");
+                    neck = true;
+                } else if (uv.x >= 164 && uv.y >= 160 && uv.y < 452) {
+                    face = true;
+                } else if (uv.x >= 42 || uv.y < 64 || uv.y >= 160)
+                    FAIL("Skin sampled outside the face and ear panels");
+            }
+            const bool human = body == Body::Human || body == Body::Skirt;
+            CHECK(face == human);
+            CHECK(neck == human);
+            CHECK(hair == human);
+            for (std::size_t i = 0; i < m.indices.size(); i += 3) {
+                const auto material = model.skin[m.indices[i]].material;
+                if (model.skin[m.indices[i + 1]].material != material ||
+                    model.skin[m.indices[i + 2]].material != material)
+                    FAIL("Actor finish interpolated onto a neighbouring material");
+            }
             if (detail == ActorDetail::Close) {
                 CHECK(m.indices == full.surface.indices);
                 CHECK(m.positions == full.surface.positions);

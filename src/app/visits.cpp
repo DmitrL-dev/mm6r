@@ -4,6 +4,7 @@
 #include "mm6r/assets/surface.h"
 #include "mm6r/assets/waystation.h"
 #include "mm6r/core/log.h"
+#include "mm6r/game/outdoor_grid.h"
 #include "mm6r/game/party_motion.h"
 
 #include <glm/geometric.hpp>
@@ -106,9 +107,42 @@ std::unique_ptr<render::MapViewLoad> Visits::load() {
     m_town = game::settle(world.mapFile(), land->geometry, world.mapEvents(), ground, world.tiles(),
                           m_play.m_movement, m_stories);
     std::vector<assets::DoorPanel> panels, stations;
+    std::vector<Vec3> gardenDoors;
+    // The original leaf stays in place. Authorise just the sill of a few
+    // ordinary homes on mild ground with a single, unconditional house event.
+    const auto garden = [&](const game::BuildingDoor& door) {
+        if (door.model >= land->geometry.models.size() || !door.event || door.house % 3 != 1 ||
+            !door.map.empty() || door.sharedFace || door.ambiguous || door.tower || world.snows() ||
+            m_play.m_movement.radius < 33 || !assets::TimberWalls::gardenBay(door.width, door.height))
+            return false;
+        const auto& faces = land->geometry.models[door.model].faces;
+        if (door.face >= faces.size() || faces[door.face].event != door.event ||
+            !(faces[door.face].attributes & data::OdmFace::kClickable) || faces[door.face].invisible() ||
+            faces[door.face].untouchable())
+            return false;
+        const auto* house = m_play.m_maps->houses().find(door.house);
+        const auto steps = world.mapEvents().event(door.event);
+        using Op = data::EvtOp;
+        if (!house || !house->type.starts_with("House ") || house->exitMap || steps.size() != 2 ||
+            static_cast<Op>(steps[0].op) != Op::Hint || static_cast<Op>(steps[1].op) != Op::SpeakInHouse ||
+            std::ranges::count_if(faces, [](const auto& f) { return f.event != 0; }) != 1 ||
+            std::ranges::any_of(m_town.doors, [&](const auto& other) {
+                return &other != &door && glm::distance(other.centre, door.centre) < .01f;
+            }))
+            return false;
+        const auto tile = game::tileSetUnder(land->geometry, world.tiles(), door.centre);
+        const auto& weather = m_play.m_weatherRules;
+        const auto id = tile ? rules::climateOf(weather, *tile) : std::nullopt;
+        return id && !weather.climates[*id].cold && weather.climates[*id].name == "temperate";
+    };
     for (const auto& door : m_town.doors) {
-        if (!door.safe || (!door.added && door.model != kStation))
+        if (!door.safe)
             continue;
+        if (!door.added && door.model != kStation) {
+            if (garden(door))
+                gardenDoors.push_back(door.centre);
+            continue;
+        }
         const assets::DoorPanel panel{door.centre, door.outward, door.width, door.height};
         (door.model == kStation ? stations : panels).push_back(panel);
     }
@@ -121,7 +155,10 @@ std::unique_ptr<render::MapViewLoad> Visits::load() {
     }
     if (!m_invited && !m_pages.empty() && !stations.empty())
         m_guideTime = 9;
-    return render::MapViewLoad::outdoor(catalog, *land, world.travelRules().edge, panels, stations, marks);
+    auto load =
+        render::MapViewLoad::outdoor(catalog, *land, world.travelRules().edge, panels, stations, marks);
+    load->setGardenDoors(std::move(gardenDoors));
+    return load;
 }
 
 std::optional<Vec3> Visits::wagonExit(Vec3 feet) const {
@@ -226,6 +263,22 @@ bool Visits::tryDoor(Vec3 direction, bool used) {
     return localEntrance(door) && open(*pick, nullptr);
 }
 
+bool Visits::confirmedDoor(const game::World::OutdoorFace& hit) {
+    // The VM already continued the castle event. Keep its actual house
+    // and queued sounds. Never run the door again or replace a redirection.
+    const auto& world = m_play.m_world;
+    const auto* house = world.house();
+    if (!house || active() || !available() || world.actedFace() != hit)
+        return false;
+    for (std::size_t i = 0; i < m_town.doors.size(); ++i) {
+        const auto& door = m_town.doors[i];
+        if (door.model == hit.model && door.face == hit.face && door.event == hit.event)
+            return door.safe && door.map.empty() && !door.ambiguous && !door.sharedFace &&
+                   door.house == house->number && open(i, house);
+    }
+    return false;
+}
+
 bool Visits::open(std::size_t index, const data::House* native) {
     if (index >= m_town.doors.size() || active())
         return false;
@@ -271,9 +324,15 @@ bool Visits::open(std::size_t index, const data::House* native) {
             host.hitPoints = 10;
             host.sector = 1;
             host.position = {0, static_cast<i16>(decor.size.y + 62), 1};
-            host.startPosition = {static_cast<i16>(door.seed & 0x7fff),
-                                  static_cast<i16>((door.seed >> 15) & 0x7fff),
-                                  static_cast<i16>(door.seed >> 30)};
+            // Several maps reuse the same station seed. Keep each story's opening
+            // host and distinguish the overflow wagons by their stable story keys.
+            u32 identity = door.seed;
+            if (door.model == kStation && room->occupant && room->occupant->resident != 0)
+                for (unsigned char c : decor.specimen)
+                    identity = (identity ^ c) * 16777619u;
+            host.startPosition = {static_cast<i16>(identity & 0x7fff),
+                                  static_cast<i16>((identity >> 15) & 0x7fff),
+                                  static_cast<i16>(identity >> 30)};
             map.state.monsters.push_back(host);
         }
     }
@@ -283,7 +342,8 @@ bool Visits::open(std::size_t index, const data::House* native) {
     room->camera.nearPlane = 4;
     room->camera.position = room->plan.spawn + Vec3(0, 0, m_play.m_movement.eyeHeight);
     room->camera.yaw = room->plan.yaw;
-    room->camera.pitch = -0.05f;
+    // The high arch and its crest fit above the keeper in the shortest hall.
+    room->camera.pitch = style == game::RoomStyle::Court ? 0.f : -0.05f;
     if (!furnish(*room))
         return false;
     resetInput();
@@ -348,18 +408,21 @@ render::RoomWindow Visits::Room::sideWindow() const {
     }
     const float top = map.sectors[1].bounds.maxZ;
     render::RoomWindow result;
-    result.bounds = {depth, partition, top >= 2 * deck ? deck : top};
+    const bool court = keeper && decor.style == assets::InteriorStyle::Court;
+    const float span = court ? 128.f : 112.f;
+    result.bounds = {depth, court ? -span : partition, top >= 2 * deck ? deck : top};
     // Choose the largest apparent opening seen from inside the recess.
-    // Its posts leave 112 units either side of centre, 14 in front of
-    // the wall. In a wide room the nearest pane can be hidden entirely.
+    // Its posts and the far cheek of a deep reveal can each hide the pane.
     const Vec3 eye(0, depth + (keeper ? 62.f : -24.f), 150);
     float best = 0;
     for (const auto& face : map.faces) {
         const auto& b = face.bounds;
         if (face.texture != "#room-window" || b.minZ >= deck || b.minY < partition)
             continue;
-        const float x = std::copysign(decor.size.x * .5f, static_cast<float>(b.minX));
-        const float end = keeper ? std::min<float>(b.maxY, eye.y - std::abs(x) * (76.f / 112.f)) : b.maxY;
+        const float wall = std::copysign(decor.size.x * .5f, static_cast<float>(b.minX));
+        const float x = court ? static_cast<float>(b.minX) : wall;
+        const float edge = court ? eye.y + (b.maxY - eye.y) * (x / wall) : b.maxY;
+        const float end = keeper ? std::min(edge, eye.y - std::abs(x) * (76.f / span)) : edge;
         if (end <= b.minY)
             continue;
         // Stop just inside the reveal, before the collision plane of the
@@ -367,7 +430,8 @@ render::RoomWindow Visits::Room::sideWindow() const {
         const Vec3 pane(x, (b.minY + end) * .5f, (b.minZ + b.maxZ) * .5f);
         const Vec3 from = keeper ? eye + (pane - eye) * (84.f / (eye.y - pane.y)) : eye;
         const float score = (end - b.minY) / glm::dot(pane - eye, pane - eye);
-        if (score > best && collider.clear(from, pane - Vec3(std::copysign(1.f, x), 0, 0))) {
+        const Vec3 mouth = court ? eye + (pane - eye) * (wall / x) : pane;
+        if (score > best && collider.clear(from, mouth - Vec3(std::copysign(1.f, x), 0, 0))) {
             best = score;
             result.centre = pane;
         }

@@ -66,6 +66,10 @@ Both default key presets use `Space` for interaction, `L` for the field journal 
 | `F3` | Outdoors, show or hide live weather. In the journal, switch between investigations and observations. |
 | `Esc` | Step back from the conversation or inspection, close the journal or leave the room. |
 
+**Castle gates.** In Modern mode, walk up to Castle Ironfist and click the gate or press `Space`. Time stops while the guard waits for an answer. Press `N` or `Esc` to stay outside, or `Y` or `Space` to walk into the hall. Approach the keeper and press `Space` to open the usual conversation screen. You can also leave without speaking. Entrances that lead to another map still follow the game's travel script.
+
+**Audience halls.** The six courts each have a different combination of cloth and crest. Look at a banner, the shield above the arch or the cord across the dais. Press `L`, then `F3`. When the weather suits the scene, a short observation appears next to the outdoor readings. For example, face a banner in Castle Ironfist during a gust. On a narrow screen the readings take priority.
+
 At the start of a new game, press `L`. Meret is already selected. Press `Enter` to track her address, then `Esc` to close the journal. In the journal, the first click selects a contact and the second starts or stops tracking. If the row is already selected, one click is enough. Outdoors, look for the name at the top of the screen. For a distant contact you’ll see the map name. On the right map an arrow points to the door and the number shows the straight-line distance. Read the latest entry after examining an object. A resident may have something new to say even if the journal already marks them as visited.
 
 ## 3. Add a story
@@ -121,12 +125,13 @@ Add one UTF-8 JSON file to [ui/stories](../../ui/stories). Write original lines 
 - `clue` contains `prop`, bilingual `name` and `nodes`. Current props are `coat`, `bell`, `ledger`, `barrel`, `scope`, `lantern` and `ice`. Leave a hint with the host if an object must be examined.
 - The optional `clue.appearance` array selects an object’s appearance from saved flags. For example, `{"when": ["coat"], "phase": "coat"}` shortens the sleeve when the player pulls the threads. The first match wins, so put endings first. Each object has a stable `specimen` key formed from the story and resident IDs, for example `last_post.washer`. Check the [direction notes](weather-direction.md) for the supported pairs. Keep the object accessible in every phase.
 - If no row matches, an inspection can show a temporary pose. Use `"pose": "turned_cuffs"` only in a reply without `when` on the `coat` prop. In `short` the player turns back the cuffs. They stay open in `wax` until the player pulls the threads or presses `Esc`. Rubbing the seam first leaves the cuffs untouched.
+- For a wagon lantern, add `"pose": "frost_hook"` to the reply that moves it. The hook leaves a trail of frost on the post until the inspection ends or a saved appearance takes over.
 - For investigations, give each contact a bilingual `note`. The story's `journal` array contains `when` and bilingual `text` per entry. The first match supplies the latest entry. Put outcomes before earlier clues and end with a fallback. For room changes, a resident's `effect` chooses `north` or `south` from the first matching `effects` row. The available states are `warm`, `frost`, `dark`, `safe` and `lost`.
 - A resident’s optional `weather` object maps `rain`, `snow`, `fog`, `dust`, `thunder`, `aurora`, `rainbow`, `eclipse`, `dawn` or `nightsky` to a bilingual aside. For the three stories in this project, the checker requires at least two observations per person and all ten in the starting region.
 
 ### How the weather brings back a choice
 
-[The story selects a greeting](../../src/game/story.cpp) using the flags already set. The three collections have 252 bilingual weather lines. Of these, 166 are general observations by residents. The other 86 belong to 44 greetings across the 11 residents with clues. All 34 greetings after an ending have separate lines for rain and thunder.
+[The story selects a greeting](../../src/game/story.cpp) using the flags already set. The three collections have 258 bilingual weather lines. Of these, 166 are general observations by residents. The 11 residents with clues have 86 lines across 44 greetings. All 34 greetings after an investigation ends have separate lines for rain and thunder. Six more lines bring back your earlier choices when you revisit Fenla in the snow or Bramm and Mell in the rain.
 
 Visit Tiva in fog before the investigation ends. Inspect the scope after asking her to answer the driver and you’ll see a pulsing glint. If you saved the oil, you’ll see the cap. Tiva describes wiping the glass or brushing drops off the cap the next time you speak. You can make the choice in any weather.
 
@@ -202,3 +207,14 @@ build/ci/tests/mm6r_tests --test-case='Stories:*,Settlements:*,Foley*,Mixer play
 The Python check knows the three shipped files. Add a profile and route checks when adding a new investigation. It checks both languages, action sounds, paths to each ending, journal priority and room effects. To check just the neighbours, run `python3 scripts/check_stories.py ui/stories/neighbours.json`. This covers 48 return visits across 16 combinations of unfinished and finished investigations, including nine different scenes at the smith’s.
 
 The C++ tests read stories from the directory, [check the coin sounds](../../tests/unit/audio/test_foley.cpp) and test interruption in the mixer. Set `MM6R_DATA_PATH` to the local game data for placement and save checks. Without it those tests are skipped. See [Testing](10-testing.md).
+
+### Manual check at the beacon (spoilers for The Thawing Shadow)
+
+Help Nel assemble the beacon (`outc2.odm`). You’ll need Runa’s bearing, Ors’s key and Ivna’s lamp. Finish the conversation, walk up to the beacon and press `Space`.
+
+1. When asked which way to aim, note the position of the lever. Press `Esc` to step away from the beacon, then `Esc` again to leave the room.
+2. Back in New Sorpigal (`oute3.odm`), visit the wagon with the float. Runa tells you both islands are waiting for your signal. Press `F2` to switch languages and again to switch back. Runa stays in place. In both languages you can only end the conversation. The offer to mark the two outposts is gone.
+3. Return to Nel and inspect the beacon again. Choose “Aim south” (`2`, or `3` if the first option is “Test the swing of the shutter”). You can still take your hand off the latch.
+4. **Once you drop the latch, you can’t change course.** For this check, choose “Lock south. Leave the north” (`1`). The lever tilts to the right and a dark scrap of cloth appears by the handle.
+5. Visit Runa again. Inspect her lamp and look for four small finger marks on the thawed glass. Finish the inspection and speak to Runa. She remembers the notches on her boat. You can now ask how many times the boy from the locks beat her across.
+6. End the conversation and open the journal (`L`). Switch to The Thawing Shadow with `Tab` if needed. Read the latest entry at the top right. The lock families and six patients were left on the far side of the light.

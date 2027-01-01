@@ -38,7 +38,8 @@ inline constexpr std::size_t kMaxSplashes = 8;
 inline constexpr std::size_t kMaxDrops = 32;
 
 // A side window of a generated room, in room coordinates. Zero x means
-// no opening. The bounds are the counter wall y, partition y and deck z.
+// no opening. Bounds are the recess y, partition y and deck z.
+// A court has no partition and carries the negative arch half-span in y.
 struct RoomWindow {
     Vec3 centre{0};
     Vec3 bounds{0};

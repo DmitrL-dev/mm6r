@@ -391,8 +391,10 @@ void Renderer::resize(IVec2 pixelSize) {
     if (pixelSize == m_size) {
         return;
     }
+#if !defined(__APPLE__) // On macOS the app reports both window points and scene pixels.
     core::logger("render")->info("window resized: {}x{} to {}x{}", m_size.x, m_size.y, pixelSize.x,
                                  pixelSize.y);
+#endif
     m_size = pixelSize;
     m_gameOrigin = IVec2(0);
     m_gameSize = pixelSize;

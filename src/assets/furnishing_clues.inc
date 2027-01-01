@@ -633,6 +633,35 @@ void switchLamp(Vec3 p) {
     }
 }
 
+// A pale hook and the rime left in its wake cling to the centre post.
+// The wagon's two bays meet at half depth. The face of the 14-unit
+// post is 15 units in from the wall, on either side of the aisle.
+void frostHook() {
+    const float face = room.size.x * .5f - std::abs(origin.x) - 15;
+    const float centre = (room.size.y * .5f - origin.y) * along.y - 3;
+    const auto at = [&](float x, float z, float lift) { return Vec3(centre + x, face - lift, z); };
+    const auto first = cursor();
+    // A thin, broken edge against the grain, broadening towards the hook.
+    sheet(Ice, 2, 28, [&](float u, float v) {
+        const float width = .22f + v * (1.9f + .42f * std::sin(39 * v) + .33f * std::cos(63 * v));
+        return at(.45f * std::sin(8 * v) + (2 * u - 1) * width, 107 + 22 * v, .12f);
+    });
+    for (int j = 0; j < 9; ++j) {
+        const float side = j % 2 ? 1.f : -1.f;
+        const float z = 110 + j * 2.f;
+        const float tip = side * (2.1f + .3f * j + noise(j, 8));
+        quad(Frost, at(-.22f, z, .22f), at(.22f, z, .22f), at(tip + .05f, z + 3, .22f),
+             at(tip - .05f, z + 3, .22f));
+    }
+    // The rim is pale even in a warm wagon. No pulsing signal or added light.
+    sheet(Frost, 18, 1, [&](float u, float v) {
+        const float a = .5f * kTurn * u, radius = 5.4f - 1.8f * v;
+        return at(-radius * std::cos(a), 133 - radius * std::sin(a), .32f);
+    });
+    quad(Frost, at(3.6f, 133, .32f), at(5.4f, 133, .32f), at(5.1f, 149, .32f), at(3.9f, 149, .32f));
+    finish(first, Response::Frosted);
+}
+
 void lantern() {
     const Vec3 p = lampFoot();
     turned(Iron, p, {{0, 15}, {4, 16}, {6, 13}, {10, 12}, {10, 0}}, 12);
@@ -680,6 +709,8 @@ void lantern() {
         switchLamp(p);
     else
         pilotLamp(p);
+    if (room.phase == "frost_hook" && room.style == InteriorStyle::Wagon)
+        frostHook();
 }
 
 void iceWheel(Vec3 base, Vec3 rise, Vec3 normal) {

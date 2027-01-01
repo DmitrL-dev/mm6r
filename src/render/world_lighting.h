@@ -129,6 +129,14 @@ public:
     // and indoor evidence share the same vertex and fragment shader inputs.
     static constexpr float kClueSurface = 7.0f;
     static constexpr float kRoomGlass = 8.0f;
+    // Dry ground does not use the mirror. Keep waves and surface materials
+    // in separate Metal programs even when a tile needs gravel and rock.
+    void setBedrock(bgfx::TextureHandle rock) const {
+        constexpr std::array<float, 4> marker{-1, 0, 0, 0};
+        bgfx::setUniform(m_reflect, marker.data());
+        bgfx::setTexture(kReflectionStage, m_reflectionSampler, rock);
+    }
+
     void setRoomWeather(const RoomWeather& room, float surface) const {
         if (surface == kClueSurface) {
             // Only the vertex shader needs the draught. Pack the coin moisture change
@@ -219,7 +227,7 @@ public:
         const bool shaded = shadows.on && sun.on;
         const bool clouded = sun.on && lighting.cloudPlane.x > 0.0f;
         const std::array<float, 4> shadow{shaded ? 1.0f : 0.0f, shadows.texelShare, clouded ? 1.0f : 0.0f,
-                                          0.0f};
+                                          shadows.fade};
         bgfx::setUniform(m_shadow, shadow.data());
         const std::array<float, 4> point{lighting.shadowPoint.x, lighting.shadowPoint.y,
                                          lighting.shadowPoint.z, sun.on ? lighting.shadowPoint.w : 0.0f};

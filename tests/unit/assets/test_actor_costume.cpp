@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <set>
+#include <vector>
 
 namespace {
 using namespace mm6r;
@@ -58,6 +59,48 @@ TEST_CASE("Costume: occupations have distinct silhouettes and ranks change the o
                   uv.x >= 0 && uv.x <= 1 && uv.y >= 0 && uv.y <= 1 && b.first < JointCount &&
                   b.second < JointCount && b.blend >= 0 && b.blend <= 1))
                 FAIL("Invalid costume vertex " << i);
+        }
+    }
+}
+
+TEST_CASE("Costume: court doublets keep the speaker's face and both hands free") {
+    SpriteViews views;
+    views.front() = core::Image(40, 120);
+    std::ranges::fill(views.front().pixels(), core::Rgba8{102, 85, 68, 255});
+    const auto head = [](const Actor& actor) {
+        std::vector<Vec3> vertices;
+        for (std::size_t i = 0; i < actor.skin.size(); ++i)
+            if (actor.skin[i].first == Head && actor.skin[i].metalness == 0)
+                vertices.push_back(actor.surface.positions[i]);
+        return vertices;
+    };
+    for (auto body : {Body::Human, Body::Skirt}) {
+        for (u32 face : {68475u, 788935u, 57566u}) {
+            CAPTURE(static_cast<int>(body));
+            CAPTURE(face);
+            const auto plain = bindActor(views, body, face);
+            auto host = bindActor(views, body, face, nullptr, {Outfit::Noble, face % 3});
+            REQUIRE(host.skin.size() < 65536);
+            REQUIRE_FALSE(head(plain).empty());
+            CHECK(head(plain) == head(host));
+            CHECK(plain.rig.pivots == host.rig.pivots);
+            for (bool left : {true, false}) {
+                const auto closed = curlFingers(host.rig, left, 1);
+                REQUIRE_FALSE(closed.positions.empty());
+                CHECK(closed.positions.size() == host.fingers[left ? 0 : 1].count);
+            }
+            // The chain should still span both lapels at reception distance.
+            reduceActor(host, ActorDetail::Middle);
+            for (float side : {-1.f, 1.f}) {
+                bool clasp = false;
+                for (std::size_t i = 0; i < host.skin.size(); ++i) {
+                    const auto p = host.surface.positions[i] / host.rig.height;
+                    if (host.skin[i].metalness > .7f && p.x > 0 && side * p.y > .03f && p.z > .69f &&
+                        p.z < .80f)
+                        clasp = true;
+                }
+                CHECK(clasp);
+            }
         }
     }
 }

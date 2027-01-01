@@ -112,11 +112,12 @@ TEST_CASE("Fountain: only a visible sculpture uses the outdoor frame's four jet 
     render::Camera camera;
     camera.position = sprite.position + Vec3(0, -420, 190);
     camera.yaw = 1.5707963f;
+    std::optional<Vec3> flightEye;
     const auto sample = [&](bool modern, bool models, double seconds) {
         render::IndoorLighting light;
         light.modern = modern;
         light.splashes.back() = pool;
-        boards.value()->beginFrame(camera, {320, 180}, models, true, {}, {}, std::span(&pool, 1));
+        boards.value()->beginFrame(camera, {320, 180}, models, true, {}, {}, std::span(&pool, 1), flightEye);
         boards.value()->fountainSplashes(light, std::span(&sprite, 1), frames, seconds);
         return light;
     };
@@ -141,6 +142,21 @@ TEST_CASE("Fountain: only a visible sculpture uses the outdoor frame's four jet 
     sprite.modelled = false;
     camera.position.y -= 7000;
     CHECK(sample(true, true, 0).splashes.back() == pool);
+
+    // The 3-4-5 triangle puts the unswayed eye exactly at the inclusive 6400-unit cutoff.
+    const Vec3 hover = sprite.position + Vec3(0, -5120, 3840);
+    camera.position = hover + Vec3(0, 0, 4);
+    CHECK(sample(true, true, 0).splashes.back() == pool);
+    flightEye = hover;
+    CHECK(sample(true, true, 0).splashes.back().z == -pool.z);
+    CHECK(sample(true, false, 0).splashes.back() == pool);
+    CHECK(sample(true, true, 0).splashes.back().z == -pool.z);
+    camera.position = hover - Vec3(0, 0, 4);
+    CHECK(sample(true, true, 0).splashes.back().z == -pool.z);
+    flightEye = hover + Vec3(0, 0, 1);
+    CHECK(sample(true, true, 0).splashes.back() == pool);
+    flightEye.reset();
+    CHECK(sample(true, true, 0).splashes.back().z == -pool.z);
 }
 
 TEST_CASE("World 3D: rendering and picking across the map catalogue" *
@@ -166,6 +182,8 @@ TEST_CASE("World 3D: rendering and picking across the map catalogue" *
     REQUIRE(!architecture.detail.empty());
     REQUIRE(!architecture.street.empty());
     REQUIRE(!architecture.quarry.empty());
+    REQUIRE(architecture.bedrock.width() == 512);
+    REQUIRE(architecture.bedrock.height() == 512);
     const auto entry = catalog.value().worldTexture("#room-door");
     REQUIRE(entry.size == IVec2(256));
     REQUIRE(entry.levels.size() == 9);
@@ -256,6 +274,21 @@ TEST_CASE("World 3D: rendering and picking across the map catalogue" *
             auto made = render::MapView::createOutdoor(catalog.value(), map.value());
             REQUIRE(made.ok());
             view = std::move(made).value();
+            if (stem == "oute3") {
+                // An outdoor event can rebuild all faces while the map stays open.
+                const auto weights = [&] {
+                    std::vector<float> out;
+                    for (const auto& b : view->mesh().batches)
+                        if (b.terrain && !b.water && !b.colorKey)
+                            for (const auto& v : b.vertices)
+                                out.push_back(v.sector);
+                    return out;
+                };
+                const auto first = weights();
+                CHECK(std::ranges::any_of(first, [](float w) { return w < 0; }));
+                view->refreshOutdoor(map.value());
+                CHECK((first == weights()));
+            }
         } else {
             REQUIRE(file.ends_with(".blv"));
             auto map = maps.value().indoor(stem);

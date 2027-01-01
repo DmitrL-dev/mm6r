@@ -399,6 +399,13 @@ int play(const Arguments& args) {
         return fail(catalog.error());
     }
     catalog.value().setOwnImages(ownFiles().ui / "images", rules.street.sexOfKind);
+    const auto& rock = catalog.value().architecture().bedrock;
+    if (rock.empty())
+        log->warn("No usable bedrock.png in {}. Keeping the original slope materials.",
+                  (ownFiles().ui / "images").generic_string());
+    else
+        log->info("bedrock.png: {}x{} tile from {}", rock.width(), rock.height(),
+                  (ownFiles().ui / "images").generic_string());
     // The art pack beside the program, among mm6r's own files (07).
     // The kinds of fire of ours (05-rendering.md).
     {
@@ -470,6 +477,8 @@ int play(const Arguments& args) {
     const auto iniPlace = settingsFile(programDir, files);
     const auto iniFolder =
         sharedFolder(iniPlace.parent_path(), canWriteInto(iniPlace.parent_path()), userData);
+    if (iniFolder.under && iniFolder.written.empty())
+        return fail(core::makeError("Cannot resolve the settings folder", iniPlace.generic_string()));
     const auto iniName = iniPlace.filename();
     const auto writeIni = [&](const IniFile& file) {
         const auto path = iniFolder.write(iniName);
@@ -566,10 +575,21 @@ int play(const Arguments& args) {
     // The saves are the original's too: where it writes them (places.h).
     const auto& probe = files.bundled && std::filesystem::is_directory(savesDir, noDir) ? savesDir : *gameDir;
     const auto saves = sharedFolder(savesDir, canWriteInto(probe), userData);
+    if (saves.under && saves.written.empty())
+        return fail(core::makeError("Cannot resolve the save folder", savesDir.generic_string()));
     if (saves.under) {
         log->info("{} cannot be written: the saves go into {}, as the original's", gameDir->generic_string(),
                   saves.written.generic_string());
     }
+#if defined(__APPLE__)
+    if (files.bundled) {
+        if (const auto old = previousSaveFolder(savesDir, saves.written, userData, rules.saves.slots)) {
+            log->warn("Possible older saves in {} are outside the current save list. They may belong to "
+                      "another installation. New saves go to {}. Back up both folders before recovery.",
+                      old->generic_string(), saves.written.generic_string());
+        }
+    }
+#endif
     // With the options of checks the game does not save itself.
     // The game with its rules: a party to make (a new game) or one to be given.
     const auto start =
@@ -679,6 +699,10 @@ int play(const Arguments& args) {
     // The window as it is when neither full screen nor maximized, kept for
     // the next start.
     DisplaySettings left = display;
+#if defined(__APPLE__)
+    IVec2 loggedPoints{0};
+    IVec2 loggedPixels{0};
+#endif
     // The frame rate in the corner (F12 on and off), and its
     // slow half seconds added to mm6r-fps.txt beside the program, with the
     // seconds since the start, for finding what slows the game.
@@ -844,14 +868,24 @@ int play(const Arguments& args) {
                                       static_cast<int>(std::lround(window.value()->displayScale())));
             aiming = aimNow;
         }
+        const IVec2 points = window.value()->size();
         if (!window.value()->fullscreen()) {
             left.maximized = window.value()->maximized();
             if (!left.maximized) {
-                left.window = window.value()->size();
+                left.window = points;
             }
         }
         left.fullscreen = fullscreen;
-        const GameRect drawn = fitAspect(window.value()->pixelSize());
+        const IVec2 pixels = window.value()->pixelSize();
+        const GameRect drawn = fitAspect(pixels);
+#if defined(__APPLE__)
+        if (points != loggedPoints || pixels != loggedPixels) {
+            log->info("window: {}x{} points, {}x{} pixels, scene: {}x{} pixels", points.x, points.y, pixels.x,
+                      pixels.y, drawn.size.x, drawn.size.y);
+            loggedPoints = points;
+            loggedPixels = pixels;
+        }
+#endif
         renderer.value()->setGameRect(drawn.origin, drawn.size);
         renderer.value()->beginFrame(kClearColor);
         game.value()->setDisplayScale(window.value()->displayScale());

@@ -95,6 +95,7 @@ public:
     // Whether the music played once has come to its end.
     [[nodiscard]] bool musicEnded() const;
     // Holds the music where it is, or lets it go on.
+    // A track selected while paused waits at its requested start position.
     void pauseMusic(bool paused);
     // The music's own volume (0 to 1), under the volume of everything.
     void setMusicVolume(float volume);

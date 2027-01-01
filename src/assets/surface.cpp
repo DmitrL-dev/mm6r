@@ -2,6 +2,7 @@
 
 #include "mm6r/data/odm.h"
 
+#include <glm/common.hpp>
 #include <glm/geometric.hpp>
 
 #include <algorithm>
@@ -16,12 +17,27 @@
 namespace mm6r::assets {
 namespace {
 constexpr u32 kTile = 96;
+constexpr u32 kFirstBed = 8, kCoursePixels = 18;
 // The next repeat of the wood strip identifies entrance trim in fs_world.sc.
 // The two samplers wrap, so it needs no extra atlas row or draw call.
-enum Finish { Stone, Wood, Metal, Slate, Brick, Iron, Soot, Copper, FinishCount, Jamb = FinishCount + Wood };
+enum Finish {
+    Stone,
+    Wood,
+    Metal,
+    Slate,
+    Brick,
+    Iron,
+    Soot,
+    Copper,
+    Ashlar,
+    FinishCount,
+    Jamb = FinishCount + Wood
+};
 constexpr Vec3 kUp(0, 0, 1);
 
 float strip(Finish finish, float v) {
+    if (finish == Soot)
+        v *= .42f; // Leave the upper half of this matte strip for foliage.
     return (static_cast<float>(finish) + 0.05f + 0.9f * v) / static_cast<float>(FinishCount);
 }
 u8 byte(float value) {
@@ -30,7 +46,7 @@ u8 byte(float value) {
 float luminance(core::Rgba8 c) {
     return (c.r * 0.25f + c.g * 0.64f + c.b * 0.11f) / 255.0f;
 }
-enum class Mount { Free, Wall, Housed, BelowCoping, AboveCoping, Bracket };
+enum class Mount : u8 { Free, Wall, Housed, BelowCoping, AboveCoping, Bracket, Link, Barrel, Strap, Rivet };
 struct Edge {
     Vec3 a, b, normal;
     float darkness, sector;
@@ -38,6 +54,7 @@ struct Edge {
     Finish finish;
     bool shelter = false;
     Mount mount = Mount::Free;
+    bool buriedStart = false, buriedEnd = false;
 };
 using Edges = std::map<u16, std::vector<Edge>>;
 
@@ -58,13 +75,39 @@ void extrude(MeshBatch& out, const Edge& e, std::vector<std::array<Vec3, 3>>* sh
         shelters->push_back({a - w, b + w, a + w});
         shelters->push_back({a - w, b - w, b + w});
     }
-    const std::array<Vec3, 6> section{-w, w, w + 0.64f * d, 0.71f * w + d, -0.71f * w + d, -w + 0.64f * d};
+    std::array<Vec3, 6> profile{-w, w, w + 0.64f * d, 0.71f * w + d, -0.71f * w + d, -w + 0.64f * d};
+    // Keep the six facets of a shutter hinge. The short return and the
+    // head of the rivet need only four sides, even close to the window.
+    const bool link = e.mount == Mount::Link, barrel = e.mount == Mount::Barrel;
+    const bool square = link || e.mount == Mount::Rivet;
+    if (barrel)
+        profile = {Vec3(0), w + .25f * d, w + .75f * d, d, -w + .75f * d, -w + .25f * d};
+    else if (square) {
+        const Vec3 face = link ? w : .71f * w;
+        profile[2] = d + face;
+        profile[3] = d - face;
+    }
+    const auto section = std::span(profile).first(square ? 4 : 6);
     const auto vertex = [&](Vec3 p, Vec3 n, float u, float v) {
-        out.vertices.push_back({p.x, p.y, p.z, u, strip(e.finish, v), e.darkness, n.x, n.y, n.z, e.sector});
+        if (e.finish == Ashlar) {
+            // Project across the whole wall, including mirrored bays. Measure down
+            // from the coping so the terrain clips the last course instead of
+            // stretching it. Fold the pattern onto the returns and underside.
+            const float depth = glm::dot(p - a, top);
+            const float along = glm::dot(p, glm::cross(kUp, e.normal));
+            u = (along + glm::dot(n, axis) * (e.depth - depth)) / 144.f;
+            const float drop = a.z + e.halfWidth - p.z + (n.z < -.99f ? .64f * e.depth - depth : 0.f);
+            const float y = kFirstBed + .5f + drop * kCoursePixels / 21.f;
+            v = (static_cast<float>(Ashlar) + y / kTile) / static_cast<float>(FinishCount);
+        } else {
+            v = strip(e.finish, v);
+        }
+        out.vertices.push_back({p.x, p.y, p.z, u, v, e.darkness, n.x, n.y, n.z, e.sector});
     };
     // Applied joinery has no exposed back. A housed rail or post has
     // both ends let into neighbouring members as well.
-    for (std::size_t i = exposedBack ? 0 : 1; i < section.size(); ++i) {
+    const bool allSides = exposedBack || link || barrel;
+    for (std::size_t i = allSides ? 0 : 1; i < section.size(); ++i) {
         // Only the flat faces against the wider coping are buried. Keep both bevels.
         if ((i == 1 && e.mount == Mount::BelowCoping) || (i == 5 && e.mount == Mount::AboveCoping))
             continue;
@@ -78,10 +121,10 @@ void extrude(MeshBatch& out, const Edge& e, std::vector<std::array<Vec3, 3>>* sh
         out.indices.insert(out.indices.end(), {k, k + 1, k + 2, k, k + 2, k + 3});
         out.lines.insert(out.lines.end(), {k, k + 3});
     }
-    if (e.mount == Mount::Housed)
+    if (e.mount == Mount::Housed || link)
         return;
     for (bool last : {false, true}) {
-        if (last && e.mount == Mount::Bracket)
+        if (last ? (e.buriedEnd || e.mount == Mount::Bracket) : (e.buriedStart || e.mount == Mount::Strap))
             continue;
         const auto k = static_cast<u32>(out.vertices.size());
         for (auto p : section) {
@@ -423,6 +466,8 @@ struct Panel {
     Vec3 right() const { return glm::cross(kUp, out); }
     Vec3 at(float x, float y, float z) const { return foot + right() * x + out * y + kUp * z; }
 };
+#include "planters.inc"
+
 struct TimberBay {
     Panel wall;
     bool mirrored, bottom;
@@ -460,6 +505,14 @@ struct Pitch {
 struct Deck {
     Vec3 centre, along;
     float length, width, darkness, sector;
+};
+struct HipSide {
+    Vec3 left, right;
+    const WorldVertex* face;
+};
+struct HipRoofs {
+    std::span<const TimberBay* const> supports;
+    std::map<std::array<float, 3>, std::vector<HipSide>> rims;
 };
 struct BuildingFaces {
     std::vector<Panel> doors, rails, posts, stacks, piers, walls;
@@ -605,7 +658,7 @@ struct BuildingFaces {
 
     // Conservative clearance test. A projection is omitted if even one
     // existing polygon cannot be separated from its local bounding box.
-    bool occupied(Vec3 middle, Vec3 out, Vec3 half) const {
+    bool occupied(Vec3 middle, Vec3 out, Vec3 half, std::span<const HipSide> roof = {}) const {
         const auto across = glm::cross(kUp, out);
         for (auto face : solids) {
             Vec3 lo(1e30f), hi(-1e30f);
@@ -616,7 +669,7 @@ struct BuildingFaces {
                 hi = glm::max(hi, p);
             }
             if (lo.x < half.x && lo.y < half.y && lo.z < half.z && hi.x > -half.x && hi.y > -half.y &&
-                hi.z > -half.z)
+                hi.z > -half.z && std::ranges::find(roof, face.data(), &HipSide::face) == roof.end())
                 return true;
         }
         return false;
@@ -639,8 +692,7 @@ float groundAt(std::span<const u8> heights, Vec3 p) {
     return h * data::kOdmHeightScale - p.z;
 }
 
-// A leaf swung flat against the timber next door. The hinge pin sits
-// on the jamb, with a return from each iron strap back to the frame.
+// A leaf swung flat against the timber next door.
 void openShutter(std::vector<Edge>& edges, const Panel& p, float side) {
     const float width = .405f * p.width, low = .38f * p.height + 1;
     // Tuck the top under the knee of the eave beside the window.
@@ -658,15 +710,21 @@ void openShutter(std::vector<Edge>& edges, const Panel& p, float side) {
     }
     for (float z : {low + 19, high - 19}) {
         beam(at(0, 18, z), at(width, 18, z), 5, 3.5f, Wood, Mount::Wall);
-        beam(at(-3, 20.5f, z), at(.79f * width, 20.5f, z), 1.8f, 2.3f, Iron, Mount::Wall);
-        beam(at(-3, 9, z - 5), at(-3, 9, z + 5), 2.45f, 14.5f, Iron, Mount::Wall);
+        // The narrow return runs from inside the jamb to the centre of
+        // the barrel. Both ends and the heel of the strap are buried.
+        constexpr float pivot = 21.4f, radius = 2.1f;
+        edges.push_back({at(-3, 9, z - 1.55f), at(-3, pivot, z - 1.55f), kUp, p.darkness, p.sector, 1.25f,
+                         3.1f, Iron, false, Mount::Link});
+        beam(at(-3, pivot - radius, z - 4.5f), at(-3, pivot - radius, z + 4.5f), .8660254f * radius,
+             2 * radius, Iron, Mount::Barrel);
+        beam(at(-3, 20.5f, z), at(.79f * width, 20.5f, z), 1.8f, 2.3f, Iron, Mount::Strap);
         const float pin = .75f * width;
-        beam(at(pin, 22, z - 1.6f), at(pin, 22, z + 1.6f), 1.7f, 1.9f, Metal, Mount::Wall);
+        beam(at(pin, 22, z - 1.6f), at(pin, 22, z + 1.6f), 1.7f, 1.9f, Metal, Mount::Rivet);
     }
 }
 
 std::vector<const TimberBay*> frameTimber(std::vector<Edge>& edges, const BuildingFaces& faces,
-                                          const TimberWalls& trim) {
+                                          const TimberWalls& trim, std::vector<Panel>& planters) {
     // The two halves of a stud may be in different texture batches. Join
     // them only at the same height, facing the same side of the building.
     using Joint = std::array<long, 6>;
@@ -712,11 +770,33 @@ std::vector<const TimberBay*> frameTimber(std::vector<Edge>& edges, const Buildi
         }
     }
 
+    std::vector<const TimberBay*> glazedBases;
     for (const auto& window : faces.windows) {
         const auto& p = window.wall;
         if (p.width < 120 || p.width > 136 || p.height < 240 || p.height > 272 || blocked(p, true) ||
             !centres.insert(joint(p, 0)).second)
             continue;
+        if (!trim.gardenDoors.empty() && window.bottom && planters.size() < 6 &&
+            TimberWalls::gardenBay(p.width, p.height)) {
+            // Match the actual clickable leaf before testing its direction.
+            // Two coincident faces cannot share an authorisation.
+            const auto neighbour = [&](float side) {
+                const auto centre = p.at(side * p.width, 0, .5f * p.height);
+                const auto here = [&](Vec3 v) { return glm::distance(v, centre) < .01f; };
+                if (std::ranges::count_if(trim.gardenDoors, here) != 1)
+                    return false;
+                const auto leaf = [&](const Panel& d) { return here(d.at(0, 0, .5f * d.height)); };
+                const auto d = std::ranges::find_if(faces.doors, leaf);
+                return d != faces.doors.end() &&
+                       std::find_if(d + 1, faces.doors.end(), leaf) == faces.doors.end() &&
+                       TimberWalls::gardenBay(d->width, d->height) && glm::distance(d->out, p.out) < .0001f;
+            };
+            if (neighbour(-1) || neighbour(1)) {
+                const auto sill = p.at(0, 0, .38f * p.height);
+                if (!faces.occupied(sill + p.out * 16.f - kUp * 9.f, p.out, {35, 15.9f, 30}))
+                    planters.push_back({sill, p.out, 68, 16, p.darkness, p.sector});
+            }
+        }
         for (float side : {-1.f, 1.f}) {
             // Reserve the other half of a bay for a second open window.
             const auto post = posts.find(joint(p, side));
@@ -726,9 +806,44 @@ std::vector<const TimberBay*> frameTimber(std::vector<Edge>& edges, const Buildi
                                 {.2025f * p.width + 7, 12, .2525f * p.height + 2}))
                 openShutter(edges, p, side);
         }
+        // Continue a neighbour's plinth below the glazing. A window is
+        // never a bearing bay for the hip, even if its sill aligns.
+        if (window.bottom && (posts.contains(joint(p, -1)) || posts.contains(joint(p, 1))))
+            glazedBases.push_back(&window);
     }
 
-    for (const auto* bay : visible) {
+    // Only solid courses on the same bed can meet. The rounded post key is
+    // just a lookup, never permission to extend a course across a gap.
+    struct FootingEnd {
+        const Panel* wall;
+        std::size_t first;
+        float side, bottom;
+    };
+    std::map<Joint, FootingEnd> ends;
+    const auto joinFooting = [&](const Panel& p, std::size_t first, float bottom, float top) {
+        for (float side : {-1.f, 1.f}) {
+            const auto [it, fresh] = ends.emplace(joint(p, side), FootingEnd{&p, first, side, bottom});
+            if (fresh)
+                continue;
+            const auto& other = it->second;
+            const auto& q = *other.wall;
+            const auto seam = p.at(side * .5f * p.width, 0, 0);
+            if (other.side == side || q.out != p.out || q.height != p.height || q.width != p.width ||
+                other.bottom != bottom || q.at(-side * .5f * q.width, 0, 0) != seam ||
+                faces.occupied(seam + p.out * 7.5f + kUp * (.5f * (bottom + top)), p.out,
+                               {.36f, 7.4f, .5f * (top - bottom)}))
+                continue;
+            // The limestone, drip edge and bottom rail share a cross-section.
+            // Keep the original setback and caps on every exposed end.
+            for (std::size_t j = 0; j < 3; ++j) {
+                auto& left = edges[(side < 0 ? other.first : first) + j];
+                auto& right = edges[(side < 0 ? first : other.first) + j];
+                left.b = right.a = Vec3(seam.x, seam.y, left.b.z);
+                left.buriedEnd = right.buriedStart = true;
+            }
+        }
+    };
+    const auto frame = [&](const TimberBay* bay, bool glazing) {
         const auto& p = bay->wall;
         const float half = .5f * p.width, h = p.height;
         // Stop the exposed ends just inside the panel, including the outer
@@ -747,10 +862,20 @@ std::vector<const TimberBay*> frameTimber(std::vector<Edge>& edges, const Buildi
             std::min({groundAt(trim.heights, p.at(-half, 9, 0)), groundAt(trim.heights, p.at(0, 9, 0)),
                       groundAt(trim.heights, p.at(half, 9, 0))});
         const bool base = bay->bottom && low >= -48;
+        const float foot = base ? std::min(0.f, low) : 0, top = .174f * h;
+        // Keep exposed windows above steps, landings and galleries clear.
+        if (glazing && (!base || faces.occupied(p.at(0, 7.5f, .5f * (foot + top)), p.out,
+                                                {edge, 7.4f, .5f * (top - foot)})))
+            return;
         const float sill = .132f * h;
-        course(base ? std::min(0.f, low) : 0, sill - 4, 9, base ? Stone : Wood, Mount::BelowCoping);
+        const auto first = edges.size();
+        course(foot, sill - 4, 9, base ? Ashlar : Wood, Mount::BelowCoping);
         course(sill - 6, sill, 14, base ? Stone : Wood, Mount::Wall);
-        course(sill, .174f * h, 11, Wood, Mount::AboveCoping);
+        course(sill, top, 11, Wood, Mount::AboveCoping);
+        if (base)
+            joinFooting(p, first, foot, top);
+        if (glazing)
+            return;
         // A low original eave can dip through the head plate. Lower only
         // its top, keeping the seat of the brackets at the same height.
         float head = h;
@@ -786,7 +911,11 @@ std::vector<const TimberBay*> frameTimber(std::vector<Edge>& edges, const Buildi
             beam(p.at(x, 6, .81f * h), p.at(x, 11, .945f * h), shared ? stud * .88f : stud * .48f, 4, Wood,
                  shared ? Mount::Free : Mount::Bracket);
         }
-    }
+    };
+    for (const auto* bay : visible)
+        frame(bay, false);
+    for (const auto* window : glazedBases)
+        frame(window, true);
     return visible;
 }
 
@@ -1364,8 +1493,8 @@ void gate(std::vector<Edge>& edges, std::vector<Spire>& towers, const BuildingFa
 
 // Hip roofs often have a single apex repeated several times and an eave
 // split at each wall joint. The two corner bays must actually carry it.
-bool hipEave(std::vector<Edge>& edges, std::span<const TimberBay* const> supports,
-             std::span<const Vec3> outline, Vec3 normal, float low, float high, const WorldVertex& face) {
+bool hipEave(std::vector<Edge>& edges, HipRoofs& roofs, std::span<const Vec3> outline, Vec3 normal, float low,
+             float high, const WorldVertex& face) {
     if (std::hypot(normal.x, normal.y) < .35f)
         return false;
     const Vec3 out = glm::normalize(Vec3(normal.x, normal.y, 0));
@@ -1397,7 +1526,7 @@ bool hipEave(std::vector<Edge>& edges, std::span<const TimberBay* const> support
         return false;
 
     std::array<const Panel*, 2> ends{};
-    for (const auto* bay : supports) {
+    for (const auto* bay : roofs.supports) {
         const auto& p = bay->wall;
         if (glm::dot(p.out, out) < .999f || p.height < 224)
             continue;
@@ -1408,6 +1537,7 @@ bool hipEave(std::vector<Edge>& edges, std::span<const TimberBay* const> support
     }
     if (!ends[0] || !ends[1] || ends[0]->width + ends[1]->width > width + 1.5f)
         return false;
+    roofs.rims[{apex.x, apex.y, apex.z}].push_back({*left, *right, &face});
     // A slight kick at the foot of the roof throws water over the fascia.
     // Keep the projecting knees over posts, clear of the centre openings.
     const auto beam = [&](Vec3 l, Vec3 r, Vec3 n, float half, float depth, Finish finish) {
@@ -1431,10 +1561,65 @@ bool hipEave(std::vector<Edge>& edges, std::span<const TimberBay* const> support
     return true;
 }
 
+// The four supported eaves must close around the same apex. Measure the
+// square in the entrance frame so material order cannot choose the flue side.
+void cottageChimneys(std::vector<Spire>& towers, const BuildingFaces& faces, const HipRoofs& roofs,
+                     std::vector<core::RoofChimney>& chimneys) {
+    for (const auto& [key, rim] : roofs.rims) {
+        if (rim.size() != 4)
+            continue;
+        const Vec3 apex(key[0], key[1], key[2]);
+        u32 seed = 73856093u * static_cast<u32>(std::lround(apex.x)) ^
+                   19349663u * static_cast<u32>(std::lround(apex.y));
+        seed = (seed ^ (seed >> 13)) * 2246822519u;
+        seed ^= seed >> 16;
+        if (((seed >> 16) & 7u) >= 5)
+            continue;
+        // Keep the 68-unit flashing clear of the hip trim and leave room
+        // for a 74-unit passage beyond the 36-unit cap on the eave side.
+        constexpr float clearance = 112;
+        const float offset = 88.f + 2.f * (seed & 15u);
+        const auto fits = [&](const Panel& door) {
+            const auto d = door.foot - apex;
+            const float run = glm::dot(d, door.out), rise = -d.z - door.height;
+            if (run < offset + clearance || std::abs(2 * rise - run) > 2 ||
+                std::abs(glm::dot(d, door.right())) + .5f * door.width > run)
+                return false;
+            auto out = door.out;
+            for (int side = 0; side < 4; ++side) {
+                const Vec3 mid = apex + out * run - kUp * rise, across = glm::cross(kUp, out);
+                if (!std::ranges::any_of(rim, [&](const HipSide& e) {
+                        return glm::length(e.left - mid + across * run) < 1.5f &&
+                               glm::length(e.right - mid - across * run) < 1.5f;
+                    }))
+                    return false;
+                out = across;
+            }
+            return true;
+        };
+        const auto door = std::ranges::find_if(faces.doors, fits);
+        if (door == faces.doors.end() || std::find_if(door + 1, faces.doors.end(), fits) != faces.doors.end())
+            continue;
+        const float height = 88.f + ((seed >> 8) & 31u);
+        const auto across = door->right();
+        const auto foot = apex + across * (seed >> 31 ? -offset : offset) - kUp * (.5f * offset);
+        // Test from the buried base up to a party height above the pot.
+        // Only the four pitches of this roof may enter the envelope.
+        const float top = height + 43 + 192;
+        if (faces.occupied(foot + kUp * (.5f * (top - 46)), door->out,
+                           {clearance, clearance, .5f * (top + 46)}, rim))
+            continue;
+        const auto shaft = towers.size();
+        chimney(towers, *door, foot, across, 54, height);
+        const auto& hull = towers[shaft].hull;
+        chimneys.push_back({foot, seed >> 31 ? -across : across, hull[1], hull.back()});
+    }
+}
+
 // The mesh builder records every closed polygon as a run of line pairs.
 // Work on original edges only, independent of the triangle fan inside.
 void mould(Edges& edges, u16 sector, const MeshBatch& source, std::span<const u32> lines, bool outdoors,
-           bool window, std::span<const TimberBay* const> supports = {}) {
+           bool window, HipRoofs* roofs = nullptr) {
     if (lines.size() < 6) {
         return;
     }
@@ -1480,8 +1665,8 @@ void mould(Edges& edges, u16 sector, const MeshBatch& source, std::span<const u3
     if (roof) {
         roofCourses(edges, sector, corners, first, normal, low, high);
     }
-    const bool joined =
-        !supports.empty() && hipEave(edges[sector], supports, corners, normal, low, high, first);
+    const bool joined = roofs && !roofs->supports.empty() &&
+                        hipEave(edges[sector], *roofs, corners, normal, low, high, first);
     middle /= static_cast<float>(lines.size() / 2);
     for (std::size_t j = 0; j < lines.size(); j += 2) {
         const auto& v = source.vertices[lines[j]];
@@ -1543,6 +1728,27 @@ void mould(Edges& edges, u16 sector, const MeshBatch& source, std::span<const u3
         }
     }
 }
+
+// Three dressed limestone blocks per repeat. Vary their lengths and stagger
+// the joints by half a block. Keep the same block across the U wrap.
+Vec3 ashlar(u32 x, u32 y, float grain, float streak) {
+    const u32 down = y + kCoursePixels - kFirstBed;
+    const u32 row = down / kCoursePixels, h = down % kCoursePixels;
+    constexpr u32 cuts[][4] = {
+        {0, 30, 66, kTile}, {0, 35, 63, kTile}, {0, 32, 61, kTile}, {0, 29, 64, kTile}};
+    const auto& ends = cuts[row % 4];
+    const u32 s = (x + (row % 2) * 16 + (row / 2) * 3) % kTile;
+    const u32 block = s < ends[1] ? 0 : s < ends[2] ? 1 : 2;
+    const u32 left = s - ends[block], right = ends[block + 1] - s;
+    const float tone = std::sin(2.4f * row + 4.1f * block);
+    const float vein = std::sin(.63f * h + .9f * streak + 2 * tone + .45f * std::sin(.33f * left));
+    const float edge = std::min({left, right, h, kCoursePixels - h}) + .75f * grain + .22f * vein;
+    const float joint = std::clamp(1.32f - edge, 0.f, 1.f);
+    const float bevel = std::max(0.f, 1.f - std::abs(edge - 1.7f));
+    const float light = .98f + .075f * tone + .035f * vein + .04f * streak + .22f * grain;
+    const Vec3 stone = Vec3(151, 140, 123) * (light + (h < 3 ? .09f : -.055f) * bevel);
+    return glm::mix(stone, Vec3(88, 81, 70) * (1 + .22f * grain), joint);
+}
 } // namespace
 
 core::Image trimAtlas() {
@@ -1560,6 +1766,7 @@ core::Image trimAtlas() {
                 image.at(x, row * kTile + y) = {byte(c.r), byte(c.g), byte(c.b), 255};
             };
             store(Stone, Vec3(150, 135, 113) * (0.94f + 0.07f * streak + 0.30f * grain) * (x < 2 ? 0.6f : 1));
+            store(Ashlar, ashlar(x, y, grain, streak));
             store(Wood, Vec3(100, 69, 43) * (0.95f + 0.09f * rings + 0.23f * grain + 0.06f * streak));
             store(Metal,
                   Vec3(186, 131, 68) * (0.85f + 0.11f * streak + 0.17f * grain + 0.21f * std::sin(3 * v)));
@@ -1572,7 +1779,8 @@ core::Image trimAtlas() {
             store(Slate,
                   Vec3(73, 89, 98) * (0.94f + 0.08f * streak + 0.19f * grain) * (x % 24 < 2 ? 0.52f : 1.0f));
             store(Iron, Vec3(72, 68, 60) * (0.93f + 0.12f * streak + 0.32f * grain));
-            store(Soot, Vec3(33, 25, 20) * (0.9f + 0.25f * grain));
+            store(Soot, y < 48 ? Vec3(33, 25, 20) * (0.9f + 0.25f * grain)
+                               : kGarden[(y - 48) / 24 * 3 + x / 32] * (1.f + .06f * grain));
             store(Copper, Vec3(68, 110, 101) * (0.96f + 0.16f * grain + 0.071f * streak + 0.05f * rings));
         }
     }
@@ -1717,6 +1925,7 @@ std::size_t addArchitecture(WorldMesh& mesh, std::span<const data::DlvDoor> door
         }
     }
     Edges edges;
+    std::vector<Panel> planters;
     std::map<u16, BuildingFaces> buildings;
     std::map<u16, std::vector<Spire>> towers;
     for (std::size_t b = 0; b < mesh.batches.size(); ++b) {
@@ -1760,9 +1969,11 @@ std::size_t addArchitecture(WorldMesh& mesh, std::span<const data::DlvDoor> door
     for (const auto& [sector, faces] : buildings) {
         auto& list = edges[sector];
         auto& forms = towers[sector];
-        const auto supports = frameTimber(list, faces, timber);
+        const auto supports = frameTimber(list, faces, timber, planters);
+        HipRoofs roofs{supports, {}};
         for (const auto& [source, outline] : faces.eaves)
-            mould(edges, sector, *source, outline, true, false, supports);
+            mould(edges, sector, *source, outline, true, false, &roofs);
+        cottageChimneys(forms, faces, roofs, mesh.chimneys);
         for (std::size_t i = 0; i < faces.hips.size(); ++i)
             watchtower(list, forms, faces, i);
         for (const auto& deck : faces.decks) {
@@ -1791,9 +2002,9 @@ std::size_t addArchitecture(WorldMesh& mesh, std::span<const data::DlvDoor> door
         for (const auto& tower : towers[group.first])
             members += (tower.profile.size() * static_cast<std::size_t>(tower.sides) + 8) / 9;
     }
-    batch.vertices.reserve(36 * members);
-    batch.indices.reserve(60 * members);
-    batch.lines.reserve(12 * members);
+    batch.vertices.reserve(36 * members + 420 * planters.size());
+    batch.indices.reserve(60 * members + 840 * planters.size());
+    batch.lines.reserve(12 * (members + planters.size()));
     for (const auto& [sector, list] : edges) {
         const auto start = static_cast<u32>(batch.indices.size()),
                    outline = static_cast<u32>(batch.lines.size());
@@ -1802,6 +2013,9 @@ std::size_t addArchitecture(WorldMesh& mesh, std::span<const data::DlvDoor> door
         }
         for (const auto& tower : towers[sector])
             turn(batch, tower, solids);
+        if (sector == 0)
+            for (const auto& sill : planters)
+                planter(batch, sill);
         batch.sectors.push_back({sector, start, static_cast<u32>(batch.indices.size()) - start, outline,
                                  static_cast<u32>(batch.lines.size()) - outline});
     }

@@ -182,7 +182,8 @@ struct CounterScene {
     Vec3 base() const { return {focus.x, focus.y, 86}; }
 };
 std::optional<CounterScene> counterScene(const FurnishingRoom& room) {
-    if (!room.host || !room.prop.empty() || room.state == "lost" || !fits(room))
+    if (room.style == InteriorStyle::Court || !room.host || !room.prop.empty() || room.state == "lost" ||
+        !fits(room))
         return std::nullopt;
     // The service sill runs from depth - 16 to depth + 28.
     const auto y = room.size.y + 5;
@@ -1628,6 +1629,7 @@ class Interior {
         }
     }
 
+#include "furnishing_court.inc"
 #include "furnishing_layouts.inc"
 
 public:
@@ -1639,7 +1641,7 @@ public:
         const auto half = room.size.x * .5f, depth = room.size.y;
         if (mesh && cold())
             tracks();
-        if (mesh && room.host && room.state != "lost") {
+        if (mesh && room.host && room.style != InteriorStyle::Court && room.state != "lost") {
             stock();
             if (const auto scene = counterScene(room))
                 counterWork(*scene);
@@ -1651,6 +1653,9 @@ public:
         const auto mirror = room.seed % 2 == 0 ? 1.f : -1.f;
         const auto clue = furnishingClue(room);
         switch (room.style) {
+        case InteriorStyle::Court:
+            court();
+            return std::move(obstacles);
         case InteriorStyle::Wagon:
             wagon(mirror, clue);
             return std::move(obstacles);
@@ -1707,7 +1712,7 @@ std::optional<Vec3> jarDripPoint(const FurnishingRoom& room) {
 }
 
 std::optional<Vec3> furnishingClue(FurnishingRoom room) {
-    if (!fits(room))
+    if (room.style == InteriorStyle::Court || !fits(room))
         return std::nullopt;
     static constexpr std::array<std::pair<std::string_view, float>, 7> heights{{{"coat", 139},
                                                                                 {"bell", 121},

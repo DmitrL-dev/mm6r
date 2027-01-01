@@ -2,6 +2,7 @@
 
 #include "mm6r/core/random.h"
 #include "mm6r/core/result.h"
+#include "mm6r/core/roof.h"
 #include "mm6r/core/types.h"
 #include "mm6r/data/evt.h"
 #include "mm6r/data/map_files.h"
@@ -64,6 +65,9 @@ struct SavedPerson;
 } // namespace mm6r::data
 
 namespace mm6r::game {
+
+// A safe place on a new chimney when the old roof position is inside it.
+[[nodiscard]] std::optional<Vec3> chimneyLanding(Vec3 feet, std::span<const core::RoofChimney> chimneys);
 
 // Where the party stands: its feet in map units and its yaw in radians, 0
 // along +x (east), counter-clockwise.
@@ -278,12 +282,15 @@ public:
     [[nodiscard]] const Collider& collider() const noexcept { return m_collider; }
     // Optional landing surfaces of the current outdoor view. An empty
     // surface set returns the collider to the original map.
-    void setRoofs(std::span<const std::array<Vec3, 3>> roofs);
+    void setRoofs(std::span<const std::array<Vec3, 3>> roofs,
+                  std::span<const core::RoofChimney> chimneys = {});
     [[nodiscard]] const data::TileTable& tiles() const noexcept { return m_maps->tiles(); }
 
     [[nodiscard]] const Placement& party() const noexcept { return m_body.placement; }
     [[nodiscard]] const PartyBody& body() const noexcept { return m_body; }
-    void placeParty(Placement placement) noexcept { m_body.placement = placement; }
+    void placeParty(Placement placement) noexcept;
+    void turnParty(float radians) noexcept { m_body.placement.yaw += radians; }
+    [[nodiscard]] std::span<const core::RoofChimney> chimneys() const noexcept { return m_chimneys; }
     // Throws the party up at `speed` units a second, its landing hurting no
     // one (Jump; read from the exe).
     void leap(float speed) noexcept {
@@ -1186,6 +1193,11 @@ public:
     // naming a house of 2DEvents.txt (a dungeon's door) shows it as a house
     // the party is in.
     [[nodiscard]] bool atEntrance() const noexcept { return m_entrance && m_house == m_entrance->house; }
+    // Only a direct outdoor action can ask to enter a house without moving.
+    // The last acted face alone can outlive a refusal or another script.
+    [[nodiscard]] std::optional<OutdoorFace> entranceDoor() const noexcept {
+        return atEntrance() && !m_entrance->move ? m_entrance->door : std::nullopt;
+    }
     // One naming none asks as a house without one of 2DEvents.txt (house()
     // has number kWayOut and no picture): the way out of the map the party
     // is on, or the way into one of `setEnteredWithout`.
@@ -1658,6 +1670,7 @@ private:
     std::variant<std::monostate, data::OutdoorMapFiles, data::IndoorMapFiles> m_map;
     Collider m_collider;
     std::vector<std::array<Vec3, 3>> m_roofs;
+    std::vector<core::RoofChimney> m_chimneys;
     std::vector<FaceBox> m_faceBoxes;
     std::optional<Doors> m_doors;
     PartyBody m_body;
@@ -1821,6 +1834,7 @@ private:
         std::optional<Move> move; // none: the party stays where it is
         std::uint16_t event = 0;  // what goes on after it
         std::size_t next = 0;
+        std::optional<OutdoorFace> door = std::nullopt;
     };
     std::optional<Entrance> m_entrance; // shown, the move waiting
     bool m_entranceAtStart = false;     // it comes out at the party start of its map

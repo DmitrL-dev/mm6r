@@ -140,6 +140,9 @@
         {
           "id": "wool",
           "when": ["storm_wrap"],
+          "weather": {
+            "snow": {"en": "It’s snowing. I’ve pulled the thunder’s cap down over his ears.", "ru": "На дворе снег. Я грому шапку на уши натянула."}
+          },
           "text": {"en": "The thunder jar is wearing a knitted cap. “Three nights without a peep. Last night it snored. Husband swears that was him.”", "ru": "На банке с громом вязаная шапка. «Три ночи ни звука. А вчера захрапела. Муж клянётся, что это он»."},
           "choices": [
             {"say": {"en": "Listen at the seventh jar.", "ru": "Послушать седьмую банку."}, "when": ["@thaw.end_north"], "next": "seventh"},
@@ -150,6 +153,9 @@
         {
           "id": "far",
           "when": ["storm_open"],
+          "weather": {
+            "snow": {"en": "In snow like this, that thunder will want back in the jar.", "ru": "В такой снег гром ещё обратно в банку попросится."}
+          },
           "text": {"en": "“Let it out. Come morning there was a little bolt of lightning burnt into the clothesline.” Fenla holds up a scorched stocking. “A very local storm.”", "ru": "«Выпустила. К утру на бельевой верёвке выжгло маленькую молнию». Фенла поднимает палёный чулок. «Гроза местного значения»."},
           "choices": [
             {"say": {"en": "Listen at the seventh jar.", "ru": "Послушать седьмую банку."}, "when": ["@thaw.end_north"], "next": "seventh"},
@@ -497,11 +503,17 @@
         {
           "id": "chime",
           "when": ["counterfeit_ring"],
+          "weather": {
+            "rain": {"en": "Dry that penny. Someone’s listening in the back room.", "ru": "Вытрите грош. За перегородкой слушают."}
+          },
           "text": {"en": "The boy can spot a false coin by ear already. At supper he lined up all the spoons and told me which ones my father had lied about.", "ru": "Парень уже слышит фальшивую монету. За ужином выложил в ряд все ложки и рассказал, про какие из них мне наврал отец."}
         },
         {
           "id": "wage",
           "when": ["counterfeit_pay"],
+          "weather": {
+            "rain": {"en": "Dry those scales, lad. I’m not paying you for rain.", "ru": "Вытри весы, малой. За дождь я тебе не плачу."}
+          },
           "text": {"en": "The first thing he bought with his wages was a little scale. The second was a weight to check mine.", "ru": "С жалованья первым делом купил маленькие весы. Вторым — гирьку проверить мои."}
         },
         {
@@ -910,7 +922,7 @@
       "map": "outd2.odm",
       "name": {"en": "Mell", "ru": "Мелль"},
       "weather": {
-        "rain": {"en": "Every bee rushes home before rain. The hive entrance gets worse than market day.", "ru": "Перед дождём каждая пчела торопится домой. На летке пробка хуже рыночной."},
+        "rain": {"en": "They crowd the hive entrance when it rains. Today? Not a bee.", "ru": "В дождь у летка обычно давка. А тут хоть бы одна."},
         "eclipse": {"en": "In an eclipse my bees hum a note lower. I learnt to sing along with them.", "ru": "В затмение пчёлы гудят на тон ниже. Я под них училась петь."},
         "dawn": {"en": "First bees out make for the wet clover. Come home in little yellow breeches.", "ru": "Первые пчёлы летят на мокрый клевер. Домой возвращаются в жёлтых штанишках."}
       },
@@ -919,11 +931,17 @@
         {
           "id": "band",
           "when": ["swarm_sweet"],
+          "weather": {
+            "rain": {"en": "Rain can wash off the honey. My bees know the groom now.", "ru": "Мёд с губ дождём смоет. Пчёлы жениха и так узнают."}
+          },
           "text": {"en": "The bees have gone back to work. My sister's new husband didn't even flinch when the first one landed on his lip. I think we'll keep him.", "ru": "Пчёлы вернулись к работе. Новый муж сестры даже не дёрнулся, когда первая села ему на губу. Думаю, оставим его."}
         },
         {
           "id": "list",
           "when": ["swarm_roll"],
+          "weather": {
+            "rain": {"en": "Dry your hands, please. Every name on that list is dear to me.", "ru": "Вытрите руки, прошу. В этом списке мне каждое имя дорого."}
+          },
           "text": {"en": "I read them every guest's name. They settled down when I got to my sister's first husband. It was the first time anyone had said his name at a happy gathering.", "ru": "Я им всех гостей поимённо прочла. Утихли на первом муже сестры. Впервые кто-то произнёс его имя на весёлом празднике."}
         },
         {

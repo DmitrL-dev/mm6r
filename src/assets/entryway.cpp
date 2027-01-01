@@ -109,6 +109,69 @@ FinishSample roomSample(RoomFinish finish, const ArchitectureArt& art, float u, 
     return finish == Beam ? wood(art, v, u, finish) : wood(art, u, v, finish);
 }
 
+// The centre strip spans x = -128..128. BLV floors use U = x, V = -y,
+// so the axis of the procession is the wrap, not the middle of the tile.
+Vec3 courtStone(const ArchitectureArt& art, float x, float y, float grain, bool court) {
+    // Cut the faces from inside four limestone blocks, away from their
+    // painted mortar. Half-bond the courses and turn every other block.
+    constexpr std::array<Vec2, 4> cuts{{{.43f, .20f}, {.10f, .395f}, {.37f, .59f}, {.14f, .80f}}};
+    const auto row = static_cast<u32>(y / 64);
+    const float course = (x + (row % 2 ? 0 : 64)) / 128;
+    const bool turn = static_cast<u32>(course) % 2;
+    const float u = glm::fract(course), v = glm::fract(y / 64);
+    const Vec2 face = cuts[(row + (turn ? 2 : 0)) % 4] + Vec2(.44f * u, .12f * (turn ? 1 - v : v));
+    const auto stone = tile(art.quarry, 1, 0, face.x, face.y, Vec3(166, 159, 148) + grain);
+    const float pore = std::clamp((stone.g - 159) * .60f + grain * .45f, -38.f, 38.f);
+    const float edge = std::min(128 * std::min(u, 1 - u), 64 * std::min(v, 1 - v)) + .012f * pore;
+    const float joint = 1 - glm::smoothstep(.3f, 1.75f, edge);
+    const float lip = 1 - glm::smoothstep(0.f, 1.35f, std::abs(edge - 2));
+    const float axis = std::min(x, 256 - x);
+    // Repeated footfall polishes the pores and softens the lips of the
+    // blocks. The last eight texels at both sides match the side aisles.
+    const float wear = court ? 1 - glm::smoothstep(17.f, 66.f, axis + pore * .24f) : 0.f;
+    const float shade = (turn ? 4.f : -4.f) + (row % 3) * 3.f;
+    Vec3 colour = Vec3(132, 126, 118) + shade + .22f * (stone - Vec3(166, 159, 148));
+    colour += pore * (.84f - .49f * wear) + lip * (15 - 9 * wear) + 13 * wear;
+    colour *= 1 - (.51f - .15f * wear) * joint;
+    // The dark square plugs sit in clipped corners, including the
+    // shared edge where the side flags meet the inlaid strip.
+    const float plug =
+        std::abs(glm::fract(x / 128) - .5f) * 128 + std::abs(glm::fract(y / 128 + .5f) - .5f) * 128;
+    if (plug < 9)
+        return (plug > 7 ? Vec3(72, 65, 58) : Vec3(83, 90, 89)) + .7f * pore;
+    if (!court || axis > 120)
+        return colour;
+
+    const Vec3 blue(42, 77, 83), red(137, 63, 48), brass(185, 148, 83), ivory(192, 178, 145);
+    const Vec3 slate(59, 61, 63);
+    // Double fillets enclose alternating garnet and ivory lozenges.
+    const float band = std::abs(axis - 100);
+    if (band < 18) {
+        const float along = std::abs(glm::fract(y / 32) - .5f) * 32;
+        const float gem = band + .80f * along;
+        const bool pale = static_cast<u32>(y / 32) % 2;
+        const auto lozenge = gem > 10 ? blue : gem > 8 ? brass : pale ? ivory : red;
+        const auto inset = band > 16 ? slate : band > 13 ? brass : band > 11 ? slate : lozenge;
+        return inset + .75f * pore - 12 * joint;
+    }
+    const float link = axis + std::min(y, 256 - y);
+    if (link < 18)
+        return (link > 16 ? slate : link > 13 ? brass : link > 7 ? blue : red) + .52f * pore;
+    // Fold an octagonal compass at its axes and diagonals. Alternate
+    // pale and amber rays around a garnet heart.
+    const float a = std::max(axis, std::abs(y - 128)), b = std::min(axis, std::abs(y - 128));
+    const float diagonal = .707107f * (a + b);
+    const float rim = std::max(a, diagonal);
+    if (rim >= 48)
+        return colour;
+    const float ray = std::min(a + 1.7f * b, diagonal + 1.20208f * (a - b));
+    const Vec3 facet = a > diagonal ? ivory : brass;
+    const auto star = ray < 35 ? facet : ray < 38 ? slate : blue;
+    const auto heart = a + b < 9 ? red : a + b < 13 ? brass : star;
+    const auto inset = rim > 46 ? slate : rim > 43 ? brass : rim > 40 ? slate : heart;
+    return glm::mix(inset, colour, wear * .19f) + .42f * pore;
+}
+
 // Twelve lancets around a gilded rosette, with a second course of small
 // roundels in the spandrels. Distances are in units of the window radius.
 Vec3 roseGlass(Vec2 point, float grain) {
@@ -238,9 +301,10 @@ RoomMaps roomMaps(RoomFinish finish, const ArchitectureArt& art) {
 
 core::Image roomTexture(std::string_view key, const ArchitectureArt& art) {
     key = classicRoomKey(key);
-    constexpr std::array<std::string_view, 12> keys{
-        "#room-floor",  "#room-wall",    "#room-ceiling", "#room-beam",  "#room-stone", "#room-door",
-        "#room-window", "#room-service", "#room-oak",     "#room-vault", "#room-lime",  "#room-rose"};
+    constexpr std::array<std::string_view, 14> keys{
+        "#room-floor", "#room-wall",   "#room-ceiling", "#room-beam", "#room-stone",
+        "#room-door",  "#room-window", "#room-service", "#room-oak",  "#room-vault",
+        "#room-lime",  "#room-rose",   "#room-flags",   "#room-court"};
     const auto found = std::ranges::find(keys, key);
     if (found == keys.end())
         return {};
@@ -305,6 +369,10 @@ core::Image roomTexture(std::string_view key, const ArchitectureArt& art) {
                 break;
             case 11:
                 rgb = roseGlass(Vec2(u, v) * 2.0f - 1.0f, grain);
+                break;
+            case 12:
+            case 13:
+                rgb = courtStone(art, x + .5f, y + .5f, grain, material == 13);
                 break;
             default:
                 rgb = tile(art.street, 1, 1, u, v, Vec3(202, 192, 169) + grain) * Vec3(1.04f, 1.08f, 1.12f);

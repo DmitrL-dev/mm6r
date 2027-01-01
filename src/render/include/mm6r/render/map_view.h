@@ -58,6 +58,7 @@ struct MapViewOptions {
     assets::Daylight daylight;
     RoomWeather room{};
     ActorFocus focus{};
+    std::optional<Vec3> flightEye{}; // party eye before the outdoor flight sway, for sprite detail only
 
     [[nodiscard]] bool wantsModern() const { return modernGraphics && lighting && textured && !wireframe; }
 };
@@ -165,6 +166,9 @@ public:
     [[nodiscard]] bool outdoorEnhancements() const noexcept { return m_roofsVisible; }
     // Nominal stone cells of the last enhanced outdoor draw, including worn edges.
     [[nodiscard]] bool paved(Vec2 at) const { return outdoorEnhancements() && m_scene->paved(at); }
+    // A pool can be in hearing range before its first model pass after a teleport.
+    enum class FountainState { None, Candidate, Confirmed };
+    [[nodiscard]] FountainState fountain(std::size_t decoration) const;
     // The indoor map's geometry; null outdoors.
     [[nodiscard]] const data::BlvMap* indoorGeometry() const noexcept {
         return m_indoor ? &*m_indoor : nullptr;
@@ -252,6 +256,12 @@ private:
     // view; and where that water falls into the pool (IndoorLighting::splashes).
     std::map<std::string, std::vector<std::string>, std::less<>> m_falling;
     std::vector<Vec4> m_splashes;
+    struct Fountain {
+        std::size_t sprite; // index in m_sprites, stable across draw list changes
+        std::size_t frame;
+        bool confirmed = false;
+    };
+    std::vector<Fountain> m_fountains; // in splash order, up to kMaxSplashes
     // The decorations that burn (assets/fire_sprites.h): their pictures whose
     // changing pixels are the flame, taken out, each with its group's
     // pictures of the same view; and the fires drawn on them instead.
@@ -281,8 +291,10 @@ private:
     std::vector<assets::DoorPanel> m_panels;
     std::vector<assets::DoorPanel> m_stations;
     std::vector<assets::StreetMark> m_streetMarks;
+    std::vector<Vec3> m_gardenDoors;
     void addEntrances(std::span<const std::array<Vec3, 3>> canopies);
     bool m_roofsVisible = false;
+    bool m_reportedDraw = false;
     std::map<std::string, std::optional<IVec2>, std::less<>> m_textureSizes;
     std::vector<assets::SpritePlacement> m_sprites; // decorations and monsters
     std::vector<assets::SpritePlacement> m_objects; // items on the ground
@@ -337,6 +349,8 @@ public:
     MapViewLoad(const MapViewLoad&) = delete;
     MapViewLoad& operator=(const MapViewLoad&) = delete;
 
+    // Set before starting outdoor work. Keep the centres for refreshOutdoor.
+    void setGardenDoors(std::vector<Vec3> centres);
     [[nodiscard]] core::StagedWork& work() noexcept { return m_work; }
     // The view, once the work is finished; null before.
     [[nodiscard]] std::unique_ptr<MapView> take();

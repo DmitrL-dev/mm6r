@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <numbers>
 #include <ostream>
 
@@ -28,6 +29,32 @@ TEST_CASE("mapArrow picks the arrow of the way the party faces") {
     CHECK(mm6r::app::mapArrow(-kPi / 2.0f) == 6); // south
     CHECK(mm6r::app::mapArrow(2.0f * kPi) == 8);  // a whole turn
     CHECK(mm6r::app::mapArrow(0.3f) == 8);        // nearer east than north-east
+}
+
+TEST_CASE("the minimap arrow outline keeps the original size, centre and mask") {
+    using mm6r::Vec2;
+    using mm6r::app::placeMinimapArrow;
+    CHECK_FALSE(placeMinimapArrow({0, 0}, Vec2(70), 1));
+    CHECK_FALSE(placeMinimapArrow({6, 5}, Vec2(70), 0));
+    for (int direction = 1; direction <= 8; ++direction) {
+        const float yaw = static_cast<float>(direction) * std::numbers::pi_v<float> / 4;
+        CHECK(mm6r::app::mapArrow(yaw) == direction);
+    }
+    for (const float pixel : {1.f, 2.f, 4.f}) {
+        const auto arrow = placeMinimapArrow({6, 5}, {1175, 105}, pixel);
+        REQUIRE(arrow);
+        CHECK(arrow->face.size == Vec2(6, 5) * pixel);
+        CHECK(arrow->face.position == Vec2(1175 - 3 * pixel, std::round(105 - 2.5f * pixel)));
+        const auto step = std::min(pixel, 2.f);
+        for (const auto delta : {Vec2(-step, 0), Vec2(step, 0), Vec2(0, -step), Vec2(0, step)}) {
+            const auto found = std::ranges::find(arrow->outline, arrow->face.position + delta,
+                                                 &mm6r::render::Canvas::Quad::position);
+            REQUIRE(found != arrow->outline.end());
+            CHECK(found->size == arrow->face.size);
+            CHECK(found->uvMin == Vec2(0));
+            CHECK(found->uvMax == Vec2(1));
+        }
+    }
 }
 
 TEST_CASE("widestWindow keeps the minimap on the map's picture at the edge the party walks to") {

@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdlib>
 #include <format>
 #include <numbers>
@@ -35,6 +36,30 @@ core::Image cut(const core::Image& image, const std::array<float, 4>& crop) {
         }
     }
     return part;
+}
+
+// Keep the same UVs and one linear sampler at all zoom levels. Three texels
+// per original pixel leave only a third of that pixel for interpolation.
+// At 2x and 3x a screen pixel centre lands on its own colour, even at an edge.
+render::Texture hudFontTexture(const core::Image& original) {
+    constexpr auto filter = render::Texture::Filter::Linear;
+    constexpr u32 kMaxSide = 8192;
+    constexpr std::size_t kMaxPixels = 1024 * 1024;
+    for (const u32 factor : {3U, 2U}) {
+        if (original.width() > kMaxSide / factor || original.height() > kMaxSide / factor ||
+            original.pixels().size() > kMaxPixels / (factor * factor))
+            continue;
+        core::Image expanded(original.width() * factor, original.height() * factor);
+        for (u32 y = 0; y < expanded.height(); ++y) {
+            for (u32 x = 0; x < expanded.width(); ++x) {
+                expanded.at(x, y) = original.at(x / factor, y / factor);
+            }
+        }
+        render::Texture texture(expanded, filter);
+        if (texture.valid())
+            return texture;
+    }
+    return render::Texture(original, filter);
 }
 
 // Keeps of `image` only its pixels darker than `below` (brightness as the eye
@@ -133,6 +158,20 @@ std::optional<render::Canvas::Portrait> portraitLight(std::string_view imageFrom
         light.direction = glm::normalize(direction);
     }
     return light;
+}
+
+std::optional<float> hudLabelScale(const Placed& label, std::string_view backing, float scale,
+                                   float naturalWidth) {
+    if (!label.node || scale <= 1.0f || label.node->wrapUp)
+        return std::nullopt;
+    const auto& id = label.node->id;
+    const bool hud = (id == "hud.map" && backing == "#location") ||
+                     ((id == "hud.food" || id == "hud.gold") && backing == "#caption");
+    if (!hud)
+        return std::nullopt;
+    // A long place name or a large balance can use less than the full zoom.
+    const float fit = naturalWidth > 0.0f ? label.size.x / naturalWidth : scale;
+    return std::clamp(fit, 1.0f, scale) * label.node->textSize;
 }
 
 const render::Texture* Painter::icon(const std::string& name, bool colorKey, bool oval, int darkBelow,
@@ -615,7 +654,6 @@ void Painter::draw(render::Canvas& canvas, const std::vector<Placed>& placed, fl
             break;
         }
         case Node::Type::Label: {
-            const float labelScale = textScale * node.textSize;
             const auto text = resolveText(node.text, strings, bindings);
             if (text.empty()) {
                 break;
@@ -626,6 +664,26 @@ void Painter::draw(render::Canvas& canvas, const std::vector<Placed>& placed, fl
             }
             // Its coloured parts (ui/coloured_text.h), the rest in its colour.
             const auto runs = colouredRuns(text, colourOf(node, bindings));
+            const auto backingName = !node.imageFrom.empty() && bindings
+                                         ? bindings(node.imageFrom).value_or(std::string())
+                                         : node.image;
+            std::optional<float> hudScale;
+            if (!backingName.empty() && runs.size() == 1) {
+                const float natural = m_font->width(runs.front().text, node.textSize);
+                hudScale = hudLabelScale(p, backingName, scale, natural);
+            }
+            float labelScale = textScale * node.textSize;
+            const auto* fontTexture = m_fontTexture;
+            if (hudScale) {
+                // Expand once, even if the window keeps changing size.
+                const auto [slot, added] = m_icons.try_emplace("#hud-font");
+                if (added)
+                    slot->second = hudFontTexture(m_font->image());
+                if (slot->second.valid()) {
+                    fontTexture = &slot->second;
+                    labelScale = *hudScale;
+                }
+            }
             float width = 0.0f;
             for (const auto& run : runs) {
                 width += m_font->width(run.text, labelScale);
@@ -651,14 +709,9 @@ void Painter::draw(render::Canvas& canvas, const std::vector<Placed>& placed, fl
             // A single three-slice backing follows the actual text bounds,
             // without introducing another layout or input node.
             const auto backing = [&](Vec2 at, Vec2 size) {
-                if (node.image.empty() && node.imageFrom.empty())
+                if (backingName.empty())
                     return;
-                const auto name = !node.imageFrom.empty() && bindings
-                                      ? bindings(node.imageFrom).value_or(std::string())
-                                      : node.image;
-                if (name.empty())
-                    return;
-                const auto* ribbon = icon(name, node.colorKey);
+                const auto* ribbon = icon(backingName, node.colorKey);
                 if (!ribbon)
                     return;
                 const float pad = 3.5f * labelScale;
@@ -718,7 +771,7 @@ void Painter::draw(render::Canvas& canvas, const std::vector<Placed>& placed, fl
                     quads.push_back(
                         {.position = g.position, .size = g.size, .uvMin = g.uvMin, .uvMax = g.uvMax});
                 }
-                canvas.draw(*m_fontTexture, quads, run.colour);
+                canvas.draw(*fontTexture, quads, run.colour);
                 x += m_font->width(run.text, labelScale);
             }
             break;

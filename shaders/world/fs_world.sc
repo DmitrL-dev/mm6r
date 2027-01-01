@@ -89,13 +89,14 @@ uniform vec4 u_mist;                        // rgb: the map's fog, w: its share 
 uniform vec4 u_mistRange;                   // x: where it begins, y: where it is whole
 // Only in a windowed visit (ambient.w = -1, daylight.w = 0), the three
 // xyz vectors below carry the opening centre, incident linear light and
-// room limits (counter wall y, nearest partition y, upper deck z).
+// room limits (recess y, partition y or negative arch half-span, deck z).
 uniform vec4 u_daylight;                    // xyz: towards the sun or the moon, w: 1 for our own light
 uniform vec4 u_direct;                      // rgb: its light on a face turned to it, w: modern rendering
 uniform vec4 u_ambient;                     // rgb: the sky's light, w: terrain
 uniform vec4 u_reach;                       // xyz: a sphere's centre, w: its radius (0: none)
 uniform vec4 u_reachWave;                   // x: the seconds its waves run by
-uniform vec4 u_shadow;                      // x: 1 to shade, y: a texel in texture coordinates
+uniform vec4 u_shadow;                      // x: 1 to shade, y: a texel in texture coordinates,
+                                             // z: cloud shadows, w: how far the depth shadows have faded
 uniform vec4 u_shadowTexel;                 // a texel of each square in map units
 // From the world to each square's texture and depth: frameShadowMtx (frame_data.sh).
 uniform vec4 u_shadowPoint;                 // xyz: a sprite's point, w: 1 to take its shadow
@@ -104,7 +105,7 @@ uniform vec4 u_clip;                        // x: 1 to draw nothing below the he
 uniform vec4 u_shore;                       // x: 1 if s_shore holds how far the land is, y: its full value in map
                                             // units, z: half the terrain's width, w: 1 drawing the ground
                                             // (red: the distance from the water's edge, seaward above 0.5)
-uniform vec4 u_reflect;                     // x: 1 if the mirrored world's picture is there, yz: 1 over the view's
+uniform vec4 u_reflect;                     // x: -1 bedrock, 1 mirrored world, yz: 1 over the view's
                                             // size in pixels, w: the water's level it is mirrored at
 
 // The shadowed fires (render::kShadowedFires, the atlas's rows) and the sides
@@ -191,15 +192,32 @@ float schlickWeight(float cosine)
 // GGX with height-correlated Smith visibility and Schlick Fresnel. Light
 // strengths are measured on a white Lambertian surface at normal incidence,
 // so the factor of pi in the incident irradiance cancels both BRDF divisors.
-vec3 directResponse(Brdf m, vec3 n, vec3 lightDir, float noL)
+vec3 directResponse(Brdf m, vec3 n, vec3 lightDir, float noL, vec3 strand)
 {
 	vec3 h = m.viewDir + lightDir;
 	h *= inversesqrt(max(dot(h, h), 1e-8));
 	float noH = clamp(dot(n, h), 0.0, 1.0);
 	float d = noH * noH * (m.alpha2 - 1.0) + 1.0;
+	float view2 = m.noV * m.noV * (1.0 - m.alpha2) + m.alpha2;
+	float light2 = noL * noL * (1.0 - m.alpha2) + m.alpha2;
+	if (dot(strand, strand) > 0.5)
+	{
+		// The fibres are smoother along the lock than across it. Scale
+		// the squared GGX widths reciprocally to keep their product.
+		// The half-vector sees inverse widths, the two Smith terms see widths.
+		float ratio = 2.0 - m.alpha2;
+		float inv = 1.0 / ratio;
+		vec3 along = vec3(dot(strand, h), dot(strand, m.viewDir), dot(strand, lightDir));
+		vec3 normal = vec3(noH, m.noV, noL);
+		vec3 across2 = max(vec3_splat(0.0), 1.0 - normal * normal - along * along);
+		vec3 slopes = along * along * vec3(ratio, inv, inv) + across2 * vec3(inv, ratio, ratio);
+		d = m.alpha2 * noH * noH + slopes.x;
+		view2 = m.noV * m.noV + m.alpha2 * slopes.y;
+		light2 = noL * noL + m.alpha2 * slopes.z;
+	}
 	float distribution = m.alpha2 / (d * d);
-	float v = noL * sqrt(m.noV * m.noV * (1.0 - m.alpha2) + m.alpha2);
-	float l = m.noV * sqrt(noL * noL * (1.0 - m.alpha2) + m.alpha2);
+	float v = noL * sqrt(view2);
+	float l = m.noV * sqrt(light2);
 	float visibility = 0.5 / max(v + l, 1e-5);
 	vec3 fresnel = m.f0 + (1.0 - m.f0) * schlickWeight(dot(m.viewDir, h));
 	return ((1.0 - fresnel) * m.diffuse + fresnel * (distribution * visibility)) * noL;
@@ -289,6 +307,14 @@ float roomAperture(vec3 p, vec3 toPane)
 	vec2 at = p.xz + t * toPane.xz;
 	vec2 spread = vec2(2.0, 2.0) + t * vec2(72.0 * abs(toPane.x) / along, 67.0);
 	vec2 clearance = vec2(112.0 - abs(at.x), min(at.y - 86.0, 222.0 - at.y));
+	if (u_ambient.y < 0.0 && depth > 0.0)
+	{
+		// Court: open down to the floor. Follow the two circular arcs
+		// of courtGate, tangent to the jambs at the spring.
+		float span = -u_ambient.y;
+		vec2 radial = vec2(abs(at.x) + span * (7.0 / 18.0), max(0.0, at.y - 164.0));
+		clearance = vec2(span * (25.0 / 18.0) - length(radial), at.y);
+	}
 	vec2 visible = smoothstep(-spread, spread, clearance);
 	float gap = mix(1.0, visible.x * visible.y, smoothstep(0.0, 5.0, depth));
 	if (u_ambient.y > 0.0)
@@ -297,7 +323,7 @@ float roomAperture(vec3 p, vec3 toPane)
 }
 
 vec3 roomLight(vec3 world, Brdf m, vec3 n, float roughness, float metalness,
-               vec3 indirect, vec3 local, float shadow, bool host)
+               vec3 indirect, vec3 local, float shadow, bool host, vec3 strand)
 {
 	vec3 toPane = u_daylight.xyz - world;
 	float distance2 = max(1.0, dot(toPane, toPane));
@@ -315,18 +341,18 @@ vec3 roomLight(vec3 world, Brdf m, vec3 n, float roughness, float metalness,
 	pane.alpha2 = max(m.alpha2, 0.018);
 	if (host && metalness == 0.0)
 	{
-		// One window reflection. F0 rises from the tear film's 2% through
-		// skin to the usual 4% on rough cloth. Keep (1-F) * diffuse intact.
+		// The tear film lowers reflectance further. Keep the face and throat's
+		// reflectance as the upper bound and preserve (1-F) * diffuse.
 		float film = 1.0 - smoothstep(0.50, 0.84, roughness);
-		float f0 = 0.04 - 0.02 * film;
+		float f0 = min(m.f0.x, 0.04 - 0.02 * film);
 		pane.f0 = vec3_splat(f0);
-		pane.diffuse *= 0.96 / (1.0 - f0);
+		pane.diffuse *= (1.0 - m.f0.x) / (1.0 - f0);
 		// A pane of half-height 67 spreads the half-vector by roughly
 		// half its angular radius. Add that variance to the GGX lobe.
 		float spread = 0.25 * (67.0 * 67.0) / (distance2 + 67.0 * 67.0);
 		pane.alpha2 = mix(pane.alpha2, 1.0, spread * film);
 	}
-	vec3 response = directResponse(pane, n, l, facing);
+	vec3 response = directResponse(pane, n, l, facing, strand);
 	response += m.diffuse * (wrap - facing);
 	if (host && metalness > 0.0)
 	{
@@ -385,7 +411,7 @@ vec4 fireLight(vec3 world, vec3 face, vec3 normal, float reach, Brdf material)
 			vec3 emission = frameFireColour(i).rgb;
 			if (material.alpha2 > 0.0)
 			{
-				sum += linearLight(emission) * (fall * fall * seen) * directResponse(material, normal, lightDir, front ? facing : 0.0);
+				sum += linearLight(emission) * (fall * fall * seen) * directResponse(material, normal, lightDir, front ? facing : 0.0, vec3_splat(0.0));
 			}
 			else
 			{
@@ -405,9 +431,9 @@ bool withinSquare(vec4 at)
 	return at.x > edge && at.x < 1.0 - edge && at.y > edge && at.y < 1.0 - edge && at.z < 1.0;
 }
 
-#define SHADOW_TAPS(s, at, d) (0.25 * ( \
+#define SHADOW_TAPS(s, at, d) mix(0.25 * ( \
 	shadow2D(s, vec3(at.xy + vec2(-d, -d), at.z)) + shadow2D(s, vec3(at.xy + vec2(d, -d), at.z)) + \
-	shadow2D(s, vec3(at.xy + vec2(-d, d), at.z)) + shadow2D(s, vec3(at.xy + vec2(d, d), at.z))))
+	shadow2D(s, vec3(at.xy + vec2(-d, d), at.z)) + shadow2D(s, vec3(at.xy + vec2(d, d), at.z))), 1.0, u_shadow.w)
 
 // How much of the light the clouds let through to `world`: where its way
 // up to the clouds' plane meets them (the plane taken at its height above
@@ -415,7 +441,7 @@ bool withinSquare(vec4 at)
 float cloudLight(vec3 world)
 {
 	vec3 towards = u_daylight.xyz;
-	vec2 at = world.xy + towards.xy * (u_skyPlane.x / max(towards.z, 0.05));
+	vec2 at = world.xy + towards.xy * cloudRange(towards.z, 0.05, u_direct.w > 0.5);
 	return 1.0 - 0.92 * cloudDensity(at);
 }
 
@@ -538,6 +564,25 @@ vec3 mappedNormal(vec3 n, vec3 dx, vec3 dy, vec2 du, vec2 dv, vec2 xy)
 	bitangent *= sign(area) * inversesqrt(max(dot(bitangent, bitangent), 1e-20));
 	float z = sqrt(max(1.0 - dot(xy, xy), 0.001));
 	return normalize(n * z + t * xy.x + bitangent * xy.y);
+}
+
+// The slopes in the original height field can rise several cells over
+// a single tile. Lay stone across them in world space. Both side views
+// share the same dipping strata. Their derivatives are computed before
+// the varying coverage test, including at grazing angles.
+vec3 strata(vec3 p)
+{
+	return vec3(p.x, p.y, -p.z + 0.12 * p.x - 0.18 * p.y) / vec3(1120.0, 1120.0, 830.0);
+}
+
+// The mirror sampler on dry ground carries slope, roughness and value.
+// Project the slopes into a common frame before forming a world normal.
+void rockPlane(vec2 at, vec2 dx, vec2 dy, float share, inout float value, inout float rough, out vec2 slope)
+{
+	vec4 map = gradLookup(s_reflection, at, dx, dy);
+	value += share * map.a;
+	rough += share * map.b;
+	slope = share * (map.rg * 255.0 - 128.0) / 127.0;
 }
 
 void main()
@@ -686,6 +731,8 @@ void main()
 	float metalness = skinnedMesh ? v_range.w : 0.0;
 	float pane = 0.0;
 	float height = 0.0;
+	float grass = 0.0;
+	float bank = 0.0;
 	vec3 grainSlope = vec3_splat(0.0);
 	float footprint = max(length(dx), length(dy));
 	float closeUp = 1.0 - smoothstep(2.0, 12.0, footprint);
@@ -785,6 +832,7 @@ void main()
 		if (ground)
 		{
 			float green = smoothstep(0.0, 0.082, color.g - max(color.r, color.b));
+			grass = green * (1.0 - street);
 			float path = smoothstep(0.035, 0.126, color.r - color.g) * smoothstep(0.02, 0.14, color.r - color.b);
 			// Pavers or a laid gravel surface supply their own grain.
 			path *= 1.0 - street;
@@ -815,6 +863,62 @@ void main()
 			roughness = mix(roughness, 0.25, film);
 			detailNormal = mix(detailNormal, normal, 0.42 * film);
 			grainSlope *= 1.0 - 0.65 * film;
+			if (!setts && u_reflect.x < -0.5 && v_face.w < 0.0)
+			{
+				// Negative outdoor sector carries an incline averaged
+				// across all cells meeting at each corner. Break the soil
+				// line up with the same field as the neighbouring grass.
+				bank = smoothstep(0.04, 0.47, -v_face.w);
+				if (bank > 0.001)
+				{
+					vec3 p = strata(v_world);
+					vec3 sx = strata(dx);
+					vec3 sy = strata(dy);
+					// Bedding bends at a larger scale than the visible cracks.
+					// Sample across the height as well as the ground, so even
+					// an almost vertical escarpment gets varied soil cover.
+					vec2 across = vec2(0.54, -0.43);
+					vec4 fold = gradLookup(s_detail, vec2(dot(p.xy, across), p.z * 0.54),
+					                       vec2(dot(sx.xy, across), sx.z * 0.54),
+					                       vec2(dot(sy.xy, across), sy.z * 0.54)) * 2.0 - 1.0;
+					p.z += 0.075 * fold.a + 0.026 * coarse.a;
+					p.xy += vec2(0.038, -0.056) * fold.a;
+					vec3 weights = max(axis, vec3_splat(-0.32 * v_face.w));
+					weights.z *= 0.78 + 0.51 * v_face.w;
+					weights *= weights;
+					weights *= weights;
+					weights /= dot(weights, vec3_splat(1.0));
+					float stoneValue = 0.0;
+					float rough = 0.0;
+					vec2 a, b, c;
+					rockPlane(p.yz, sx.yz, sy.yz, weights.x, stoneValue, rough, a);
+					rockPlane(p.xz, sx.xz, sy.xz, weights.y, stoneValue, rough, b);
+					rockPlane(p.xy, sx.xy, sy.xy, weights.z, stoneValue, rough, c);
+					vec3 slope = vec3(b.x + c.x, a.x + c.y, -a.y - b.y);
+					vec3 rock = normalize(normal + 1.3 * (slope - normal * dot(slope, normal)));
+					// Take the palette from a broad mip, not the stretched
+					// vertical grain of a flat grass, gravel or snow tile.
+					vec3 soil = texture2DLod(s_textureHeld, materialUV, 4.5).rgb;
+					float moss = smoothstep(0.01, 0.085, soil.g - max(soil.r, soil.b));
+					float frost = smoothstep(0.52, 0.80, soil.b) * smoothstep(0.40, 0.66, soil.g);
+					float up = smoothstep(0.25, 0.91, normal.z);
+					float ridge = -v_face.w + 0.22 * (0.57 - up) + 0.42 * fold.a + 0.24 * coarse.a + 0.23 * fine.a;
+					float exposure = smoothstep(0.28, 0.81, ridge - frost * up * 0.45);
+					vec3 tint = mix(soil, vec3_splat(0.38), 0.75 * moss + 0.40 * frost);
+					float shade = max(0.055, (stoneValue - 0.465) * 1.53 + 0.41);
+					vec3 stone = shade * clamp(0.36 + 1.35 * tint, vec3_splat(0.51), vec3_splat(1.16));
+					stone *= 0.94 + 0.21 * fold.b + 0.16 * fold.a;
+					stone *= 1.0 - u_clouds.z * 0.17 * (1.0 - smoothstep(0.18, 0.52, stone.g));
+					vec3 cover = soil * (0.99 + 0.20 * fold.b + 0.13 * coarse.a + 0.17 * fine.b);
+					cover *= mix(vec3_splat(1.0), vec3(0.88, 1.07, 0.65), moss);
+					color.rgb = mix(color.rgb, mix(cover, stone, exposure), bank);
+					roughness = mix(roughness, mix(0.86, rough, exposure) - 0.23 * u_clouds.z, bank);
+					detailNormal = mix(detailNormal, mix(normal, rock, 0.2 + 0.8 * exposure), bank);
+					grass *= 1.0 - bank * exposure;
+					grainSlope *= 1.0 - 0.85 * bank;
+					height *= 1.0 - bank;
+				}
+			}
 		}
 		else
 		{
@@ -829,26 +933,46 @@ void main()
 	if (surface)
 	{
 		vec3 grain = grainSlope - normal * dot(normal, grainSlope);
-		detailNormal = normalize(detailNormal + (relief(normal, dx, dy, dh * closeUp) - normal) + grain * closeUp);
+		vec3 bumped = detailNormal + (relief(normal, dx, dy, dh * closeUp) - normal) + grain * closeUp;
+		if (ground)
+		{
+			// A grazing pixel spans several blades along the view. Average
+			// their slopes before the low sun picks out individual glints.
+			vec3 eye = u_eye.xyz - v_world;
+			float cosine = abs(dot(normal, eye)) / max(length(eye), 0.001);
+			float grazing = 1.0 - smoothstep(0.11, 0.25, cosine);
+			float unresolved = smoothstep(2.5, 7.0, footprint);
+			bumped = mix(bumped, normal, 0.85 * grass * grazing * unresolved);
+		}
+		detailNormal = normalize(bumped);
 	}
 	if (surface && u_uvOffset.w > 6.5 && u_uvOffset.w < 7.5)
 	{
 		clueSurface(v_world, v_range, u_water.y, color.rgb, detailNormal, roughness, metalness);
 	}
+	bool leaves = u_uvOffset.w < -1.2 && u_uvOffset.w > -1.4 && v_texcoord0.x > 0.2 && v_texcoord0.x < 0.4;
+	float viewCosine = 1.0;
 	Brdf material;
 	material.viewDir = vec3_splat(0.0);
 	material.diffuse = vec3_splat(0.0);
 	material.f0 = vec3_splat(0.0);
 	material.noV = 1.0;
 	material.alpha2 = 0.0;
+	vec3 strand = vec3_splat(0.0);
 	if (physical)
 	{
 		vec3 eye = u_eye.xyz - v_world;
 		material.viewDir = eye / max(length(eye), 0.001);
-		material.noV = clamp(dot(detailNormal, material.viewDir), 0.01, 1.0);
+		// A reverse view of a two-sided spray can be face-on. Keep the
+		// outward normal for the sky, sun and the shadow-map offset.
+		viewCosine = dot(detailNormal, material.viewDir);
+		material.noV = clamp(leaves ? abs(viewCosine) : viewCosine, 0.01, 1.0);
 		vec3 albedo = linearLight(clamp(color.rgb, vec3_splat(0.0), vec3_splat(1.0)));
 		material.diffuse = albedo * (1.0 - metalness);
-		material.f0 = mix(vec3_splat(0.04), albedo, metalness);
+		// A carved fountain shares the roughness and metalness lanes, but
+		// only vs_skin sends x = 2. Skin reflects less white light than cloth.
+		bool complexion = skinnedMesh && v_range.x > 1.5 && v_range.y > 0.5;
+		material.f0 = mix(vec3_splat(complexion ? 0.028 : 0.04), albedo, metalness);
 		// Broaden highlights when the normals vary within a pixel. Compute
 		// the derivatives before the alpha test or reflection clip.
 		vec3 nx = dFdx(detailNormal);
@@ -857,6 +981,17 @@ void main()
 		roughness = clamp(roughness, 0.22, 1.0);
 		float alpha = roughness * roughness;
 		material.alpha2 = min(1.0, alpha * alpha + variance);
+		if (skinnedMesh && v_range.x > 1.5 && v_range.y < -0.5)
+		{
+			// A line of constant U follows V along a lock. Only squared
+			// projections matter, so no division by the UV determinant.
+			vec3 t = dy * slopeX.x - dx * slopeY.x;
+			t -= detailNormal * dot(detailNormal, t);
+			float length2 = dot(t, t);
+			float area = slopeX.x * slopeY.y - slopeX.y * slopeY.x;
+			if (area * area > 1e-8 * dot(slopeX, slopeX) * dot(slopeY, slopeY) && length2 > 1e-14)
+				strand = t * inversesqrt(max(length2, 1e-14));
+		}
 	}
 	if (color.a < 0.5)
 	{
@@ -928,7 +1063,7 @@ void main()
 					weight *= weight;
 					vec3 localDir = (light.xyz - v_world) / max(distanceToLight, 0.001);
 					float noL = max(dot(detailNormal, localDir), 0.0);
-					vec3 response = directResponse(material, detailNormal, localDir, noL);
+					vec3 response = directResponse(material, detailNormal, localDir, noL, vec3_splat(0.0));
 					localResponse += vec4(response, 1.0) * weight;
 				}
 			}
@@ -936,7 +1071,6 @@ void main()
 		float near = clamp((31.0 - level) / 31.0, 0.0, 1.0);
 		float facing = 0.0;
 		float visible = 1.0;
-		bool leaves = u_uvOffset.w < -1.2 && u_uvOffset.w > -1.4 && v_texcoord0.x > 0.2 && v_texcoord0.x < 0.4;
 		if (daylit)
 		{
 			facing = dot(v_face.xyz, v_face.xyz) > 0.0001 ? max(dot(detailNormal, u_daylight.xyz), 0.0) : 0.6;
@@ -963,7 +1097,7 @@ void main()
 			{
 				vec3 fixtures = localResponse.rgb * (strongest * strongest / max(localResponse.w, 1e-8));
 				radiance = roomLight(v_world, material, detailNormal, roughness, metalness,
-				                     indirect, fixtures, fire.w, host);
+				                     indirect, fixtures, fire.w, host, strand);
 				keptLight = 1.0;
 			}
 			else if (host)
@@ -993,7 +1127,7 @@ void main()
 					reflectedSun = groundSunlight(detailNormal.z);
 				}
 				vec3 outdoor = indirect * linearLight(diffuseSky) + material.diffuse * reflectedSun;
-				outdoor += sunlight * directResponse(material, detailNormal, u_daylight.xyz, facing);
+				outdoor += sunlight * directResponse(material, detailNormal, u_daylight.xyz, facing, strand);
 				// Broad diffuse response at the terminator for rough cloth,
 				// skin and fur. Keep the original lobe on metal and eyes.
 				if (skinnedMesh)
@@ -1006,7 +1140,13 @@ void main()
 				if (leaves)
 				{
 					float through = max(dot(-material.viewDir, u_daylight.xyz), 0.0);
-					outdoor += material.diffuse * vec3(1.0, 0.92, 0.44) * sunlight * (0.08 + 0.26 * through * through);
+					vec3 leafTint = vec3(1.0, 0.92, 0.44);
+					outdoor += material.diffuse * leafTint * sunlight * (0.08 + 0.26 * through * through);
+					// Diffuse sky also filters through the underside in shade.
+					// Gamma 2 gives the half-depth tint directly. Add only its
+					// excess over the diffuse term, bounded by peak transmission.
+					float back = max(-viewCosine, 0.0);
+					outdoor += (color.rgb - material.diffuse) * leafTint * linearLight(diffuseSky) * (0.34 * back);
 				}
 				radiance = max(radiance, outdoor);
 			}
@@ -1166,6 +1306,12 @@ void main()
 	{
 		gl_FragColor = color * u_color;
 	}
+	// Opaque main-pass ground writes to RGBA16F. Mark only these banks
+	// for gentler contact shading. The mirror needs ordinary coverage.
+	if (bank > 0.0 && u_clip.x < 0.5)
+	{
+		gl_FragColor.a = 1.0 + bank;
+	}
 	// A sprite: our fires' light at its middle, shadowed.
 	if (u_firePoint.w > 0.0)
 	{
@@ -1236,7 +1382,10 @@ void main()
 		vec3 direction = (v_world - u_eye.xyz) / eyeDistance;
 		float range = eyeDistance - clearRange;
 		float airShare = (1.0 - exp(-range * airExtinction(direction, range))) * (1.0 - 0.72 * u_mist.w);
-		vec3 haze = air(normalize(vec3(direction.xy, 0.067)), u_sun.xyz, visibleMoonlight());
+		// Keep the low haze on level and downward views. Above it the
+		// air on a distant ridge has the colour of the sky at that height.
+		float hazeHeight = mix(0.067, direction.z, smoothstep(0.067, 0.15, direction.z));
+		vec3 haze = air(normalize(vec3(direction.xy, hazeHeight)), u_sun.xyz, visibleMoonlight());
 		gl_FragColor.rgb = mix(gl_FragColor.rgb, haze, airShare * 0.89);
 	}
 	// Where the sphere of a spell's reach meets the face: a green line some
@@ -1263,7 +1412,17 @@ void main()
 	gl_FragColor.rgb = mix(gl_FragColor.rgb, horizon, t * t * (3.0 - 2.0 * t) * u_fog.w);
 	if (u_mist.w > 0.0)
 	{
-		float m = clamp((eyeDistance - u_mistRange.x) / max(u_mistRange.y - u_mistRange.x, 1.0), 0.0, 1.0);
-		gl_FragColor.rgb = mix(gl_FragColor.rgb, u_mist.rgb, m * u_mist.w);
+		float span = max(u_mistRange.y - u_mistRange.x, 1.0);
+		float m = clamp((eyeDistance - u_mistRange.x) / span, 0.0, 1.0) * u_mist.w;
+		if (openAir && u_clip.x > 0.5 && u_eye.z < u_clip.y)
+		{
+			// The mirrored eye sees the whole path. The water will add
+			// the mist up to its surface, so leave only the rest here.
+			float depth = u_clip.y - u_eye.z;
+			float toWater = eyeDistance * (depth / max(depth, v_world.z - u_eye.z));
+			float front = clamp((toWater - u_mistRange.x) / span, 0.0, 1.0) * u_mist.w;
+			m = (m - front) / max(1.0 - front, 0.00001);
+		}
+		gl_FragColor.rgb = mix(gl_FragColor.rgb, u_mist.rgb, m);
 	}
 }

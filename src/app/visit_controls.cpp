@@ -50,11 +50,14 @@ const game::StoryText* Visits::weatherNote() const {
     const auto& notes = resident().weather;
     const bool eclipse =
         assets::solarEclipse(air.sun, air.moon) > 0.28f || assets::lunarEclipse(air.sun, air.moon) > 0.28f;
+    // A moderate shower can produce a bolt. By the time the room rattles
+    // the flash has already faded, even if the party just crossed the sill.
+    const bool rumble = m_play.m_localWeather && m_play.m_localWeather->thunderImpulse() > 0;
     // An observation can only offer context. It must never change a
     // greeting, a clue or the available decisions.
     const std::array<std::pair<bool, std::string_view>, 10> conditions{{
         {eclipse && air.cover < 0.72f, "eclipse"},
-        {air.events.x > 0 || (air.weather.x > 0.65f && air.cover > 0.89f), "thunder"},
+        {air.events.x > 0 || rumble || (air.weather.x > 0.65f && air.cover > 0.89f), "thunder"},
         {air.events.z > 0.34f, "aurora"},
         {air.events.w > 0.32f, "rainbow"},
         {air.weather.y > 0.15f, "snow"},

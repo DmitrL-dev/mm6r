@@ -26,9 +26,13 @@ namespace mm6r::ui {
 [[nodiscard]] std::optional<render::Canvas::Portrait> portraitLight(std::string_view imageFrom,
                                                                     const assets::Atmosphere& environment);
 
-// Draws placed layouts (06-ui-overlay.md): images and buttons from the icons
-// of icons.lod, labels in the player's bitmap font at a whole multiple of
-// its pixels. Keeps the textures of the icons it drew.
+// Scale for the filtered atlas, or nullopt to keep the original bitmap path.
+// naturalWidth is the advance at the label's textSize before display scaling.
+[[nodiscard]] std::optional<float> hudLabelScale(const Placed& label, std::string_view backing, float scale,
+                                                 float naturalWidth);
+
+// Draws placed layouts (06-ui-overlay.md) with the player's icons and bitmap
+// font. Keeps the textures of the icons it drew.
 class Painter {
 public:
     Painter(const assets::AssetCatalog& catalog, const assets::FontAtlas& font,

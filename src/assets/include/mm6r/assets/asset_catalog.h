@@ -115,6 +115,7 @@ public:
     struct WorldTexture {
         IVec2 size{0};
         std::vector<core::Image> levels;
+        bool original = false; // from bitmaps.lod, without a patch or art pack
     };
     [[nodiscard]] WorldTexture worldTexture(std::string_view name, bool colorKey = false) const;
 

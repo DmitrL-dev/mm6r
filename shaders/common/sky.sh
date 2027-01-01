@@ -230,9 +230,44 @@ vec3 cirrus(vec3 colour, vec3 ray, vec2 origin, vec3 sun, float day)
 	return colour;
 }
 
+// Value and change towards the light in one cell. Work out all four
+// corners together. The two permutations of lattice(x,y) reduce to
+// 34 * (x*x + (x+y)*(x+y)) + x+y modulo 289 since 34*34 is a multiple
+// of 289. Even the far corner (289,289) is below 2^24.
+vec2 cloudCell(vec2 p, vec2 light)
+{
+	vec2 i = mod(floor(p), 289.0);
+	float s = i.x + i.y;
+	float a = 34.0 * (i.x * i.x + s * s) + s;
+	float up = 68.0 * s + 35.0;
+	float right = up + 68.0 * i.x + 34.0;
+	vec4 h = mod(vec4(a, a + right, a + up, a + right + up + 68.0), 289.0) / 289.0;
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	vec2 rows = mix(h.xz, h.yw, u.x);
+	vec2 slope = vec2(mix(h.y - h.x, h.w - h.z, u.y), rows.y - rows.x);
+	return vec2(mix(rows.x, rows.y, u.y), 6.0 * dot(light, slope * f * (1.0 - f)));
+}
+
+vec2 cloudTurn(vec2 p)
+{
+	return vec2(2.0 * p.x - p.y, p.x + 2.0 * p.y);
+}
+
+// First two terms of fbm, shared by the sky and its rough reflection.
+// Turn the light with each octave. Keep its horizontal length so that
+// the two sides meet smoothly in brightness as the light passes overhead.
+vec2 cloudRelief(vec2 p, vec3 sun, vec3 moon)
+{
+	vec2 light = mix(moon.xy, sun.xy, smoothstep(-0.11, 0.02, sun.z));
+	vec2 body = 0.5 * cloudCell(p, light) + 0.25 * cloudCell(cloudTurn(p), cloudTurn(light));
+	// Thick centres receive less light from above. The side on which
+	// the density falls towards the light is brighter.
+	return vec2(body.x, 0.18 - 0.48 * body.x - 0.72 * body.y);
+}
+
 // The base is the same field that casts shadows on the ground. Probe
-// the broader shapes higher on the ray for the crowns, and towards the
-// light for self-shadow. Retain relief even in fully overcast weather.
+// the broader shapes higher on the ray for the crowns.
 vec3 weatherClouds(vec3 colour, vec3 ray, vec2 at, vec3 sun, vec3 moon, float moonlight)
 {
 	float cover = u_clouds.x;
@@ -243,10 +278,17 @@ vec3 weatherClouds(vec3 colour, vec3 ray, vec2 at, vec3 sun, vec3 moon, float mo
 	}
 	// Keep all five octaves of the body. The smaller detail field starts
 	// at triple frequency, so two octaves already resolve its edges.
-	float field = cloudField(at, 2);
+	vec2 cell = at * u_skyPlane.y + u_skyPlane.zw;
+	vec2 p = cell + vec2(0.0, u_clouds.w * 0.002);
+	vec2 relief = cloudRelief(p, sun, moon);
+	vec2 q = cloudTurn(cloudTurn(p));
+	float body = relief.x + 0.125 * noise(q);
+	q = cloudTurn(q);
+	body += 0.0625 * noise(q);
+	body += 0.03125 * noise(cloudTurn(q));
+	float field = 0.75 * (body / 0.96875) + 0.25 * fbm(cell * 3.0 - vec2(u_clouds.w * 0.004, 0.0), 2);
 	float edge = cloudThreshold();
 	float base = smoothstep(edge - 0.062, edge + mix(0.085, 0.22, u_clouds.y), field);
-	vec2 p = at * u_skyPlane.y + u_skyPlane.zw + vec2(0.0, u_clouds.w * 0.002);
 	float crown = 0.0;
 	if (cover > 0.105)
 	{
@@ -256,11 +298,11 @@ vec3 weatherClouds(vec3 colour, vec3 ray, vec2 at, vec3 sun, vec3 moon, float mo
 	float density = base + (1.0 - base) * crown * 0.84;
 	if (density > 0.001)
 	{
-		vec2 light = mix(moon.xy, sun.xy, smoothstep(-0.11, 0.02, sun.z));
-		float ahead = fbm(p + light * 0.26, 2);
-		float slope = clamp(0.55 + 2.23 * (field - ahead) + 0.31 * (crown - base), 0.0, 1.0);
 		float depth = smoothstep(0.30, 0.80, field);
-		float lit = clamp(0.23 + 0.68 * slope + 0.31 * (1.0 - base) - 0.17 * depth, 0.0, 1.0);
+		// Keep unit contrast in the midtones. Roll off both ends so the
+		// sunlit rims retain their gradients where crown and slope add up.
+		float lit = 0.65 + relief.y + 0.16 * (crown - base);
+		lit = smoothstep(-0.25, 1.25, lit + 0.24 * (1.0 - base) - 0.22 * depth);
 		float rain = smoothstep(0.57, 1.0, cover);
 		float warm = smoothstep(-0.02, 0.31, sun.z);
 		vec3 shade = mix(vec3(0.262, 0.201, 0.292), vec3(0.391, 0.48, 0.593), warm);
@@ -459,7 +501,7 @@ vec3 skyColour(vec3 ray, vec2 origin, bool modern)
 	colour += starlight * (1.0 - behindMoon);
 
 	// The clouds on their plane, fading into the air far away.
-	vec2 at = origin + ray.xy * (u_skyPlane.x / max(ray.z, 0.02));
+	vec2 at = origin + ray.xy * cloudRange(ray.z, 0.02, modern);
 	if (modern)
 	{
 		// The moon darkens the high sky as it covers the sun. The horizon

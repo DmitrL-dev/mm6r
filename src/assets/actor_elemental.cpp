@@ -1104,8 +1104,9 @@ void djinnArm(Mesh& m, const Side& b, const Armholes& holes) {
         return Vertex{q, ease(112, 153, r.x), b.elbow, b.palm};
     });
 
-    // Keep the two UV charts, but give both sides of the seam exactly
-    // the same positions, weights and normals, including the wrap vertex.
+    // Continue the chest pigment into the unused UV rectangle inside the
+    // armhole. The change to the arm's cylindrical map sits under the cuff.
+    const auto centre = (mesh.uvs[holes.rim(b, 0)] + mesh.uvs[holes.rim(b, holes.samples / 2)]) * .5f;
     for (int i = 0; i <= holes.samples; ++i) {
         const auto k = holes.rim(b, i);
         mesh.positions[first + i] = mesh.positions[k];
@@ -1113,6 +1114,10 @@ void djinnArm(Mesh& m, const Side& b, const Armholes& holes) {
         if (i != holes.samples)
             mesh.normals[k] = unit(mesh.normals[k] + mesh.normals[first + i], mesh.normals[k]);
         mesh.normals[first + i] = mesh.normals[k];
+        for (int row = 0; row <= shoulderRows; ++row) {
+            const auto index = first + row * (holes.samples + 1) + i;
+            mesh.uvs[index] = glm::mix(mesh.uvs[k], centre, .60f * row / shoulderRows);
+        }
     }
 
     // The turned edges close each cuff on the skin. The lower one rides

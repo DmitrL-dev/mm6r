@@ -333,8 +333,17 @@ void AssetCatalog::setOwnImages(std::filesystem::path directory, const std::map<
         auto loaded = icon(name);
         return loaded ? std::move(loaded).value() : core::Image{};
     };
-    m_residents = {image("resident_faces.png"), image("resident_fabrics.png"), {}, {}, {}};
-    m_architecture = {image("architecture.png"), image("street.png"), {}, image("quarry.png")};
+    m_residents = {image("resident_faces.png"),
+                   image("resident_faces_extra.png"),
+                   image("resident_fabrics.png"),
+                   {},
+                   {},
+                   {}};
+    m_architecture = {image("architecture.png"),
+                      image("street.png"),
+                      {},
+                      image("quarry.png"),
+                      bedrockTile(image("bedrock.png"))};
     std::ifstream street(m_ownImages.parent_path() / "street.json", std::ios::binary);
     if (street) {
         const auto manifest = nlohmann::json::parse(street, nullptr, false);
@@ -515,7 +524,10 @@ AssetCatalog::WorldTexture AssetCatalog::worldTexture(std::string_view name, boo
             local.levels.push_back(core::downsample(local.levels.back()));
         return local;
     }
-    const auto decoded = image(Kind::Texture, name);
+    const auto* entry = m_bitmaps.find(name);
+    if (!entry)
+        return {};
+    const auto decoded = data::decodeLodImage(m_bitmaps.data(*entry), name);
     if (!decoded || decoded.value().levels.empty()) {
         return {};
     }
@@ -525,6 +537,7 @@ AssetCatalog::WorldTexture AssetCatalog::worldTexture(std::string_view name, boo
     auto picture = m_artPacks.texture(name, lod.width, lod.height);
     if (!picture) {
         result.levels = originalLevels(lod, colorKey);
+        result.original = !entry->patched;
         return result;
     }
     // Apply the same key as the original shore mask, including its palette

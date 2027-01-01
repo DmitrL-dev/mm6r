@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
+#include <vector>
 
 namespace {
 using namespace mm6r;
@@ -192,5 +194,178 @@ TEST_CASE("Ground cover: stones on dirt and no detail on water, shores, walls or
     batch.terrain = true;
     batch.vertices[1].z = 512;
     CHECK(count(batch, dirt) == 0);
+}
+
+TEST_CASE("Ground cover: ripe stems take the place of low leaves on open meadow") {
+    auto batch = ground();
+    batch.texture = "GrAsTyL";
+    for (auto& p : batch.vertices)
+        p.z = 0;
+    core::Image tile(128, 128);
+    std::ranges::fill(tile.pixels(), core::Rgba8{71, 94, 52, 255});
+    data::OdmMap map;
+    constexpr std::size_t cellIndex = 64 * data::kOdmCells + 63;
+    map.tiles.resize(data::kOdmCells * data::kOdmCells);
+    map.attributes.resize(map.tiles.size());
+    std::vector<data::TileDesc> tiles(1);
+    bool originalArt = true;
+    bool meadow = false;
+    SUBCASE("Full dry grass") {
+        meadow = true;
+    }
+    SUBCASE("Full tropical grass") {
+        batch.texture = "troptyl";
+        tiles[0].tileSet = 8;
+        meadow = true;
+    }
+    SUBCASE("Road set using the tropical grass picture") {
+        batch.texture = "troptyl";
+        tiles[0].tileSet = 25;
+        tiles[0].attributes = 512;
+    }
+    SUBCASE("Snow") {
+        batch.texture = "snotyl";
+    }
+    SUBCASE("Paving") {
+        batch.texture = "dirttyl";
+    }
+    SUBCASE("Blocked cell") {
+        map.attributes[cellIndex] = 1;
+    }
+    SUBCASE("Blocked tile") {
+        tiles[0].attributes = 1;
+    }
+    SUBCASE("A model spans the meadow without putting a corner in it") {
+        map.models.emplace_back().vertices = {{-640, -640, 0}, {128, 128, 0}};
+    }
+    SUBCASE("Replacement of the same size and colour") {
+        originalArt = false;
+    }
+    SUBCASE("A wetland with a green replacement") {
+        batch.texture = "swmtyl";
+    }
+    SUBCASE("A road with a green replacement") {
+        batch.texture = "drsrEW";
+    }
+    SUBCASE("Mixed verge by the stable") {
+        batch.texture = "grdrtSE";
+    }
+    SUBCASE("A higher resolution replacement") {
+        tile = core::Image(256, 256);
+        std::ranges::fill(tile.pixels(), core::Rgba8{71, 94, 52, 255});
+    }
+    SUBCASE("A puddle between the sample centres") {
+        tile.at(1, 1) = {55, 96, 113, 255};
+    }
+    SUBCASE("A track between the sample centres") {
+        tile.at(1, 1) = {111, 91, 68, 255};
+    }
+    SUBCASE("A cut-out in the ground") {
+        tile.at(1, 1).a = 0;
+    }
+    SUBCASE("A moving surface") {
+        batch.animation.emplace_back();
+    }
+    SUBCASE("An abrupt bank") {
+        batch.vertices[2].z = 160;
+    }
+    tiles[0].texture = batch.texture;
+    const assets::MeadowCells open(map, tiles);
+    assets::GroundCover cover, low;
+    cover.add(batch, tile, originalArt ? &open : nullptr);
+    low.add(batch, tile);
+    const IVec2 cell(-1, -1);
+    const auto patch = cover.patch(cell), original = low.patch(cell);
+    REQUIRE_FALSE(original.positions.empty());
+    CHECK(patch.indices.size() == original.indices.size());
+    CHECK(patch.positions.size() <= original.positions.size());
+    if (!meadow) {
+        CHECK(patch.positions == original.positions);
+        CHECK(patch.uvs == original.uvs);
+        CHECK(patch.normals == original.normals);
+        CHECK(patch.indices == original.indices);
+        CHECK(patch.picture.pixels() == original.picture.pixels());
+        return;
+    }
+    CHECK(patch.positions == cover.patch(cell).positions);
+    REQUIRE(patch.positions.size() == patch.normals.size());
+    REQUIRE(patch.positions.size() == patch.uvs.size());
+    REQUIRE(*std::ranges::max_element(patch.indices) < patch.positions.size());
+    // Every visible bend must share an edge. A point join can lose the
+    // upper part of a stem to subpixel coverage when it turns edge-on.
+    std::vector<int> edges(patch.positions.size());
+    REQUIRE(patch.indices.size() % 3 == 0);
+    for (std::size_t j = 0; j < patch.indices.size(); j += 3) {
+        const auto a = patch.indices[j], b = patch.indices[j + 1], c = patch.indices[j + 2];
+        const auto cross =
+            glm::cross(patch.positions[b] - patch.positions[a], patch.positions[c] - patch.positions[a]);
+        REQUIRE(glm::length(cross) > .001f);
+        for (auto [x, y] : {std::pair{a, b}, std::pair{b, c}, std::pair{c, a}})
+            if (std::min(x, y) + 1 == std::max(x, y))
+                ++edges[std::min(x, y)];
+    }
+    std::size_t ears = 0, tufts = 0, arcs = 0;
+    for (std::size_t i = 0; i < patch.positions.size();) {
+        REQUIRE(i + 1 < patch.uvs.size());
+        REQUIRE(patch.uvs[i].y == .75f);
+        CHECK(patch.positions[i].z < 0);
+        if (patch.uvs[i + 1].y == .75f) {
+            ++ears;
+            REQUIRE(i + 14 < patch.uvs.size());
+            for (std::size_t j = 0; j < 15; ++j) {
+                const auto p = patch.positions[i + j];
+                CHECK((p.x < -10 && p.x > -502 && p.y < -10 && p.y > -502));
+                CHECK(p.z < 34.25f);
+                if (j < 3)
+                    CHECK(p.z < 0);
+                if (j >= 6)
+                    CHECK(patch.uvs[i + j].y == .25f);
+            }
+            for (u32 j : {3u, 4u, 6u, 7u, 9u, 11u})
+                CHECK(edges[i + j] == 2);
+            // The fold has width in both horizontal directions.
+            for (u32 j : {3u, 6u}) {
+                const auto a = patch.positions[i + j];
+                const auto b = patch.positions[i + j + 1];
+                const auto c = patch.positions[i + j + 2];
+                CHECK(std::abs(glm::cross(b - a, c - a).z) > .15f);
+            }
+            CHECK(patch.positions[i + 9].z > patch.positions[i + 6].z);
+            CHECK(patch.positions[i + 13].z + 1 < patch.positions[i + 6].z);
+            CHECK(glm::length(patch.positions[i + 11] - patch.positions[i + 12]) < 1.1f);
+            CHECK(glm::length(patch.positions[i + 13] - patch.positions[i + 14]) < .10f);
+            i += 15;
+            continue;
+        }
+        ++tufts;
+        ++i;
+        while (i < patch.uvs.size() && patch.uvs[i].y < .75f) {
+            std::size_t pairs = 0;
+            float previous = .75f;
+            do {
+                REQUIRE(i + 1 < patch.uvs.size());
+                REQUIRE(patch.uvs[i] == patch.uvs[i + 1]);
+                CHECK(patch.uvs[i].y < previous);
+                previous = patch.uvs[i].y;
+                const float width = glm::length(patch.positions[i] - patch.positions[i + 1]);
+                REQUIRE((edges[i] == 1 || edges[i] == 2));
+                CHECK(width > .02f);
+                CHECK(width < (edges[i] == 1 ? .15f : 3.1f));
+                i += 2;
+                ++pairs;
+            } while (edges[i - 2] == 2);
+            REQUIRE((pairs == 2 || pairs == 3));
+            arcs += pairs == 3;
+        }
+    }
+    for (std::size_t j = 0; j < patch.uvs.size(); ++j) {
+        CHECK(patch.uvs[j].x < .5f);
+        CHECK(glm::length(patch.normals[j]) == doctest::Approx(1.f));
+    }
+    CHECK(ears == 22);
+    CHECK(tufts == 224);
+    CHECK(arcs == 640);
+    CHECK(patch.picture.at(2, 0).r > patch.picture.at(2, 0).g);
+    CHECK(patch.picture.at(2, 0).r < 190);
 }
 } // namespace

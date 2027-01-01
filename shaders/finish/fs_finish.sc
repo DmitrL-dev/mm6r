@@ -25,9 +25,8 @@ float depthAt(vec2 uv)
 
 // Estimate the direction of high contrast edges and integrate along them.
 // A weak unsharp mask keeps lower contrast surface details legible.
-vec3 smoothEdges(vec2 p, vec2 d, float z)
+vec3 smoothEdges(vec2 p, vec2 d, float z, vec3 centre)
 {
-	vec3 centre = sourceAt(p);
 	vec2 e = vec2(d.x, -d.y);
 	vec3 a = sourceAt(p - d);
 	vec3 b = sourceAt(p + e);
@@ -166,8 +165,13 @@ void main()
 	vec2 p = v_texcoord0;
 	vec2 d = 1.0 / vec2(textureSize(s_worldColour, 0));
 	float z = depthAt(p);
-	vec3 c = max(smoothEdges(p, d, z), vec3_splat(0.0));
-	c *= 1.0 - occlusion(p, d, z);
+	vec4 centre = texture2DLod(s_worldColour, p, 0.0);
+	vec3 c = max(smoothEdges(p, d, z, centre.rgb), vec3_splat(0.0));
+	// The long diagonals of a terrain cell can occlude both horizons.
+	// Ease those artificial creases without losing contact around boots
+	// and masonry. Only opaque rock in the main world marks alpha above 1.
+	float bank = clamp(centre.a - 1.0, 0.0, 1.0);
+	c *= 1.0 - occlusion(p, d, z) * (1.0 - 0.84 * bank);
 	c += glow(p) * mix(0.38, 0.22, u_lens.w);
 	// The existing palette and sky are display-referred. Preserve midtones
 	// and gently roll off the extra range of sunlit surfaces and fire.

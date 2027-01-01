@@ -1,6 +1,7 @@
 #include "world_pass.h"
 
 #include "mm6r/assets/detail_map.h"
+#include "mm6r/core/log.h"
 #include "mm6r/shaders/finish.h"
 
 #include <array>
@@ -105,7 +106,13 @@ bool WorldPass::prepare(IVec2 size) {
 }
 
 bool WorldPass::begin(IVec2 size, bgfx::FrameBufferHandle destination, const Camera& camera, bool outdoors) {
-    if (!prepare(size) || bgfx::getAvailTransientVertexBuffer(3, m_layout) < 3) {
+    const bool ready = prepare(size);
+    if (!ready || bgfx::getAvailTransientVertexBuffer(3, m_layout) < 3) {
+        if (!m_reportedFailure && bgfx::getRendererType() == bgfx::RendererType::Metal) {
+            m_reportedFailure = true;
+            core::logger("render")->warn("WorldPass unavailable at {}x{} ({}), using Classic for this frame",
+                                         size.x, size.y, ready ? "transient vertices" : "preparation failed");
+        }
         return false;
     }
     // One triangle covers the target. Both passes are texture to texture.

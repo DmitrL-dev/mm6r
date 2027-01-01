@@ -33,6 +33,7 @@ private:
     bgfx::UniformHandle m_view = BGFX_INVALID_HANDLE;
     bgfx::VertexLayout m_layout;
     IVec2 m_size{0};
+    bool m_reportedFailure = false;
     bgfx::FrameBufferHandle m_world = BGFX_INVALID_HANDLE;
     bgfx::FrameBufferHandle m_highlights = BGFX_INVALID_HANDLE;
 };

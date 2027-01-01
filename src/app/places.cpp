@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -44,7 +45,11 @@ std::optional<std::filesystem::path> childNamed(const std::filesystem::path& dir
 std::optional<std::filesystem::path> bundleParent(const std::filesystem::path& base) {
     const auto contents = base.parent_path();
     const auto app = contents.parent_path();
-    if (base.filename() == "Resources" && contents.filename() == "Contents" && app.extension() == ".app") {
+    // A renamed bundle still has signed resources on a case-insensitive volume.
+    auto extension = app.extension().u8string();
+    for (auto& c : extension)
+        c = static_cast<char8_t>(std::tolower(c));
+    if (base.filename() == "Resources" && contents.filename() == "Contents" && extension == u8".app") {
         return app.parent_path();
     }
     return std::nullopt;
@@ -165,8 +170,66 @@ std::filesystem::path localAppData() {
 
 std::filesystem::path virtualStoreFor(const std::filesystem::path& dir,
                                       const std::filesystem::path& localAppData) {
-    return localAppData / "VirtualStore" / dir.relative_path();
+#if defined(__APPLE__)
+    // A CLI path can start with "..". Resolve it before prefixing the store.
+    // Keep absolute aliases already used by Finder, including volume names.
+    std::error_code error;
+    auto key = std::filesystem::absolute(dir, error);
+    if (error)
+        return {};
+    if (std::ranges::find(key, std::filesystem::path("..")) != key.end()) {
+        key = std::filesystem::weakly_canonical(key, error);
+        if (error || !key.is_absolute())
+            return {};
+    }
+#else
+    const auto& key = dir;
+#endif
+    return localAppData / "VirtualStore" / key.relative_path();
 }
+
+#if defined(__APPLE__)
+std::optional<std::filesystem::path> previousSaveFolder(const std::filesystem::path& dir,
+                                                        const std::filesystem::path& written,
+                                                        const std::filesystem::path& support, int slots) {
+    namespace fs = std::filesystem;
+    const auto key = fs::path("VirtualStore") / dir.relative_path();
+    if (!support.is_absolute() || dir.empty() || support / key == written)
+        return std::nullopt;
+
+    // Check the old path one component at a time. A leading ".." could have
+    // left VirtualStore. Never search outside this profile or follow a link.
+    std::error_code error;
+    auto old = support;
+    if (!fs::is_directory(fs::symlink_status(old, error)))
+        return std::nullopt;
+    for (const auto& part : key) {
+        if (part.empty() || part == ".")
+            continue;
+        if (part == "..") {
+            if (old == support)
+                return std::nullopt;
+            old = old.parent_path();
+        } else {
+            old /= part;
+            if (!fs::is_directory(fs::symlink_status(old, error)))
+                return std::nullopt;
+        }
+    }
+    if (old == support || fs::equivalent(old, written, error) || fs::equivalent(old, dir, error))
+        return std::nullopt;
+    const auto found = [&](const fs::path& name) {
+        return fs::is_regular_file(fs::symlink_status(old / name, error));
+    };
+    if (found("AutoSave.MM6"))
+        return old;
+    for (int slot = 0; slot < slots; ++slot) {
+        if (found(std::format("save{:03}.mm6", slot)))
+            return old;
+    }
+    return std::nullopt;
+}
+#endif
 
 std::filesystem::path SharedFolder::read(const std::filesystem::path& name) const {
     std::error_code error;

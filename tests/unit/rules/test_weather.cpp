@@ -222,6 +222,20 @@ TEST_CASE("weather: the fog lies by night and morning, by day only under the rai
     CHECK(dry < mornings / 5);
 }
 
+TEST_CASE("weather: the night fog lifts gradually before the noon rollover") {
+    const auto rules = mm6Weather();
+    std::vector<float> swamp(rules.climates.size(), 0.0f);
+    swamp[mm6r::rules::climateOf(rules, 7).value()] = 1.0f;
+    // A clear, calm morning with full fog due to lift at about 08:09.
+    const auto fog = [&](double hour) {
+        return weatherAt(rules, swamp, 5, "outc3.odm", 19.0 * 24.0 + hour).fog;
+    };
+    CHECK(fog(8.0) == 1.0f);
+    CHECK(fog(9.0) == doctest::Approx(0.610424f));
+    CHECK(fog(10.25) == 0.0f);
+    CHECK(fog(12.0 - 1.0 / 60.0) == fog(12.0));
+}
+
 TEST_CASE("weather: the rain from a drizzle to a downpour") {
     const auto rules = mm6Weather();
     std::vector<float> temperate(rules.climates.size(), 0.0f);

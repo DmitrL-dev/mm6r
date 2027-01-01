@@ -267,6 +267,9 @@ TEST_CASE("places: Finder reads the bundle and writes outside it") {
     const auto resources = root / "mm6r.app" / "Contents" / "Resources";
     const auto support = root / "Application Support" / "mm6r";
     CHECK(mm6r::app::bundleParent(resources) == root);
+    CHECK(mm6r::app::bundleParent(root / "Renamed.APP" / "Contents" / "Resources") == root);
+    CHECK(mm6r::app::bundleParent(root / "Renamed.ApP" / "Contents" / "Resources") == root);
+    CHECK_FALSE(mm6r::app::bundleParent(root / "Renamed.app.old" / "Contents" / "Resources"));
     CHECK_FALSE(mm6r::app::bundleParent(root / "Contents" / "Resources"));
     CHECK_FALSE(mm6r::app::bundleParent(root / "build" / "apps" / "mm6r"));
     const auto own = mm6r::app::bundleFiles(resources, support);
@@ -375,6 +378,59 @@ TEST_CASE("places: VirtualStore holds a folder's path without its drive") {
     CHECK(mm6r::app::virtualStoreFor(drive / "Program Files (x86)" / "MM6", store) ==
           store / "VirtualStore" / "Program Files (x86)" / "MM6");
 }
+
+#if defined(__APPLE__)
+TEST_CASE("places: report older Mac saves without treating them as the current installation") {
+    namespace fs = std::filesystem;
+    using mm6r::app::previousSaveFolder;
+    const mm6r::test::TempDir folder;
+    const auto root = fs::canonical(folder.path());
+    const auto support = root / "Support";
+    const auto old = support / "VirtualStore" / "Game" / "Saves";
+    const auto current = support / "VirtualStore" / "A" / "Game" / "Saves";
+    const auto previous = [&](const fs::path& dir) { return previousSaveFolder(dir, current, support, 40); };
+    fs::create_directories(old);
+    CHECK_FALSE(previous("Game/Saves"));
+    folder.write("Support/VirtualStore/Game/Saves/save000.mm6", "keep");
+    CHECK(previous("./Game/Saves") == old);
+    CHECK_FALSE(previousSaveFolder("Game/Saves", old, support, 40));
+    CHECK_FALSE(previous("/A/Game/Saves"));
+    CHECK_FALSE(fs::exists(current));
+    CHECK(fs::file_size(old / "save000.mm6") == 4);
+
+    folder.write("Support/Other/Saves/AutoSave.MM6", "auto");
+    CHECK(previous("../Other/Saves") == support / "Other" / "Saves");
+    folder.write("Outside/Saves/AutoSave.MM6", "outside");
+    CHECK_FALSE(previous("../../Outside/Saves"));
+    fs::create_directory_symlink(root / "Outside", support / "VirtualStore" / "Alias");
+    CHECK_FALSE(previous("Alias/Saves"));
+    fs::create_directories(support / "VirtualStore" / "Linked" / "Saves");
+    fs::create_symlink(old / "save000.mm6", support / "VirtualStore" / "Linked" / "Saves" / "save000.mm6");
+    CHECK_FALSE(previous("Linked/Saves"));
+}
+
+TEST_CASE("places: a read-only game uses the same Mac overlay from Finder and the command line") {
+    namespace fs = std::filesystem;
+    const mm6r::test::TempDir folder;
+    const auto root = fs::canonical(folder.path());
+    const auto support = root / "Support";
+    const auto game = root / "Game Folder";
+    fs::create_directories(game / "Data");
+    const auto saves = game / "Saves"; // may not exist yet
+    const auto relative = saves.lexically_relative(fs::current_path());
+    const auto stored = [&](const fs::path& path) {
+        return mm6r::app::sharedFolder(path, /*writable=*/false, support).written;
+    };
+    const auto expected = support / "VirtualStore" / saves.relative_path();
+    CHECK(stored(saves) == expected);
+    CHECK(stored(relative) == expected);
+    fs::create_directory_symlink(game / "Data", root / "alias");
+    CHECK(stored(root / "alias" / ".." / "Saves") == expected);
+    CHECK(stored(root / "alias" / "Saves") ==
+          support / "VirtualStore" / root.relative_path() / "alias" / "Saves");
+    CHECK(mm6r::app::sharedFolder(relative, /*writable=*/true, support).written == relative);
+}
+#endif
 
 TEST_CASE("places: a folder shared with the original, its own when written, else VirtualStore over it") {
     const auto root = std::filesystem::temp_directory_path() / "mm6r-shared-test";

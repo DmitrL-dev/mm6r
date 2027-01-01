@@ -39,6 +39,7 @@ mm6r_add_module(assets
         ground_cover.cpp
         sprite_volume.cpp
         surface.cpp
+        bedrock.cpp
         entryway.cpp
         furnishings.cpp
         waystation.cpp

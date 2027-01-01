@@ -726,6 +726,7 @@ struct Interior {
         case RoomStyle::Vault:
             return "#room-lime";
         case RoomStyle::Tower:
+        case RoomStyle::Court:
             return "#room-stone";
         case RoomStyle::Wagon:
             return "#room-oak";
@@ -823,12 +824,13 @@ struct Interior {
 
     void arch(float half, float length, int bays) {
         const bool coach = style == RoomStyle::Wagon;
+        const bool court = style == RoomStyle::Court;
         const int count = coach ? 12 : 16;
         const auto point = [&](int i) {
             const float t = 2.f * static_cast<float>(i) / static_cast<float>(count) - 1;
             const float x = coach ? half * std::sin(t * std::numbers::pi_v<float> * 0.5f) : half * t;
             const float z = coach ? spring + 70 * std::cos(t * std::numbers::pi_v<float> * 0.5f)
-                                  : spring + 176 * (1 - 0.66f * std::abs(t) - 0.34f * t * t);
+                                  : spring + (court ? 192 : 176) * (1 - 0.66f * std::abs(t) - 0.34f * t * t);
             return glm::round(Vec3(x, 0, z));
         };
         const auto material = coach ? "#room-oak" : "#room-vault";
@@ -846,6 +848,22 @@ struct Interior {
                 const auto y = std::clamp(std::round(j * length / bays), width, length - width);
                 rib(a + y * kNorth, b + y * kNorth, kNorth * width, coach ? 10.f : 18.f,
                     coach ? "#room-beam" : "#room-stone");
+                if (court && j < bays) {
+                    // Paired diagonal ribs from the four springers to the centre boss.
+                    const float end = std::min(length - width, std::round((j + 1) * length / bays));
+                    for (bool returning : {false, true}) {
+                        const auto along = [&](Vec3 p) {
+                            const float t = .5f + (returning ? -p.x : p.x) / (2 * half);
+                            return p + kNorth * std::lerp(y, end, t);
+                        };
+                        rib(along(a), along(b), kNorth * 8.f, 12, "#room-stone");
+                    }
+                    if (i == count / 2) {
+                        const Vec3 centre(0, std::round((y + end) * .5f), spring + 192);
+                        timber(centre - Vec3(25, 19, 32), centre + Vec3(25, 19, -1), "#room-vault");
+                        timber(centre - Vec3(15, 12, 40), centre + Vec3(15, 12, -32), "#room-stone");
+                    }
+                }
             }
         }
     }
@@ -981,11 +999,12 @@ struct Interior {
         timber({x - 17, y - 117, 264}, {x + 17, y + 117, 280});
     }
 
-    void rose(float y) {
-        // Radial stained glass above the sanctuary. Fit a single image
+    void rose(float y, bool entrance = false) {
+        // Radial stained glass above the sanctuary or the court doors. Fit a single image
         // across the fan; every stone in the surround is a separate face.
         constexpr int count = 32;
-        const Vec3 c(0, y - 2, 350);
+        const auto normal = entrance ? kNorth : -kNorth;
+        const Vec3 c = Vec3(0, y, entrance ? 390.f : 350.f) + normal * 2.f;
         const auto radial = [](int i) {
             const auto a = (i % count) * (2 * std::numbers::pi_v<float> / count);
             return Vec3(std::cos(a), 0, std::sin(a));
@@ -993,7 +1012,7 @@ struct Interior {
         const auto trim = data::BlvFace::kUntouchable;
         for (int i = 0; i < count; ++i) {
             const Vec3 a = radial(i), b = radial(i + 1);
-            const auto id = polygon("#room-rose", std::array{c, c + a * 78.f, c + b * 78.f}, -kNorth, trim);
+            const auto id = polygon("#room-rose", std::array{c, c + a * 78.f, c + b * 78.f}, normal, trim);
             auto& face = map.faces[id];
             for (std::size_t v = 0; v < face.vertices.size(); ++v) {
                 const auto p = map.vertices[face.vertices[v]];
@@ -1001,11 +1020,11 @@ struct Interior {
                 face.textureV[v] = static_cast<i16>(std::lround(128 - (p.z - deck - c.z) * (128.f / 78)));
             }
             const auto ring = [&](float inner, float outer, float d, std::string_view mat) {
-                const Vec3 offset = c - d * kNorth;
+                const Vec3 offset = c + d * normal;
                 polygon(mat,
                         std::array{offset + inner * a, offset + outer * a, offset + outer * b,
                                    offset + inner * b},
-                        -kNorth, trim);
+                        normal, trim);
                 for (float r : {inner, outer})
                     polygon(mat, std::array{c + r * a, c + r * b, offset + r * b, offset + r * a},
                             r == inner ? -a : a, trim);
@@ -1072,20 +1091,11 @@ struct Interior {
         plane(lining(), base + kUp * ((top + dado) * 0.5f), n, width, top - dado);
     }
 
-    void bay(float x, float from, float to, bool glazed) {
+    void window(float x, float y) {
         const float sign = x > 0 ? 1.f : -1.f;
         const Vec3 n = -sign * kEast;
-        if (!glazed) {
-            wall({x, (from + to) * 0.5f, 0}, n, to - from);
-            return;
-        }
-        const float y = std::round((from + to) * 0.5f);
         constexpr float pane = 72;
-        wall({x, (from + y - pane) * 0.5f, 0}, n, y - pane - from);
-        wall({x, (y + pane + to) * 0.5f, 0}, n, to - y - pane);
-        wall({x, y, 0}, n, 2 * pane, 124);
-        plane(lining(), {x, y, (258 + spring) * 0.5f}, n, 2 * pane, spring - 258);
-        const float reveal = style == RoomStyle::Vault ? 64.f : 0.f;
+        const float reveal = style == RoomStyle::Vault || style == RoomStyle::Court ? 64.f : 0.f;
         if (reveal > 0) {
             plane("#room-stone", {x, y, 191}, n, 2 * pane, 134, data::BlvFace::kInvisible);
             for (float direction : {-1.f, 1.f}) {
@@ -1096,17 +1106,71 @@ struct Interior {
             }
         }
         plane("#room-window", {x + sign * reveal, y, 191}, n, 2 * pane, 134, 0, true);
-        const auto beam = [&](float left, float right, float low, float high, float depth) {
-            const auto back = x - sign;
-            const auto front = x - sign * depth;
+        const auto beam = [&](float left, float right, float low, float high, float depth, float offset = 0) {
+            const auto back = x + sign * (offset - 1);
+            const auto front = x + sign * (offset - depth);
             timber({std::min(back, front), y + left, low}, {std::max(back, front), y + right, high});
         };
         beam(-kSillHalfWidth, kSillHalfWidth, kSill, 125, 16);
         beam(-kSillHalfWidth, kSillHalfWidth, 258, 269, 11);
         for (float offset : {-72.f, 72.f})
             beam(offset - 5, offset + 5, 125, 258, 9);
-        beam(-3, 3, 125, 258, 7);
-        beam(-67, 67, 210, 216, 6);
+        // Keep the Court mullion and transom against their painted and
+        // frosted seals. The outer frame stays on the room side of the reveal.
+        const float inset = style == RoomStyle::Court ? reveal : 0.f;
+        const float reach = inset > 0 ? pane : 67.f;
+        beam(-3, 3, inset > 0 ? 124 : 125, 258, 7, inset);
+        beam(-reach, reach, 210, 216, 6, inset);
+    }
+
+    void bay(float x, float from, float to, float length, bool glazed) {
+        const Vec3 n = x > 0 ? -kEast : kEast;
+        if (!glazed) {
+            wall({x, (from + to) * 0.5f, 0}, n, to - from);
+            return;
+        }
+        const bool court = style == RoomStyle::Court;
+        // End capitals reach 62 units into the first and last bays. Keep
+        // one unit of daylight between each capital and the upper sill.
+        constexpr float margin = 62 + kSillHalfWidth + 1;
+        const float middle = std::round((from + to) * .5f);
+        const float y = court ? std::clamp(middle, margin, length - margin) : middle;
+        constexpr float pane = 72;
+        wall({x, (from + y - pane) * 0.5f, 0}, n, y - pane - from);
+        wall({x, (y + pane + to) * 0.5f, 0}, n, to - y - pane);
+        wall({x, y, 0}, n, 2 * pane, 124);
+        const float head = court ? 414.f : 258.f;
+        plane(lining(), {x, y, (head + spring) * 0.5f}, n, 2 * pane, spring - head);
+        window(x, y);
+        if (court) {
+            // Use full-size lights in both tiers. The stained glass,
+            // mullions, weather and their highlights stay in register.
+            plane("#room-stone", {x, y, 269}, n, 2 * pane, 22);
+            deck += 156;
+            window(x, y);
+            deck -= 156;
+        }
+    }
+
+    void springer(float side, float half, float from, float length) {
+        // A stepped base, engaged shafts and the abacus bearing the
+        // transverse and diagonal ribs. Tuck the end supports inside the wall.
+        const float y = std::clamp(from, 36.f, length - 36.f);
+        const auto course = [&](float offset, float span, float inward, float low, float high,
+                                std::string_view material) {
+            const float x = side * (half - inward * .5f);
+            timber({x - inward * .5f, y + offset - span, low}, {x + inward * .5f, y + offset + span, high},
+                   material);
+        };
+        course(0, 36, 32, 0, 25, "#room-vault");
+        course(0, 33, 29, 25, 35, "#room-stone");
+        course(0, 28, 26, 35, 44, "#room-vault");
+        for (float i : {-1.f, 1.f})
+            course(i * 17, 7, 14, 44, spring - 44, "#room-vault");
+        course(0, 10, 22, 44, spring - 44, "#room-stone");
+        course(0, 26, 25, spring - 44, spring - 35, "#room-vault");
+        course(0, 31, 30, spring - 35, spring - 19, "#room-stone");
+        course(0, 36, 35, spring - 19, spring, "#room-vault");
     }
 
     // Use the same unobstructed counter target behind each surround.
@@ -1164,17 +1228,60 @@ struct Interior {
         }
     }
 
+    void audience(BuildingRoom& room, float half, float length) {
+        // The steward stands in front of the dais. Keep the whole recess
+        // open from floor to crown, with no shop fittings behind the actor.
+        constexpr float jamb = 192, height = 384, depth = 256;
+        for (float side : {-1.f, 1.f}) {
+            wall({side * (half + jamb) * .5f, length, 0}, -kNorth, half - jamb);
+            plane(lining(), {side * jamb, length + depth * .5f, height * .5f}, -kEast * side, depth, height);
+        }
+        plane(lining(), {0, length, (height + spring) * .5f}, -kNorth, 2 * jamb, spring - height);
+        plane("#room-flags", {0, length + depth * .5f, 0}, kUp, 2 * jamb, depth);
+        plane("#room-vault", {0, length + depth * .5f, height}, -kUp, 2 * jamb, depth);
+        plane("#room-vault", {0, length + depth, height * .5f}, -kNorth, 2 * jamb, height);
+        // A rope marks the limit of the public floor. Only the centre at
+        // eye height starts a conversation. The rest blocks movement too.
+        constexpr auto solid = data::BlvFace::kInvisible;
+        constexpr float opening = 112, target = 222;
+        const float line = length - 17;
+        for (float s : {-1.f, 1.f})
+            plane(lining(), {s * (opening + jamb) * .5f, line, height * .5f}, -kNorth, jamb - opening, height,
+                  solid);
+        plane(lining(), {0, line, (target + height) * .5f}, -kNorth, 2 * opening, height - target, solid);
+        room.serviceFace = plane(lining(), {0, line, target * .5f}, -kNorth, 2 * opening, target,
+                                 solid | data::BlvFace::kClickable);
+        light(0, length - 90, 280, 470);
+    }
+
     void ends(BuildingRoom& room, float half, float length, bool host) {
+        const bool court = style == RoomStyle::Court;
         for (float sign : {-1.f, 1.f}) {
             wall({sign * (half + 80) * 0.5f, 0, 0}, kNorth, half - 80);
             const float x = sign * 88;
             timber({x - 9, 1, 0}, {x + 9, 15, 250});
+            if (court) {
+                const float post = sign * 112;
+                timber({post - 14, 1, 0}, {post + 14, 26, 250}, "#room-vault");
+                for (float z : {0.f, 222.f})
+                    timber({post - 19, 1, z}, {post + 19, 32, z + 28}, "#room-stone");
+            }
         }
         room.exitFace = plane("#room-door", {0, 0, 125}, kNorth, 160, 250, data::BlvFace::kClickable, true);
         plane(lining(), {0, 0, (250 + spring) * 0.5f}, kNorth, 160, spring - 250);
-        timber({-108, 1, 250}, {108, 16, 271});
+        if (court) {
+            timber({-145, 1, 250}, {145, 34, 273}, "#room-vault");
+            timber({-154, 1, 273}, {154, 39, 284}, "#room-stone");
+            rose(0, true);
+        } else {
+            timber({-108, 1, 250}, {108, 16, 271});
+        }
         if (!host) {
             wall({0, length, 0}, -kNorth, half * 2);
+            return;
+        }
+        if (style == RoomStyle::Court) {
+            audience(room, half, length);
             return;
         }
         for (float sign : {-1.f, 1.f}) {
@@ -1207,8 +1314,10 @@ RoomStyle roomStyle(const BuildingDoor& door, std::string_view type) {
         return RoomStyle::Vault;
     if (type == "Tavern" || type == "Stables" || type == "Boats")
         return RoomStyle::Timber;
-    if (door.tower || type == "Tower" || type == "Lighthouse" || type == "Keep" || type == "Throne" ||
-        type == "Castle" || type == "Castle Entrance" || type == "Castle Dun Ent")
+    if (type == "Throne")
+        return RoomStyle::Court;
+    if (door.tower || type == "Tower" || type == "Lighthouse" || type == "Keep" || type == "Castle" ||
+        type == "Castle Entrance" || type == "Castle Dun Ent")
         return RoomStyle::Tower;
     return RoomStyle::Timber;
 }
@@ -1229,16 +1338,17 @@ BuildingRoom buildingRoom(const BuildingDoor& door, bool host, RoomStyle style) 
     const bool tower = style == RoomStyle::Tower;
     const bool vault = style == RoomStyle::Vault;
     const bool coach = style == RoomStyle::Wagon;
-    const float spring = coach ? 282.f : vault ? 304.f : tower ? 332.f : kCeiling;
+    const bool court = style == RoomStyle::Court;
+    const float spring = coach ? 282.f : vault ? 304.f : tower ? 332.f : court ? 464.f : kCeiling;
     const float cut = tower ? 148.f : 0.f;
-    const float width = half + (vault ? 64.f : 0.f);
-    const float height = vault ? 480.f : tower ? 448.f : kCeiling;
-    const bool upper = !coach && half >= 448 && length >= 1024;
+    const float width = half + (vault || court ? 64.f : 0.f);
+    const float height = vault ? 480.f : tower ? 448.f : court ? 656.f : kCeiling;
+    const bool upper = !coach && !court && half >= 448 && length >= 1024;
     const float storey = upper ? 352.f : 0.f;
     map.sectors[1].bounds = {static_cast<i16>(-width),
                              static_cast<i16>(width),
                              0,
-                             static_cast<i16>(length + (service ? 136 : 0)),
+                             static_cast<i16>(length + (service ? (court ? 256 : 136) : 0)),
                              0,
                              static_cast<i16>(height + storey)};
     Interior make{map, style, door.seed, upper ? 352.f : spring};
@@ -1254,10 +1364,15 @@ BuildingRoom buildingRoom(const BuildingDoor& door, bool host, RoomStyle style) 
         if (tower)
             make.tower(half, length, cut, top);
         else {
-            if (!upstairs)
+            if (court) {
+                make.plane("#room-court", {0, length * .5f, 0}, kUp, 256, length);
+                for (float side : {-1.f, 1.f})
+                    make.plane("#room-flags", {side * (half + 128) * .5f, length * .5f, 0}, kUp, half - 128,
+                               length);
+            } else if (!upstairs)
                 make.plane("#room-floor", {0, length * 0.5f, 0}, kUp, half * 2, length);
             if (top) {
-                if (vault || coach)
+                if (vault || court || coach)
                     make.arch(half, length, bays);
                 else
                     make.plane("#room-ceiling", {0, length * 0.5f, kCeiling}, -kUp, half * 2, length);
@@ -1278,14 +1393,18 @@ BuildingRoom buildingRoom(const BuildingDoor& door, bool host, RoomStyle style) 
             const float to = cut + std::round(run * static_cast<float>(i + 1) / static_cast<float>(bays));
             for (float sign : {-1.f, 1.f}) {
                 const bool stairSide = !top && sign > 0;
-                bool window = vault || (upstairs && tower) ||
+                bool window = vault || court || (upstairs && tower) ||
                               (i + (door.seed & 1U) + (sign > 0 ? 1 : 0) + level) % 2 == 0;
                 if (stairSide && stairCoversSill(std::round((from + to) * 0.5f)))
                     window = false;
                 if (upstairs && style == RoomStyle::Timber && sign < 0)
                     window = std::abs(2 * i + 1 - bays) <= 1; // face the guest room doorway
-                make.bay(sign * half, from, to, window);
-                if (i > 0) {
+                make.bay(sign * half, from, to, length, window);
+                if (court) {
+                    make.springer(sign, half, from, length);
+                    if (i + 1 == bays)
+                        make.springer(sign, half, to, length);
+                } else if (i > 0) {
                     const float x = sign * (half - 8);
                     // No crossbeam spans the stairwell. Continue these
                     // posts to the upper wall or the underside of the deck.

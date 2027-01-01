@@ -4,6 +4,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace {
@@ -168,6 +169,49 @@ TEST_CASE("Facade: gravel keeps the road exit on only the painted side of a junc
     const auto onVerge = road.at(road.width() - 1, road.height() / 2);
     CHECK(onPath.r > onVerge.r + 35);
     CHECK(onPath.g > onVerge.g + 35);
+}
+
+TEST_CASE("Facade: lime follows the depth and spacing of the timber around each panel") {
+    ArchitectureArt art;
+    art.street = core::Image(128, 128);
+    art.detail = core::Image(128, 128);
+    std::ranges::fill(art.detail.pixels(), core::Rgba8{80, 60, 40, 255});
+    for (u32 y = 0; y < 128; ++y)
+        for (u32 x = 0; x < 128; ++x)
+            art.street.at(x, y) = y >= 64  ? core::Rgba8{200, 200, 200, 255}
+                                  : x < 64 ? core::Rgba8{160, 40, 20, 255}
+                                           : core::Rgba8{32, 64, 96, 255};
+    const auto make = [&](StreetFinish finish, u32 width) {
+        core::Image base(width, 256);
+        std::ranges::fill(base.pixels(), core::Rgba8{112, 72, 56, 255});
+        return streetMap(finish, base, art);
+    };
+    const auto plain = make(StreetFinish::Plaster, 128);
+    const auto wide = make(StreetFinish::Plaster, 256);
+    const auto framed = make(StreetFinish::Timber, 128);
+    const auto window = make(StreetFinish::Window, 128);
+    REQUIRE(plain.width() == 256);
+    REQUIRE(wide.width() == 512);
+    REQUIRE(framed.height() == 512);
+    REQUIRE(window.height() == 512);
+    // Six map units from the nearest post, independent of the bay width.
+    const int edge = plain.at(25, 373).r;
+    CHECK(std::abs(edge - wide.at(38, 373).r) <= 3);
+    CHECK(edge + 14 < plain.at(128, 373).r);
+
+    // Upper and lower cheeks are recessed only next to a real brace.
+    for (u32 y : {154u, 199u})
+        CHECK(framed.at(128, y).r + 25 < plain.at(128, y).r);
+    CHECK(framed.at(128, 176).r == 71);
+    CHECK(std::abs(framed.at(128, 270).r - plain.at(128, 270).r) < 5);
+    // The stone sill projects farther than the timber rail. Preserve
+    // the original glazing and keep the metal channel opaque on lime.
+    CHECK(window.at(128, 349).r + 6 < plain.at(128, 349).r);
+    CHECK(window.at(128, 349).r + 12 < window.at(128, 378).r);
+    CHECK(window.at(80, 160).b == 96);
+    const auto finish = streetSurfaceMap(StreetFinish::Window, window);
+    CHECK(finish.at(80, 160).a > 210);
+    CHECK(finish.at(128, 349).a == 1);
 }
 
 TEST_CASE("Facade: only glass transmits room light and coverage survives mip generation") {

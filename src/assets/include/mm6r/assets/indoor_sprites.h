@@ -53,6 +53,7 @@ struct SpritePlacement {
     // A model of the art pack stands for it (07): its picture is not drawn,
     // nor its shadow, but still pointed at.
     bool modelled = false;
+    bool courtier = false; // reception dress, independent of the standing group and face
     double speechSeconds = 0;
     float speaking = 0;
     float skyExposure = -1; // only for residents able to react to the weather

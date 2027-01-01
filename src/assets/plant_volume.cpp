@@ -175,24 +175,28 @@ struct PlantMesh {
         const auto n = glm::normalize(glm::cross(axial, tangent) * 0.54f + kUp * 0.86f + axial * 0.49f);
         const auto normal = [&](float w, float t) { return n + tangent * (0.54f * w) + axial * (t * 0.43f); };
         if (distant) {
-            const auto a = vertex(base - tangent * width * 0.7f, normal(-1, 0), Foliage, 0, 0);
-            const auto b = vertex(base + tangent * width * 0.7f, normal(1, 0), Foliage, 1, 0);
-            const auto c = vertex(base + reach + tangent * width, normal(1, 1), Foliage, 1, 1);
-            const auto d = vertex(base + reach - tangent * width, normal(-1, 1), Foliage, 0, 1);
+            // A wider pair of edges fills in for the missing neighbours.
+            // Keep the exact midrib position of the full spray.
+            const auto edge = base - kUp * width * 0.20f;
+            const auto a = vertex(edge - tangent * width * 0.86f, normal(-1, 0), Foliage, 0, 0);
+            const auto b = vertex(edge + tangent * width * 0.86f, normal(1, 0), Foliage, 1, 0);
+            const auto c = vertex(edge + reach + tangent * width * 1.12f, normal(1, 1), Foliage, 1, 1);
+            const auto d = vertex(edge + reach - tangent * width * 1.12f, normal(-1, 1), Foliage, 0, 1);
             const auto m =
                 vertex(base + reach * 0.5f + kUp * width * 0.41f, normal(0, 0.5f), Foliage, 0.5f, 0.5f);
             mesh.indices.insert(mesh.indices.end(), {a, b, m, b, c, m, c, d, m, d, a, m});
             return;
         }
-        for (int ring = 0; ring <= 2; ++ring) {
-            const float t = 0.5f * ring;
-            const Vec3 centre = base + reach * t + kUp * (width * 0.41f * std::sin(t * 3.14159265f));
+        // Spend the four triangles of the old solid tip on a second bend
+        // beyond the rib. The cutout and its light now continue to the end.
+        for (const float t : {0.0f, 0.5f, 0.75f, 1.0f}) {
+            const Vec3 centre = base + reach * t + kUp * (width * 1.64f * t * (1 - t));
+            const float span = width * (0.69f + t * (0.55f - 0.32f * t));
             for (int j = -1; j <= 1; ++j) {
                 const float w = static_cast<float>(j);
-                const Vec3 at =
-                    centre + tangent * width * w * (0.69f + 0.38f * t) - kUp * width * (0.29f * w * w);
+                const Vec3 at = centre + tangent * span * w - kUp * width * (0.29f * w * w);
                 const auto id = vertex(at, normal(w, t), Foliage, (w + 1) * 0.5f, t);
-                if (ring && j > -1) {
+                if (t > 0 && j > -1) {
                     quad(id - 4, id - 3, id, id - 1);
                 }
             }
@@ -216,6 +220,11 @@ struct PlantMesh {
             }
             return;
         }
+        struct Shoot {
+            Vec3 reach;
+            float width, twist;
+        };
+        Shoot leader{};
         for (int i = 0; i < 19; ++i) {
             const float fraction = static_cast<float>(i) / 19;
             const float rise = -0.63f + 1.62f * fraction;
@@ -229,16 +238,20 @@ struct PlantMesh {
             const auto twist = (random() - 0.5f) * 2.55f;
             const float size = radius.x * (0.12f + 0.18f * random());
             const float tilt = random() - 0.44f;
-            if (distant && i % 2 == 0)
+            const auto reach = shoot + (dir + kUp * tilt) * (size * 0.42f);
+            if (distant) {
+                // Keep the outermost shoot of the low quartet and of each of seven pairs.
+                // The top shoot keeps its own slot, so the two highest can both survive.
+                if (i == 0 || (i >= 4 && i % 2 == 0) || glm::dot(reach - leader.reach, outward + kUp) > 0)
+                    leader = {reach, spread, twist};
+                if (i >= 3 && (i % 2 == 1 || i == 18))
+                    spray(centre, leader.reach, leader.width, leader.twist);
                 continue;
-            spray(centre, shoot, distant ? spread * 1.23f : spread, twist);
-            if (distant)
-                continue;
+            }
+            spray(centre, reach, spread, twist);
             if (i % 3 == 0)
-                branch(centre, centre + shoot * 0.5f + kUp * spread * 0.41f, 0.023f * radius.x,
+                branch(centre, centre + reach * 0.5f + kUp * spread * 0.41f, 0.023f * radius.x,
                        0.012f * radius.x, Bark, 4);
-            const auto petiole = centre + shoot * 0.88f + kUp * (spread * 0.41f * 0.24f);
-            blade(petiole, (dir + kUp * tilt) * size, size * 0.48f, Leaf);
         }
     }
 

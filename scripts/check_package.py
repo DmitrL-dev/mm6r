@@ -8,7 +8,7 @@ Fails when a file in the zip
     are GitHub's runners, whose user is "runneradmin" or "runner").
 
 For a Windows or macOS player package, also check the complete scene sound bank.
-A macOS bundle must carry its own rules, visit labels and stories.
+A macOS bundle must carry its rules, visit labels, stories, face atlases and bedrock texture.
 
 Usage: python scripts/check_package.py <package.zip>
 """
@@ -46,22 +46,29 @@ def check_entry(name: str, data: bytes) -> list[str]:
 def check_archive(package: zipfile.ZipFile) -> list[str]:
     # Only apply the bank requirement to a recognised player package.
     names = Counter(package.namelist())
-    mac = "mm6r.app/Contents/Resources/"
-    roots = [root for program, root in (
-        ("mm6r.exe", "mm6r/"),
-        ("mm6r.app/Contents/MacOS/mm6r", mac),
-    ) if program in names or root + "rules/mm6.json" in names]
+    mac_roots = set()
+    for name in names:
+        bundle, _, member = name.partition("/")
+        if bundle.casefold().endswith(".app") and member in (
+            "Contents/MacOS/mm6r", "Contents/Resources/rules/mm6.json"
+        ):
+            mac_roots.add(bundle + "/Contents/Resources/")
+    roots = sorted(mac_roots)
+    if "mm6r.exe" in names or "mm6r/rules/mm6.json" in names:
+        roots.append("mm6r/")
     folders = tuple(root.casefold() + "ui/sounds/" for root in roots)
     missing = {root + sound for root in roots for sound in SCENE_SOUNDS}
     problems: list[str] = []
-    if mac in roots:
-        from package_macos import WORLD_RESOURCES
+    for mac in sorted(mac_roots):
+        from package_macos import BEDROCK, FACE_ATLASES, WORLD_RESOURCES
 
-        required = {"rules/mm6.json", "ui/visits.json"}
+        # Two ZIP names may refer to the same file on a case-insensitive Mac volume.
+        folded = Counter(entry.filename.casefold() for entry in package.infolist())
+        required = {"rules/mm6.json", "ui/visits.json", BEDROCK, *FACE_ATLASES}
         required.update(path for path in WORLD_RESOURCES if path.startswith("ui/stories/"))
         for path in sorted(required):
             name = mac + path
-            if names[name] != 1:
+            if names[name] != 1 or folded[name.casefold()] != 1:
                 problems.append(f"{name}: missing or duplicate macOS resource")
                 continue
             info = package.getinfo(name)

@@ -19,11 +19,14 @@ from package import OWN_FOLDERS, ROOT, SCENE_SOUNDS, valid_sound, version
 # A build run from the source tree can use these files even when they have
 # never been added to Git. The bundle would then silently lose whole visits
 # or fall back to plain materials or silence. Keep this independent of ls-files.
+BEDROCK = "ui/images/bedrock.png"
+FACE_ATLASES = {"ui/images/resident_faces.png", "ui/images/resident_faces_extra.png"}
 WORLD_RESOURCES = {
     "ui/images/architecture.png",
+    BEDROCK,
     "ui/images/quarry.png",
     "ui/images/resident_fabrics.png",
-    "ui/images/resident_faces.png",
+    *FACE_ATLASES,
     "ui/images/street.png",
     "ui/models/creatures.json",
     *SCENE_SOUNDS,

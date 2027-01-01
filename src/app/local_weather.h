@@ -59,7 +59,7 @@ private:
     float m_damp = 0, m_exposure = 1, m_target = 1;
     double m_seconds = 0, m_next = 0;
     assets::SkyConditions m_sample;
-    double m_roomSeconds = 0;
+    double m_streetSeconds = 0, m_roomSeconds = 0;
     Vec3 m_last{0};
     struct Shelter {
         Vec3 at{0};

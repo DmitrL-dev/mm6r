@@ -187,6 +187,8 @@ core::Image streetMap(StreetFinish finish, const core::Image& base, const Archit
         return repeat(image, col * 0.5f + marginX + std::clamp(u, 0.0f, 1.0f) * (0.5f - 2 * marginX),
                       row * 0.5f + marginY + std::clamp(v, 0.0f, 1.0f) * (0.5f - 2 * marginY));
     };
+    const float width = static_cast<float>(base.width()), height = static_cast<float>(base.height());
+    const float braceScale = 1.f / std::hypot(.53f / width, 1.f / height);
     const auto panel = [&](float u, float v) -> Vec3 {
         const float side = std::min(u, 1 - u);
         if (finish == Slate) {
@@ -246,15 +248,37 @@ core::Image streetMap(StreetFinish finish, const core::Image& base, const Archit
         if (finish == Window && side > kWindowLeft && v > kWindowTop && v < kWindowTop + kWindowHeight)
             return sample(art.street, 1, 0, (u - kWindowLeft) / kWindowWidth,
                           (v - kWindowTop) / kWindowHeight);
-        const bool rail = v < 0.069f || v > 0.826f || std::abs(v - 0.637f) < 0.019f;
-        const bool brace = finish == Timber && std::abs(v - (0.61f - 0.53f * u)) < 0.041f;
+        const float railGap = std::abs(v - .637f) - .019f;
+        const float braceGap = std::abs(v - (.61f - .53f * u)) - .041f;
+        const bool rail = v < .069f || v > .826f || railGap < 0;
+        const bool brace = finish == Timber && braceGap < 0;
         if (rail || side < 0.052f || brace) {
             const float t = rail ? v : (brace ? v + u * 0.53f : side);
             return sample(art.detail, 1, 0, rail ? u : v, 0.177f + t * 0.64f) * 0.89f;
         }
-        const auto lime = sample(art.street, 1, 1, u, v);
-        const float gap = std::min({side - 0.052f, v - 0.069f, std::abs(v - 0.637f) - 0.019f, 0.826f - v});
-        return lime * (0.58f + 0.29f * std::clamp(gap * 23, 0.0f, 1.0f)) * Vec3(0.98f, 1.0f, 1.03f);
+        // The lime swatch is square even on a tall bay. Mix two rotated
+        // samples at wall scale, folding at the edges of its own quadrant.
+        const float x = u * width, y = v * height;
+        const auto fold = [](float t) { return std::abs(t - 2 * std::floor((t + 1) * .5f)); };
+        const auto coarse = sample(art.street, 1, 1, fold((.8f * x - .6f * y) / 168 + .11f),
+                                   fold((.6f * x + .8f * y) / 168 + .26f));
+        const auto fine = sample(art.street, 1, 1, fold((.8f * x + .6f * y) / 102 + .47f),
+                                 fold((.8f * y - .6f * x) / 102 + .38f));
+
+        // Diffuse occlusion by a projecting edge. Match frameTimber's
+        // perpendicular distances and depths. Leave sun shadows to the mesh.
+        const auto contact = [](float gap, float depth) {
+            const float t = gap / depth;
+            return 1.f - t / std::sqrt(1.f + t * t);
+        };
+        const bool below = v > .637f;
+        const float depth = finish == Window && below ? 16.f : 9.f;
+        float shade = .25f * contact((side - .052f) * width, 10.5f) +
+                      .31f * contact((v - .069f) * height, 15.5f) + .22f * contact((.826f - v) * height, 11) +
+                      (below ? .27f : .21f) * contact(railGap * height, depth);
+        if (finish == Timber)
+            shade += .25f * contact(braceGap * braceScale, 8);
+        return (coarse + fine) * (.45f * (1.f - std::min(.43f, shade))) * Vec3(.98f, 1.f, 1.03f);
     };
     for (u32 y = 0; y < out.height(); ++y) {
         for (u32 x = 0; x < out.width(); ++x) {

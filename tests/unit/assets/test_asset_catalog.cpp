@@ -331,6 +331,28 @@ TEST_CASE("AssetCatalog gives every mip level of a texture") {
     CHECK(catalog.value().textureLevels("missing").empty());
 }
 
+TEST_CASE("AssetCatalog: a patch and an art pack can replace a tile without changing its size") {
+    const TempDir dir;
+    writeGame(dir);
+    dir.write(
+        "Data/00 patch.bitmaps.lod",
+        LodBuilder("MMVI", "Patch").directory("bitmaps").entry("cobble", image("cobble", 2, 2, 3)).build());
+    auto catalog = AssetCatalog::open(dir.path());
+    REQUIRE(catalog.ok());
+    const auto patched = catalog.value().worldTexture("cobble");
+    REQUIRE_FALSE(patched.levels.empty());
+    CHECK_FALSE(patched.original);
+    const auto grass = catalog.value().worldTexture("bark");
+    REQUIRE(grass.original);
+    dir.write("art/manifest.json", R"({"entries":{"tex/bark":{"albedo":"copy.png"}}})");
+    dir.write("art/copy.png", mm6r::core::encodePng(grass.levels.front()));
+    catalog.value().setArtPacks(mm6r::assets::Resolver::open(dir.path() / "art"));
+    const auto copy = catalog.value().worldTexture("bark");
+    REQUIRE_FALSE(copy.levels.empty());
+    CHECK(copy.levels.front().pixels() == grass.levels.front().pixels());
+    CHECK_FALSE(copy.original);
+}
+
 TEST_CASE("AssetCatalog: HD changes the pixels but keeps the map scale and the shore mask") {
     const TempDir dir;
     writeGame(dir);

@@ -260,12 +260,74 @@ TEST_CASE("Building: service types and the mobile post office select the matchin
         CHECK(roomStyle(door, type) == RoomStyle::Timber);
     for (auto type : {"Temple", "Temple Ent", "Cathedral", "Crypt", "Chapel"})
         CHECK(roomStyle(door, type) == RoomStyle::Vault);
-    for (auto type : {"Tower", "Keep", "Castle Entrance", "Throne", "Lighthouse"})
+    for (auto type : {"Tower", "Keep", "Castle Entrance", "Lighthouse"})
         CHECK(roomStyle(door, type) == RoomStyle::Tower);
+    CHECK(roomStyle(door, "Throne") == RoomStyle::Court);
+    door.tower = true;
+    CHECK(roomStyle(door, "Throne") == RoomStyle::Court);
+    door.tower = false;
     CHECK(roomStyle(door, "Wagon") == RoomStyle::Wagon);
     door.model = std::numeric_limits<std::size_t>::max();
     CHECK(roomStyle(door, "Temple") == RoomStyle::Wagon);
     CHECK(roomStyle(door, "General Store") == RoomStyle::Wagon);
+}
+
+TEST_CASE("Building: a court has an open double-height nave and a recessed audience chamber") {
+    // The smallest and largest halls, the broadest one and an odd bay length.
+    for (auto size : {Vec2(640, 736), Vec2(896, 768), Vec2(1536, 1088), Vec2(1024, 1280), Vec2(1536, 1664),
+                      Vec2(704, 737), Vec2(704, 832), Vec2(1024, 801)}) {
+        CAPTURE(size.x);
+        CAPTURE(size.y);
+        BuildingDoor door;
+        door.size = size;
+        const auto room = buildingRoom(door, true, RoomStyle::Court);
+        const auto& map = room.map.geometry;
+        const auto vertices = data::startingVertexPositions(map, &room.map.state);
+        const auto collider = Collider::indoor(map, vertices, {}, {});
+        const auto d = size.y;
+        REQUIRE(room.serviceFace > 0);
+        REQUIRE(room.exitFace > 0);
+        CHECK(map.sectors[1].bounds.maxY == d + 256);
+        CHECK(map.sectors[1].bounds.maxZ == 656);
+        CHECK(pickBuildingRoom(room, {0, d - 155, 161}, {0, 1, 0}, 182) == room.serviceFace);
+        CHECK(pickBuildingRoom(room, room.spawn + Vec3(0, 0, 160), {0, -1, 0}, 180) == room.exitFace);
+        CHECK_FALSE(pickBuildingRoom(room, {180, d - 155, 161}, {0, 1, 0}, 182));
+        CHECK_FALSE(pickBuildingRoom(room, {0, d - 155, 320}, {0, 1, 0}, 182));
+        // The visible hall ends at the roped threshold, even during a jump.
+        for (float x : {-156.f, 0.f, 156.f}) {
+            CHECK_FALSE(collider.clear({x, d - 100, 135}, {x, d + 60, 135}));
+            CHECK_FALSE(collider.clear({x, d - 100, 295}, {x, d + 60, 295}));
+        }
+        for (float x : {-174.f, -128.f, -76.f, 0.f, 77.f, 128.f, 174.f})
+            for (float y = 80; y < d - 82; y += 76) {
+                const Vec3 feet(x, y, 1);
+                REQUIRE(collider.floorUnder(feet, 33) == 0);
+                REQUIRE(collider.pushOut(feet, 37, 192, 32) == feet);
+                REQUIRE(collider.ceilingAbove(feet, 1).value_or(0) >= 452);
+            }
+        CHECK(collider.floorUnder({0, d + 62, 1}, 33) == 0);
+        int lower = 0, upper = 0;
+        for (const auto& f : map.faces) {
+            if (f.texture == "#room-window") {
+                const auto& b = f.bounds;
+                CHECK(b.maxY - b.minY == 144);
+                CHECK(b.maxZ - b.minZ == 134);
+                // Ten more units beyond the glass on either end for the sill.
+                CHECK(b.minY - 10 > 62);
+                CHECK(b.maxY + 10 < d - 62);
+                lower += b.minZ == 124;
+                upper += b.minZ == 280;
+            }
+            if (!f.invisible() && f.bounds.minY >= d && f.bounds.minX <= 0 && f.bounds.maxX >= 0 &&
+                f.bounds.minZ < 191 && f.bounds.maxZ > 0)
+                CHECK(f.bounds.minY == d + 256);
+        }
+        CHECK(lower >= 4);
+        CHECK(lower == upper);
+        const auto empty = buildingRoom(door, false, RoomStyle::Court);
+        CHECK(empty.serviceFace == 0);
+        CHECK(empty.map.geometry.sectors[1].bounds.maxY == d);
+    }
 }
 
 TEST_CASE("Building: the walls distinguish towers, a tapering plan and a rotated rectangular home") {
@@ -365,7 +427,8 @@ TEST_CASE("Building: indoor map has a walkable route, a lit ceiling and two pick
 }
 
 TEST_CASE("Building: vaulted, octagonal and coach interiors have a clear central route") {
-    for (auto style : {RoomStyle::Timber, RoomStyle::Vault, RoomStyle::Tower, RoomStyle::Wagon}) {
+    for (auto style :
+         {RoomStyle::Timber, RoomStyle::Vault, RoomStyle::Tower, RoomStyle::Wagon, RoomStyle::Court}) {
         BuildingDoor door;
         door.size = style == RoomStyle::Wagon ? Vec2(384, 544) : Vec2(1024, 1024);
         const auto room = buildingRoom(door, true, style);
@@ -375,7 +438,7 @@ TEST_CASE("Building: vaulted, octagonal and coach interiors have a clear central
         const auto half = door.size.x / 2;
         const auto size = door.size.y;
         CHECK(map.sectors[1].bounds.maxX >= half);
-        CHECK(map.sectors[1].bounds.maxY == size + 136);
+        CHECK(map.sectors[1].bounds.maxY == size + (style == RoomStyle::Court ? 256 : 136));
         const auto& box = map.sectors[1].bounds;
         CHECK(std::ranges::all_of(map.vertices, [&](const data::BlvVertex& v) {
             return v.x >= box.minX && v.x <= box.maxX && v.y >= box.minY && v.y <= box.maxY &&

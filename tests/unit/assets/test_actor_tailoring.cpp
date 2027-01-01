@@ -63,8 +63,7 @@ TEST_CASE("Actor: the neck narrows above the collar and turns with the underside
             float root = 0, throat = 0, jaw = 0, follow = 0;
             for (std::size_t i = 0; i < actor.skin.size(); ++i) {
                 const auto b = actor.skin[i];
-                const auto uv = actor.surface.uvs[i] * 512.f;
-                if (b.first != Spine || b.second != Head || uv.x >= 24 || uv.y >= 64)
+                if (b.first != Spine || b.second != Head || b.material != ActorMaterial::Skin)
                     continue;
                 const auto p = actor.surface.positions[i] / actor.rig.height;
                 if (std::abs(p.z - .818f) < .002f)
@@ -97,8 +96,7 @@ TEST_CASE("Actor: the gorget folds back to the throat across the top of the meta
             const auto p = actor.surface.positions[i] / actor.rig.height;
             if (std::abs(p.y) > .0001f || p.x < 0 || std::abs(p.z - .822f) > .001f)
                 continue;
-            const auto uv = actor.surface.uvs[i] * 512.f;
-            if (uv.x < 24 && uv.y < 64)
+            if (b.material == ActorMaterial::Skin)
                 throat = p.x;
             else {
                 inside = std::min(inside, p.x);
@@ -327,6 +325,29 @@ TEST_CASE("Actor: fingers curl in place without changing the open hand or its na
                 CHECK(tip(previous, i).z > tip(open, i).z + .035f);
                 CHECK(tip(previous, i).z < -.024f);
             }
+            // Compare the distal skin rings with the actual palm and thumb.
+            // The spacing between samples exceeds the remaining skin clearance.
+            const auto elbow = left ? LeftElbow : RightElbow;
+            for (u32 i = 0; i < 4; ++i) {
+                CAPTURE(i);
+                float palmGap = rig.height, thumbGap = rig.height;
+                const auto* digit = previous.positions.data() + i * digitCount;
+                for (std::size_t j = 0; j < actor.skin.size(); ++j) {
+                    const auto& b = actor.skin[j];
+                    if (b.first != elbow || b.second != hand || b.blend < 1)
+                        continue;
+                    for (u32 p = 0; p < 4 * 13; ++p)
+                        palmGap = std::min(palmGap, glm::distance(digit[p], actor.surface.positions[j]));
+                }
+                CHECK(palmGap < .002f * rig.height);
+                if (i < 2)
+                    continue;
+                const auto* thumb = previous.positions.data() + 4 * digitCount;
+                for (u32 t = 0; t < 8 * 13; ++t)
+                    for (u32 p = 0; p < skinCount; ++p)
+                        thumbGap = std::min(thumbGap, glm::distance(thumb[t], digit[p]));
+                CHECK(thumbGap < .0015f * rig.height);
+            }
             // The thumb crosses towards the middle finger, outside the curled index.
             CHECK(tip(previous, 4).x < tip(open, 4).x - .013f);
             CHECK((left ? 1.f : -1.f) * (tip(previous, 4).y - tip(previous, 3).y) < -.007f);
@@ -376,7 +397,7 @@ TEST_CASE("Actor: each palm and finger samples skin across its width and along i
                     CHECK(yMax - yMin >= 48);
                     CHECK(warm - cool > .06f);
                     if (palm) {
-                        CHECK(xMin > 24); // neck
+                        CHECK(xMin > 24); // palm swatch
                         CHECK(xMax < 54); // nails
                     }
                 }

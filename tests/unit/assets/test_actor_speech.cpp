@@ -377,10 +377,17 @@ TEST_CASE("Gestures: the two fists stay apart and only the left palm turns up on
         CHECK(wrist.z < .80f);
         CHECK(palm(closed, hand).z < -.80f);
         CHECK(side * palm(closed, hand).y < 0);
-        CHECK((chest * closed[hand] * Vec4(0, 0, -1, 0)).x > .85f);
+        const auto elbow = hand == LeftHand ? LeftElbow : RightElbow;
+        const auto bend = chest * closed[elbow] * Vec4(rig.pivots[elbow], 1) / rig.height;
+        const auto fist = Vec3(chest * closed[hand] * Vec4(0, 0, -1, 0));
+        CHECK(fist.x > .85f);
+        CHECK(glm::dot(glm::normalize(Vec3(wrist - bend)), fist) > .90f);
     }
     CHECK(std::abs(palm(offer(.35, true), LeftHand).z) < .3f);
     CHECK(palm(offer(.58, true), LeftHand).z > .80f);
+    auto palms = speaking;
+    offerPalms(palms, rig, .58);
+    CHECK(offer(.58, true)[LeftHand] == palms[LeftHand]);
     for (bool reveal : {false, true}) {
         for (double t : {.05, .15, .26, .35, .45, .58}) {
             CAPTURE(reveal);
@@ -825,8 +832,7 @@ TEST_CASE("Residents: the neck widens into the clavicles beneath clothes and arm
             float neck = 0, collar = 0;
             for (std::size_t i = 0; i < actor.skin.size(); ++i) {
                 const auto b = actor.skin[i];
-                const auto uv = actor.surface.uvs[i] * 512.f;
-                if (b.first != Spine || b.second != Head || uv.y >= 64 || uv.x >= 64)
+                if (b.first != Spine || b.second != Head || b.material != ActorMaterial::Skin)
                     continue;
                 const auto p = actor.surface.positions[i] / actor.rig.height;
                 if (std::abs(p.z - .847f) < .002f)
@@ -838,6 +844,35 @@ TEST_CASE("Residents: the neck widens into the clavicles beneath clothes and arm
             CHECK(neck < .038f);
             CHECK(collar > neck + .006f);
         }
+    }
+}
+
+TEST_CASE("Residents: the neck has its own high resolution atlas panel above the hem") {
+    for (auto body : {Body::Human, Body::Skirt}) {
+        const auto actor = speaker(body, 2);
+        const auto& mesh = actor.surface;
+        REQUIRE(mesh.picture.width() == 512);
+        REQUIRE(mesh.picture.height() == 512);
+        Vec2 lo(512), hi(0);
+        std::size_t count = 0;
+        for (std::size_t i = 0; i < actor.skin.size(); ++i) {
+            const auto& b = actor.skin[i];
+            const auto uv = mesh.uvs[i] * 512.f;
+            if (uv.x < 16 || uv.x >= 164 || uv.y < 288 || uv.y >= 384)
+                continue;
+            if (b.first != Spine || b.second != Head || b.material != ActorMaterial::Skin || b.metalness > 0)
+                FAIL("Another material reached the neck panel");
+            lo = glm::min(lo, uv);
+            hi = glm::max(hi, uv);
+            ++count;
+        }
+        REQUIRE(count > 1400);
+        CHECK(hi.x - lo.x >= 136);
+        CHECK(hi.y - lo.y >= 86);
+        CHECK(lo.x >= 19);
+        CHECK(lo.y >= 291);
+        CHECK(hi.x < 161);
+        CHECK(hi.y < 381);
     }
 }
 
@@ -860,16 +895,13 @@ TEST_CASE("Residents: the throat curves into the jaw and shares its shade withou
                 const auto p = mesh.positions[i] / actor.rig.height;
                 if (b.second == Head && p.z < .8472f && uv.x > 490 && uv.y > 164)
                     rim = colour(uv);
-                if (uv.y >= 64 || uv.x >= 64)
-                    continue;
-                if (b.first == LeftHand || b.first == RightHand) {
-                    if (uv.x < 25)
-                        FAIL("Hand entered the throat swatch");
-                }
-                if (b.first != Spine || b.second != Head)
+                if ((b.second == LeftHand || b.second == RightHand) && uv.x >= 16 && uv.x < 164 &&
+                    uv.y >= 288 && uv.y < 384)
+                    FAIL("Hand entered the throat swatch");
+                if (b.first != Spine || b.second != Head || b.material != ActorMaterial::Skin)
                     continue;
                 ++count;
-                if (uv.x >= 23 || uv.x < 1 || uv.y < 2 || uv.y > 62)
+                if (uv.x < 19 || uv.x >= 161 || uv.y < 291 || uv.y >= 381)
                     FAIL("Neck crossed its texture margin");
                 if (std::abs(p.y) > .0001f || p.x < 0)
                     continue;

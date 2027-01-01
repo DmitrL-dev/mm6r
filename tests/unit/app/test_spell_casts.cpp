@@ -14,6 +14,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <format>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <numbers>
@@ -28,6 +30,7 @@
 
 #include "../../../src/app/local_weather.h"
 #include "support/data_path.h"
+#include "support/temp_dir.h"
 
 namespace mm6r::app {
 
@@ -602,6 +605,7 @@ struct InGameCheck {
         game->finishSaves();
     }
     void quickLoad() { game->quickLoad(); }
+    void autosave() { game->autosave(InGame::SavePicture::Black); }
     // Whether the loading screen is up, and the map's view there yet.
     bool loadingShown() const { return game->m_loading != nullptr; }
     bool viewShown() const { return game->m_view != nullptr; }
@@ -1228,8 +1232,8 @@ TEST_CASE("game: the quick save writes into the save the game was loaded from or
     const auto renderer = mm6r::render::Renderer::createWithoutWindow({640, 480});
     REQUIRE(renderer.ok());
     const auto& r = rules.value();
-    const auto saves = std::filesystem::temp_directory_path() / "mm6r-quick-save-test";
-    std::filesystem::remove_all(saves);
+    const mm6r::test::TempDir profile;
+    const auto saves = profile.path() / "Saves";
     std::filesystem::create_directories(saves);
     const auto first = saves / "save000.mm6";
     const auto second = saves / "save001.mm6";
@@ -1266,12 +1270,85 @@ TEST_CASE("game: the quick save writes into the save the game was loaded from or
         CHECK(written(second) == before + std::chrono::minutes(1));
         check.quickLoad();
         CHECK(check.game->takeLoad() == first);
+        // The autosave first comes from the installation. Its next write
+        // goes to VirtualStore, where F9 must find it just as Load does.
+        const auto base = saves / "AutoSave.MM6";
+        const auto overlay = profile.path() / "VirtualStore";
+        const auto shadow = overlay / "AutoSave.MM6";
+        REQUIRE(std::filesystem::copy_file(first, base));
+        const auto bytes = [](const std::filesystem::path& file) {
+            std::ifstream in(file, std::ios::binary);
+            return std::string{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        };
+        const auto original = bytes(base);
+        REQUIRE_FALSE(original.empty());
+        REQUIRE(original.size() == std::filesystem::file_size(base));
+        check.game->setSaves({.written = overlay, .under = saves}, true);
+        check.game->setPlayedFrom(base);
+        check.quickLoad();
+        CHECK(check.game->takeLoad() == base);
+        // A directory at the target forces the final rename to fail, even as root.
+        REQUIRE(std::filesystem::create_directories(shadow));
+        check.autosave();
+        REQUIRE(std::filesystem::is_directory(shadow));
+        CHECK_FALSE(std::filesystem::exists(overlay / "AutoSave.MM6.tmp"));
+        CHECK(std::ranges::equal(bytes(base), original));
+        check.quickLoad();
+        REQUIRE(check.game->takeLoad() == base);
+        REQUIRE(std::filesystem::remove(shadow));
+        check.autosave();
+        REQUIRE(std::filesystem::is_regular_file(shadow));
+        CHECK(std::ranges::equal(bytes(base), original));
+        check.quickLoad();
+        CHECK(check.game->takeLoad() == shadow);
+        // An autosave must never redirect a manual slot.
+        check.game->setPlayedFrom(first);
+        check.autosave();
+        check.quickLoad();
+        CHECK(check.game->takeLoad() == first);
+        // A failed Save As must not make F9 load another party's old slot.
+        const auto chosen = overlay / "save001.mm6";
+        REQUIRE(std::filesystem::copy_file(second, chosen));
+        const auto blocked = overlay / "save001.mm6.tmp";
+        REQUIRE(std::filesystem::create_directories(blocked / "busy"));
+        check.saveInto(chosen, "different");
+        check.quickLoad();
+        CHECK(check.game->takeLoad() == first);
+        CHECK(std::ranges::equal(bytes(chosen), bytes(second)));
+        REQUIRE(std::filesystem::remove(blocked / "busy"));
+        REQUIRE(std::filesystem::remove(blocked));
+        check.saveInto(chosen, "different");
+        check.quickLoad();
+        CHECK(check.game->takeLoad() == chosen);
+        // An explicit save from a different installation stays the one played.
+        const auto distinct = [&](const std::filesystem::path& file) {
+            REQUIRE(std::filesystem::copy_file(second, file));
+            const auto loaded = mm6r::game::openSave(file);
+            REQUIRE(loaded.ok());
+            REQUIRE(loaded.value().file == file);
+            check.game->setPlayedFrom(loaded.value().file);
+            check.autosave();
+            check.quickLoad();
+            CHECK(check.game->takeLoad() == file);
+            CHECK(std::ranges::equal(bytes(file), bytes(second)));
+        };
+        distinct(profile.path() / "AutoSave.MM6");
+        // On a case-sensitive volume a second spelling can be a separate save.
+        const auto lower = saves / "AutoSave.mm6";
+        if (!std::filesystem::exists(lower)) {
+            distinct(lower);
+        } else {
+            REQUIRE(std::filesystem::equivalent(lower, base));
+            const auto loaded = mm6r::game::openSave(lower);
+            REQUIRE(loaded.ok());
+            CHECK(loaded.value().file == lower);
+        }
         // Loaded from the autosave: none of its own, the Save window opens.
-        check.game->setPlayedFrom(saves / "AutoSave.MM6");
+        check.game->setPlayedFrom(shadow);
         check.quickSave();
         CHECK(check.saveOpen());
+        CHECK(std::ranges::equal(bytes(base), original));
     }
-    std::filesystem::remove_all(saves);
 }
 
 TEST_CASE("game: a shower cast at a monster far off rains on it, its stones high over it not lost for the "
@@ -1364,6 +1441,9 @@ TEST_CASE("game: a save loaded from the Load window loads behind the loading scr
                               {.game = &save.value(), .at = save.value().placement(), .behindLoading = true});
     REQUIRE(game.ok());
     InGameCheck check{.rules = r, .game = std::move(game).value(), .met = {}};
+    // Match the application's Load path, where a new game would autosave.
+    check.game->setSaves({.written = saves, .under = std::nullopt}, true);
+    check.game->setPlayedFrom(file);
     // Not shown at once: the loading screen first, then the map a share a
     // frame behind it.
     CHECK_FALSE(check.viewShown());
@@ -1380,7 +1460,10 @@ TEST_CASE("game: a save loaded from the Load window loads behind the loading scr
     CHECK_FALSE(check.loadingShown());
     CHECK(glm::length(check.world().party().position - where) < 1.0f);
     // No autosave of a new game made, nor anything else, in the saves.
+    check.game->finishSaves();
     CHECK_FALSE(std::filesystem::exists(saves / "AutoSave.MM6"));
+    check.quickLoad();
+    CHECK(check.game->takeLoad() == file);
     maps.value().setSaved(nullptr);
     std::filesystem::remove_all(saves);
 }
@@ -1410,6 +1493,34 @@ TEST_CASE("game: Sound preview stays silent at zero and replaces a rapid click" 
     InGameCheck check{.rules = r, .game = std::move(game).value(), .met = {}};
     check.game->setSounds(&bank.value(), mixer.get(), r.sounds);
     check.checkSoundPreview(*mixer);
+}
+
+TEST_CASE("game: held global shortcuts act once during party creation" *
+          doctest::skip(!mm6r::test::hasData())) {
+    const auto dir = *mm6r::test::dataPath();
+    const auto rules = mm6r::rules::loadRuleset(std::filesystem::path(MM6R_RULES_DIR), "mm6");
+    REQUIRE(rules.ok());
+    auto catalog = mm6r::assets::AssetCatalog::open(dir);
+    REQUIRE(catalog.ok());
+    catalog.value().setOwnImages(std::filesystem::path(MM6R_UI_DIR) / "images");
+    const auto maps = mm6r::game::LodMapSource::open(dir);
+    REQUIRE(maps.ok());
+    const auto renderer = mm6r::render::Renderer::createWithoutWindow({640, 480});
+    REQUIRE(renderer.ok());
+    const auto& r = rules.value();
+    auto game = InGame::start(catalog.value(), maps.value(), r, r.newGame, InGame::Opening::Create);
+    REQUIRE(game.ok());
+    using mm6r::platform::Event;
+    using mm6r::platform::Key;
+    for (bool repeat : {false, true}) {
+        CAPTURE(repeat);
+        for (auto key : {Key::F11, Key::F12, Key::F6}) {
+            REQUIRE(game.value()->handleEvent({.type = Event::Type::KeyDown, .key = key, .repeat = repeat}));
+        }
+        CHECK(game.value()->takeFullscreen() == !repeat);
+        CHECK(game.value()->takeFrameRate() == !repeat);
+        CHECK(game.value()->takeSpot().has_value() == !repeat);
+    }
 }
 
 TEST_CASE("game: the menu silences moving doors until play resumes" * doctest::skip(!mm6r::test::hasData())) {

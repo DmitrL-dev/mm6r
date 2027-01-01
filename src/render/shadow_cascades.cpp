@@ -1,5 +1,6 @@
 #include "mm6r/render/shadow_cascades.h"
 
+#include <glm/common.hpp>
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/ext/matrix_transform.hpp>
 #include <glm/geometric.hpp>
@@ -20,6 +21,16 @@ float inset(const ShadowCascade& square, const glm::vec4& light) {
 }
 
 } // namespace
+
+float shadowStrength(float directionZ, Vec3 direct, bool modern) {
+    constexpr float kFaint = 0.01f;
+    const float light = glm::dot(direct, Vec3(1.0f));
+    if (!modern)
+        return directionZ > 0.05f && light > kFaint ? 1.f : 0.f;
+    // During the change of light at twilight the key can fade even while
+    // its source is well above the horizon.
+    return glm::smoothstep(0.015f, 0.06f, directionZ) * glm::smoothstep(kFaint, 0.04f, light);
+}
 
 bool ShadowCascade::intersects(Vec3 at, float radius) const {
     return inset(*this, view * glm::vec4(at, 1.0f)) >= -(radius + texel);

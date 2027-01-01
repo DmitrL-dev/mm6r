@@ -223,9 +223,13 @@ void offerHands(BonePalette& pose, const Rig& rig, double seconds, Offer offer, 
         const float turn = offer == Offer::Palms ? 1.f : (left ? reveal : 0.f);
         const auto twist = glm::angleAxis(side * glm::mix(-.72f, .86f, turn), axis);
         place(elbow, arm, yaw(-side * .37f) * pitch(-1.90f) * twist, smooth(.02f, .44f, t));
-        // The fingers point down local Z. Roll through thumb-up so the
-        // back of the fist faces up and slightly out before the reveal.
-        const auto wrist = yaw(-side * .17f) * pitch(glm::mix(-1.38f, -1.10f, turn));
+        // Keep the knuckles in line with the raised forearm, leading
+        // slightly with the left fist. Ease back into the open palm
+        // trajectory before the feather appears.
+        const float lift = offer == Offer::Palms ? 0.f : (left ? .58f : .50f);
+        const float relax = left && offer == Offer::RevealLeft ? smooth(.12f, .40f, age) : 0.f;
+        const float bend = glm::mix(-1.38f, -1.10f, turn) - lift * (1 - relax);
+        const auto wrist = yaw(-side * .17f) * pitch(bend);
         place(hand, elbow, wrist * yaw(side * glm::mix(-1.15f, 1.66f, turn)), smooth(.04f, .48f, t));
     }
 }

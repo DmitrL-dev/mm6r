@@ -690,7 +690,7 @@ TEST_CASE("Interiors: eleven pieces of evidence change in place without moving t
     check("last_post.ledger", "ledger", {"", "ink"});
     check("last_post.barrel", "barrel", {"", "tapped"});
     check("last_post.glass", "scope", {"", "focused", "signal", "reserve"});
-    check("thaw.pilot", "lantern", {"", "border", "forger"});
+    check("thaw.pilot", "lantern", {"", "frost_hook", "border", "forger"});
     check("thaw.lock", "ice", {"", "notch", "lock", "end_south"});
     check("thaw.kiln", "lantern", {"", "splice", "kiln", "end_north"});
     check("thaw.echo", "lantern", {"", "beat", "echo"});
@@ -742,6 +742,62 @@ TEST_CASE("Interiors: the ice in the lock keeper's cup leaves the copper body vi
         // The table ends at 97. Only the ice at the mouth carries frost.
         CHECK(std::ranges::any_of(vertices, [](auto p) { return p.vMin == -2 && p.z > 132; }));
         CHECK_FALSE(std::ranges::any_of(vertices, [](auto p) { return p.vMin == -2 && p.z < 105; }));
+    }
+}
+
+TEST_CASE("Interiors: both inspection angles see the frost hook on the wagon post") {
+    for (u32 seed : {0u, 1u}) {
+        CAPTURE(seed);
+        FurnishingRoom room{{384, 544}, seed, "Boats", "lantern", "warm", true, InteriorStyle::Wagon};
+        const auto aim = furnishingClue(room);
+        REQUIRE(aim);
+        const float side = aim->x > 0 ? 1.f : -1.f;
+        for (const auto phase : {"", "frost_hook", "border"}) {
+            CAPTURE(phase);
+            room.phase = phase;
+            WorldMesh mesh;
+            (void)addFurnishings(mesh, room);
+            REQUIRE(mesh.batches.size() == 1);
+            const auto& batch = mesh.batches.front();
+            // The post spans y=260..284 with its leading face at |x|=177.
+            // Its ice must stay on the wood, clear of the lamp and its ring.
+            bool stem = false, trail = false;
+            for (const auto& p : batch.vertices) {
+                if (p.vMin != -2 || side * p.x < 174)
+                    continue;
+                if (side * p.x < 176.5f || side * p.x >= 177 || std::abs(p.y - 272) >= 12)
+                    FAIL("Frost detached from the post");
+                stem |= p.z > 147;
+                trail |= p.z < 109;
+            }
+            const bool moved = room.phase == "frost_hook";
+            CHECK(stem == moved);
+            CHECK(trail == moved);
+            if (!moved)
+                continue;
+
+            // The first triangle on the ray from the inspection camera to
+            // the upper stroke must be ice on the post, not part of the lamp.
+            const Vec3 eye{0, aim->y - 78, aim->z + 60};
+            const Vec3 delta = Vec3(side * 177, 272 - 1.5f * side, 144) - eye;
+            const auto ray = glm::normalize(delta);
+            const auto corner = [&](std::size_t i) {
+                const auto& p = batch.vertices.at(batch.indices[i]);
+                return Vec3(p.x, p.y, p.z);
+            };
+            float closest = glm::length(delta);
+            bool visible = false;
+            for (std::size_t i = 0; i < batch.indices.size(); i += 3) {
+                const std::array face{corner(i), corner(i + 1), corner(i + 2)};
+                const auto normal = glm::cross(face[1] - face[0], face[2] - face[0]);
+                if (auto hit = game::rayPolygon(face, normal, eye, ray, closest)) {
+                    closest = *hit;
+                    const auto& p = batch.vertices[batch.indices[i]];
+                    visible = p.vMin == -2 && side * p.x > 176.5f;
+                }
+            }
+            CHECK(visible);
+        }
     }
 }
 
@@ -946,6 +1002,7 @@ TEST_CASE("Interiors: upper rooms leave the approach, stairs and landing unobstr
                     return inset + r <= 216 && y - r >= 158 && y + r <= size.y - 158;
                 case InteriorStyle::Vault:
                     return inset + r <= 84 && y >= r && y + r <= size.y;
+                case InteriorStyle::Court:
                 case InteriorStyle::Wagon:
                     return false;
                 }
@@ -962,5 +1019,152 @@ TEST_CASE("Interiors: upper rooms leave the approach, stairs and landing unobstr
             checkTriangles(batch);
         }
     }
+}
+
+TEST_CASE("Interiors: the audience chamber frames the keeper and leaves the whole approach open") {
+    for (const auto size : {Vec2(640, 736), Vec2(896, 1024), Vec2(1536, 1664)}) {
+        const float half = size.x * .5f, depth = size.y;
+        for (u32 seed : {0u, 15u}) {
+            CAPTURE(size.x);
+            CAPTURE(seed);
+            FurnishingRoom room{size, seed, "Throne", {}, "warm", true, InteriorStyle::Court};
+            WorldMesh mesh;
+            const auto stands = addFurnishings(mesh, room);
+            CHECK(stands == furnishingObstacles(room));
+            REQUIRE(stands.size() == 2);
+            for (const auto& o : stands) {
+                CHECK(std::abs(o.base.x) - o.radius >= 218);
+                CHECK(std::abs(o.base.x) + o.radius < half);
+                CHECK(o.base.z == 0);
+                CHECK(o.base.y + o.radius < depth);
+            }
+            REQUIRE(mesh.batches.size() == 1);
+            const auto& batch = mesh.batches.front();
+            CHECK(batch.texture == kFurnishingsTexture);
+            REQUIRE(batch.sectors.size() == 1);
+            CHECK(batch.sectors[0].sector == 1);
+            CHECK(batch.sectors[0].indexCount == batch.indices.size());
+            REQUIRE(batch.indices.size() % 3 == 0);
+            CHECK(batch.indices.size() <= 3 * 6000);
+            checkTriangles(batch);
+            const auto& v = batch.vertices;
+            const auto threshold = [&](const WorldVertex& p) {
+                const float x = std::abs(p.x), y = std::abs(p.y - (depth - 15));
+                if (std::abs(x - 102) <= 7 && y <= 7 && p.z <= 74)
+                    return true;
+                const float t = x / 100;
+                return x <= 100 && y <= 2 && std::abs(p.z - (48 + 14 * t * t)) <= 2;
+            };
+            for (const auto& p : v) {
+                if (!(p.sector == 1 && p.u >= 0 && p.u <= 1 && p.v >= 0 && p.v <= 1 && p.vMin >= 0 &&
+                      std::abs(glm::length(Vec3(p.nx, p.ny, p.nz)) - 1) < .001f && std::abs(p.x) <= half &&
+                      p.y >= depth - 137 && p.y <= depth + 256 && p.z >= 0 && p.z <= 464))
+                    FAIL("Invalid court vertex " << p.x << ", " << p.y << ", " << p.z);
+                if (p.y > depth && (std::abs(p.x) > 192 || p.z > 384))
+                    FAIL("Court furnishing crosses the recess");
+                if (p.y < depth - 16 && std::abs(p.x) < 218 && !threshold(p))
+                    FAIL("Court furnishing crosses the approach");
+            }
+            // Test triangle extents too. A counter slab could span the entire
+            // keeper space without putting a single vertex inside it.
+            u32 ropeTriangles = 0;
+            for (u32 i = 0; i < batch.indices.size(); i += 3) {
+                const auto& a = v[batch.indices[i]];
+                const auto& b = v[batch.indices[i + 1]];
+                const auto& c = v[batch.indices[i + 2]];
+                if (threshold(a) && threshold(b) && threshold(c)) {
+                    CHECK(std::max({a.x, b.x, c.x}) - std::min({a.x, b.x, c.x}) <= 20.01f);
+                    ++ropeTriangles;
+                    continue;
+                }
+                const auto low = std::min({a.z, b.z, c.z}), nearY = std::min({a.y, b.y, c.y});
+                if (std::min({a.x, b.x, c.x}) < 98 && std::max({a.x, b.x, c.x}) > -98 &&
+                    nearY < depth + 121 && low < 232)
+                    FAIL("Court furniture obscures the keeper or marker");
+                if (nearY < depth + 136 && std::max({a.y, b.y, c.y}) > depth + 96 && low < 222 &&
+                    std::max({a.z, b.z, c.z}) > 100)
+                    FAIL("Shop shelf or stock in the audience chamber");
+            }
+            CHECK(ropeTriangles <= 400);
+            CHECK(std::ranges::any_of(v, [&](auto p) { return p.x == 0 && p.y == depth - 17 && p.z == 48; }));
+            for (float s : {-1.f, 1.f}) {
+                CHECK(std::ranges::any_of(
+                    v, [&](auto p) { return p.x == s * 102 && p.y == depth - 15 && p.z == 74; }));
+            }
+            CHECK(std::ranges::any_of(
+                v, [&](auto p) { return std::abs(p.x) < 36 && p.y < depth && p.z > 400; }));
+            CHECK(std::ranges::any_of(v, [&](auto p) {
+                return std::abs(p.x) < 12 && p.y > depth + 158 && p.y < depth + 224 && p.z > 275;
+            }));
+            CHECK(std::ranges::any_of(
+                v, [&](auto p) { return std::abs(p.x) > 122 && p.y > depth + 224 && p.z > 290; }));
+            const auto fires = furnishingFires(room);
+            REQUIRE(fires.size() == 4);
+            for (const auto& fire : fires) {
+                CHECK(fire.height <= 20);
+                CHECK(std::abs(fire.base.x) > 98);
+                CHECK(std::ranges::any_of(
+                    v, [&](auto p) { return glm::distance(fire.base, Vec3(p.x, p.y, p.z)) < 1.2f; }));
+            }
+            for (auto state : {"dark", "lost", "frost"}) {
+                room.state = state;
+                CHECK(furnishingFires(room).empty());
+            }
+            room.state = "warm";
+            room.host = false;
+            WorldMesh vacant;
+            CHECK(addFurnishings(vacant, room) == stands);
+            CHECK(furnishingFires(room).size() == 2);
+            CHECK(std::ranges::all_of(vacant.batches.at(0).vertices, [&](auto p) { return p.y <= depth; }));
+        }
+    }
+}
+
+TEST_CASE("Interiors: court heraldry varies independently of shop stock and story hints") {
+    FurnishingRoom room{{896, 1024}, 0, "Throne", {}, "warm", true, InteriorStyle::Court};
+    const auto build = [&] {
+        WorldMesh mesh;
+        (void)addFurnishings(mesh, room);
+        return std::move(mesh.batches.at(0));
+    };
+    const auto original = build();
+    room.seed = 1;
+    const auto dyed = build();
+    CHECK(dyed.indices == original.indices);
+    CHECK_FALSE(std::ranges::equal(original.vertices, dyed.vertices,
+                                   [](auto a, auto b) { return a.u == b.u && a.v == b.v; }));
+    room.seed = 2;
+    CHECK(build().indices.size() != original.indices.size());
+    // The two entries to 158 identify the same court. Test the rendered
+    // tincture and rays on the shield independently of all other furniture.
+    const auto heraldry = [&](u32 seed) {
+        room.seed = seed;
+        const auto batch = build();
+        const auto& vertices = batch.vertices;
+        const auto cloth = std::ranges::find_if(
+            vertices, [&](auto p) { return p.x == 0 && p.y == room.size.y - 13 && p.z == 393; });
+        REQUIRE(cloth != vertices.end());
+        const auto rays = std::ranges::count_if(
+            vertices, [&](auto p) { return p.x == 0 && p.y < room.size.y - 13 && p.z == 393; });
+        CHECK((rays == 8 || rays == 12 || rays == 16));
+        CHECK(static_cast<int>(cloth->v * 4) == 2);
+        return std::pair{static_cast<int>(cloth->u * 4), static_cast<int>(rays)};
+    };
+    const auto firstEntrance = heraldry(3276774182u);
+    std::set<std::pair<int, int>> devices;
+    for (u32 seed : {896919350u, 1262798494u, 3276774182u, 2164608070u, 1960197366u, 2833093062u}) {
+        const auto arms = heraldry(seed);
+        CHECK(devices.insert(arms).second);
+        if (seed == 3276774182u)
+            CHECK(arms == firstEntrance);
+    }
+    room.seed = 0;
+    room.specimen = "neighbours.storm";
+    CHECK_FALSE(counterFocus(room));
+    CHECK_FALSE(jarDripPoint(room));
+    CHECK(build().indices == original.indices);
+    room.prop = "lantern";
+    CHECK_FALSE(furnishingClue(room));
+    CHECK(build().indices == original.indices);
 }
 } // namespace
