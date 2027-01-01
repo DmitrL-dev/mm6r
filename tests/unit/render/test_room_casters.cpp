@@ -5,8 +5,6 @@
 #include "mm6r/render/room_light.h"
 
 #include <doctest/doctest.h>
-#include <glm/common.hpp>
-#include <glm/geometric.hpp>
 
 #include <algorithm>
 #include <array>
@@ -63,14 +61,35 @@ bool before(const Corners& a, const Corners& b) {
     return false;
 }
 
-// The triangles of a run, in an order of their own.
+// How many triangles two lists have in common before the first that differs in
+// any bit.
+std::size_t matching(const std::vector<Corners>& a, const std::vector<Corners>& b) {
+    const std::size_t count = std::min(a.size(), b.size());
+    for (std::size_t i = 0; i < count; ++i) {
+        if (before(a[i], b[i]) || before(b[i], a[i]))
+            return i;
+    }
+    return count;
+}
+
+Vec3 cornerAt(const RoomCasters& room, u32 i) {
+    return room.positions.at(room.indices.at(i));
+}
+
+// The triangles of a run, in the order they have there.
 std::vector<Corners> trianglesOf(const RoomCasters& room, IndexRun run) {
     std::vector<Corners> out;
-    const auto at = [&](u32 i) { return room.positions.at(room.indices.at(i)); };
-    for (u32 i = run.first; i + 2 < run.first + run.count; i += 3)
-        out.push_back(cornersOf(at(i), at(i + 1), at(i + 2)));
-    std::sort(out.begin(), out.end(), before);
+    for (u32 i = 0; i + 2 < run.count; i += 3) {
+        const u32 first = run.first + i;
+        out.push_back(cornersOf(cornerAt(room, first), cornerAt(room, first + 1), cornerAt(room, first + 2)));
+    }
     return out;
+}
+
+// Whether `p` lies in the box of `cell`. What is not a number never does.
+bool holds(const CasterCell& cell, Vec3 p) {
+    return p.x >= cell.low.x && p.x <= cell.high.x && p.y >= cell.low.y && p.y <= cell.high.y &&
+           p.z >= cell.low.z && p.z <= cell.high.z;
 }
 
 // How many triangles of the screen cover the point `p` of its plane (x and z).
@@ -121,6 +140,18 @@ TEST_CASE("roomCasters: a few triangles go to their cells and keep their order t
     CHECK((room.cells[2].high == Vec3(536, 18, 0)));
     CHECK(room.room == IndexRun{.first = 0, .count = 15});
     CHECK(room.iris == IndexRun{});
+
+    // What the large rooms below are measured with notices a single number.
+    const auto merged = trianglesOf(room, room.room);
+    REQUIRE(merged.size() == 5);
+    CHECK(matching(merged, merged) == 5);
+    auto moved = merged;
+    moved[3][8] += 1.0f;
+    CHECK(matching(merged, moved) == 3);
+    CHECK(holds(room.cells[2], {520, 10, 0}));
+    CHECK(holds(room.cells[2], {536, 18, 0}));
+    CHECK_FALSE(holds(room.cells[2], {519, 10, 0}));
+    CHECK_FALSE(holds(room.cells[2], {520, 10, 1}));
 }
 
 TEST_CASE("roomCasters: every triangle of a room is there once, in cells that hold it") {
@@ -150,13 +181,19 @@ TEST_CASE("roomCasters: every triangle of a room is there once, in cells that ho
         std::sort(wanted.begin(), wanted.end(), before);
         MESSAGE("style ", style, ": merging them into one mesh");
         const auto room = render::roomCasters(home.mesh);
-        MESSAGE("style ", style, ": comparing ", room.cells.size(), " cells");
         REQUIRE_FALSE(room.cells.empty());
         const u32 end = room.cells.back().run.first + room.cells.back().run.count;
-        CHECK((trianglesOf(room, {.first = 0, .count = end}) == wanted));
+        MESSAGE("style ", style, ": reading ", end, " indices of ", room.cells.size(), " cells");
+        auto merged = trianglesOf(room, {.first = 0, .count = end});
+        MESSAGE("style ", style, ": sorting ", merged.size(), " merged triangles");
+        std::sort(merged.begin(), merged.end(), before);
+        MESSAGE("style ", style, ": matching them with those of the batches");
+        CHECK(merged.size() == wanted.size());
+        CHECK(matching(merged, wanted) == wanted.size());
         // Each corner is kept once, so the buffer is a fraction of the ordinary one.
         CHECK(2 * room.positions.size() < room.indices.size());
 
+        MESSAGE("style ", style, ": measuring the cells");
         u32 next = 0, most = 0;
         for (const auto& cell : room.cells) {
             CHECK(cell.run.first == next);
@@ -165,14 +202,15 @@ TEST_CASE("roomCasters: every triangle of a room is there once, in cells that ho
             most = std::max(most, cell.run.count);
             next += cell.run.count;
             for (u32 i = cell.run.first; i < next; ++i) {
-                const Vec3 p = room.positions.at(room.indices.at(i));
-                if (glm::clamp(p, cell.low, cell.high) != p)
-                    FAIL("A corner lies outside the box of its cell");
+                const Vec3 p = cornerAt(room, i);
+                if (!holds(cell, p))
+                    FAIL("The corner ", p.x, ", ", p.y, ", ", p.z, " lies outside the box of its cell");
             }
         }
         // Enough of them for a lamp to leave most of the house out.
         CHECK(room.cells.size() > 20);
         CHECK(2 * most < end);
+        MESSAGE("style ", style, ": done");
     }
 }
 
