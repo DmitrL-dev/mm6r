@@ -107,7 +107,7 @@ struct Mask {
                     Head, skin, 24, 5,
                     [&](float u, float v, int) {
                         const float t = s * (2 * u - 1);
-                        const auto p = eyePoint(t, k ? 1 : 0, 1.27f);
+                        const auto p = eyePoint(t, k ? 1.f : 0.f, 1.27f);
                         const float blend = k ? v : 1 - v;
                         const float z = p.z + (k ? 1 : -1) * blend * (8 - 4 * t * t);
                         Vec3 q = glm::mix(p, anchor(p.y, z, -1.2f), blend);

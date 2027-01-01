@@ -413,7 +413,7 @@ void shoulder(Mesh& m, float s) {
     const int layers = 1 + static_cast<int>(m.rank);
     for (int i = 0; i < layers; ++i) {
         const auto centre = c + Vec3(0, s * (12 + 6 * i), -25 + i * 17);
-        const float r = 46 + i * 4;
+        const float r = 46.f + i * 4;
         m.loft(j, m.rank == 1 ? Rust : Iron,
                {{-12, r, r - 4, 0},
                 {-7, r + 3, r, 0},

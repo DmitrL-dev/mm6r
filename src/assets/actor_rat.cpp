@@ -115,8 +115,8 @@ struct Rat {
         const auto step = static_cast<u32>(sides + 1);
         const bool fur = material == Coat || material == Face;
         const float tile = fur ? 256.0f : 100.0f;
-        const float left = fur ? material * 256u : (material - 2) % 5 * 100u;
-        const float top = fur ? 0u : 256u + (material - 2) / 5 * 100u;
+        const float left = static_cast<float>(fur ? material * 256u : (material - 2) % 5 * 100u);
+        const float top = static_cast<float>(fur ? 0u : 256u + (material - 2) / 5 * 100u);
         for (int j = 0; j <= rows; ++j) {
             const float v = static_cast<float>(j) / rows;
             for (int i = 0; i <= sides; ++i) {
@@ -387,9 +387,10 @@ BonePalette animateRat(const Rig& rig, data::MonsterPose pose, double seconds, f
     for (const auto leg : {LeftArm, RightArm, LeftHip, RightHip}) {
         const bool fore = leg == LeftArm || leg == RightArm;
         const auto knee = static_cast<Joint>(leg + 1), foot = static_cast<Joint>(leg + 2);
-        const float s = std::fmod(step + ((leg == LeftArm || leg == RightHip) ? 0 : 0.5f), 1.0f);
-        const float reach = walk ? rig.strideLength() * (0.28f - s + ease(0.56f, 1, s)) : 0;
-        const float lift = walk ? 0.081f * std::sin(kTau * 0.5f * std::max(0.0f, s - 0.56f) / 0.44f) : 0;
+        const float legPhase = std::fmod(step + ((leg == LeftArm || leg == RightHip) ? 0 : 0.5f), 1.0f);
+        const float reach = walk ? rig.strideLength() * (0.28f - legPhase + ease(0.56f, 1, legPhase)) : 0;
+        const float lift =
+            walk ? 0.081f * std::sin(kTau * 0.5f * std::max(0.0f, legPhase - 0.56f) / 0.44f) : 0;
         const float lunge = fore ? attack : 0;
         const Vec3 shift(reach + h * (0.153f * lunge), 0, h * (lift + 0.047f * lunge));
         const auto upper = p[knee] - p[leg], lower = p[foot] - p[knee];

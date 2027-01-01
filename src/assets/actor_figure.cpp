@@ -21,7 +21,7 @@ constexpr u32 kSide = 64;
 constexpr std::array<u32, Count + 1> swatches{0, 64, 88, 112, 128, 128, 128, 320, 448, 480, 512};
 
 Vec2 swatch(Cloth material, float u, float v) {
-    const float width = swatches[material + 1] - swatches[material];
+    const float width = static_cast<float>(swatches[material + 1] - swatches[material]);
     return {(swatches[material] + width * (0.06f + 0.88f * u)) / 512, (0.08f + 0.84f * v) / 8};
 }
 
@@ -253,7 +253,7 @@ void paintHands(core::Image& atlas, Vec3 skin, u32 variant) {
         const float z = 57 - 74 * std::clamp((j - 2.f) / 59, 0.f, 1.f);
         const auto row = profile(kPalm, z);
         for (u32 i = 24; i < 54; ++i) {
-            const float column = std::clamp<float>(i, 25, 52);
+            const float column = std::clamp(static_cast<float>(i), 25.f, 52.f);
             const float c = i < 31 ? std::cos((column - 25) * kTurn / 12) : (column - 41.5f) / 10.5f;
             const float x = row.x + row.depth * c;
             const float front = i < 31 ? 0 : ramp(1, .67f, std::abs(c));
@@ -645,7 +645,7 @@ struct Figure {
             };
             panel(
                 laced ? Leather : Coat, 34, 32,
-                [&](float u, float v) { return edge(front(u, v), v, 0.004f); }, false, laced ? 4 : 2, 2);
+                [&](float u, float v) { return edge(front(u, v), v, 0.004f); }, false, laced ? 4.f : 2.f, 2);
             panel(laced ? Hem : Leather, 5, 32, [&](float u, float v) {
                 return edge(side * (gap(v) + 0.055f) + 0.105f * (u - 0.5f), v,
                             0.005f + 0.002f * std::sin(kTurn * 0.5f * u));

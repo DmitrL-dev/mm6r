@@ -185,7 +185,8 @@ struct Coach {
             // its uninterrupted UVs and outline, including behind the door.
             constexpr std::array columns{0.f, .12f, .25f, .5f, .75f, .88f, 1.f};
             constexpr std::array rows{0.f, .21f, .39f, .57f, .81f, 1.f};
-            constexpr u32 width = columns.size(), bottom = width * (rows.size() - 1);
+            constexpr auto width = static_cast<u32>(columns.size());
+            constexpr auto bottom = width * static_cast<u32>(rows.size() - 1);
             for (u32 j = 0; j < rows.size(); ++j) {
                 for (u32 i = 0; i < width; ++i) {
                     const auto u = columns[i], v = rows[j];

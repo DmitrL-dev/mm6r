@@ -2,7 +2,7 @@
 // composed from the same stock used by ordinary houses.
 void clueStand(Vec3 clue, float wall) {
     locate(clue.x, clue.y, wall);
-    footprint(116, 72, room.prop == "coat" ? 196 : 96);
+    footprint(116, 72, room.prop == "coat" ? 196.f : 96.f);
     if (mesh)
         evidence();
     if (fires && room.prop == "lantern" && !cold() && room.state != "dark")
@@ -32,7 +32,7 @@ void shelfJoinery(int side) {
     edge(205, 2.7f, 5.5f);
     // The far end bears on the side wall. A knee supports the free end.
     // The wagon has a front upright to retain its load on the road.
-    const float x = 55 * side;
+    const float x = 55.f * side;
     for (float z : {106.f, 157.f}) {
         const float post = y + (wagon ? 3.5f : 32.5f);
         block(wood, {x, post, z + 22.375f}, {3.8f, 5, 44.75f});

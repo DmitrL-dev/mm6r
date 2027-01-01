@@ -1119,7 +1119,7 @@ struct Interior {
         // frosted seals. The outer frame stays on the room side of the reveal.
         const float inset = style == RoomStyle::Court ? reveal : 0.f;
         const float reach = inset > 0 ? pane : 67.f;
-        beam(-3, 3, inset > 0 ? 124 : 125, 258, 7, inset);
+        beam(-3, 3, inset > 0 ? 124.f : 125.f, 258, 7, inset);
         beam(-reach, reach, 210, 216, 6, inset);
     }
 

@@ -357,7 +357,7 @@ void beast(Mesh& m) {
 
 void visage(Mesh& m) {
     const bool serpent = m.species == Gorgon;
-    const float w = m.rank;
+    const float w = static_cast<float>(m.rank);
     const Mask mask{Hide, Maw, Mane, Iris, IrisRim, Fang, .96f, serpent ? .16f : .22f, .87f};
     mask.build(m);
     for (int i = -4; i <= 4; ++i) {
@@ -547,8 +547,8 @@ void sail(Mesh& m, Side b) {
                                     {-256, s * 192 * stretch, 373},
                                     {-124, s * 84, 475}}};
     const auto digit = [&](int i, float v) {
-        const Vec3 bend = {33.f - i * 11, s * (62 - 12 * i), 97.f - 21 * i};
-        return glm::mix(wrist, tips[i], v) + std::sin(pi * v) * bend;
+        const Vec3 fingerBend = {33.f - i * 11, s * (62 - 12 * i), 97.f - 21 * i};
+        return glm::mix(wrist, tips[i], v) + std::sin(pi * v) * fingerBend;
     };
     for (int i = 0; i < 6; ++i) {
         std::array<Vec4, 16> line;
@@ -682,7 +682,7 @@ Vec3 support(Limb b) {
 void queen(Mesh& m) {
     m.oval(Pelvis, Hide, {-74, 0, 339}, {267, 191, 154}, 28);
     for (int i = 0; i < 5; ++i) {
-        const float d = std::abs(i - 2);
+        const float d = static_cast<float>(std::abs(i - 2));
         m.oval(Pelvis, Scutes, {99.f - i * 86, 0, 380.f - 9 * d}, {88, 206 - 27 * d, 142 - 22 * d}, 19);
     }
     m.loft(Spine, Hide,

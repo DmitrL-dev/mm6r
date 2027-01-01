@@ -200,9 +200,9 @@ void coat() {
             p.uMax = std::max(edge, shoulder);
         }
     };
-    const auto front = cursor();
+    const auto coatStart = cursor();
     sheet(Wool, 56, 32, shell);
-    fabric(front, .57f);
+    fabric(coatStart, .57f);
     sheet(Teal, 40, 16, [&](float u, float v) { return shell(1 - u, v) * Vec3(.98f, .96f, 1); });
     sheet(Leather, 56, 2,
           [&](float u, float v) { return shell(u, .54f + .04f * v) * Vec3(1.025f, 1.04f, 1); });
@@ -377,7 +377,7 @@ void signalBell() {
     // A loose peg, its iron socket and three concentric grooves from tapping.
     const Vec3 nail(30, -14, 97);
     for (int i = 0; i < 3; ++i) {
-        const float r = 3 + 2 * i;
+        const float r = 3.f + 2 * i;
         turned(i == 1 ? Oak : Walnut, nail, {{0, r}, {.5f, r + .7f}, {1.2f, r}}, 16);
     }
     rod(Iron, nail, nail + Vec3(1, 0, 4), 1.8f);
@@ -458,14 +458,14 @@ void spyglass() {
     finish(pane, room.phase == "signal" ? Response::Signal : Response::Lens);
     for (float d : {8.f, 16.f, 54.f})
         rod(Brass, p + dir * d, p + dir * (d + 1), d < 20 ? 5.4f : 9.5f, 16);
-    const auto front = glm::normalize(glm::cross(dir, up)), top = glm::cross(front, dir);
+    const auto lensSide = glm::normalize(glm::cross(dir, up)), top = glm::cross(lensSide, dir);
     for (int j = 0; j < 2; ++j) {
         const auto band = p + dir * (33.f + 7.f * j);
         const float radius = 9.3f + .35f * j;
         turned(Brass, band, {{0, radius - 2}, {0, radius}, {5, radius}, {5, radius - 2}}, 22, dir);
         for (int i = -3; i <= 3; ++i) {
             const float angle = .73f + .27f * i + (room.phase.empty() && j == 1 ? .77f : 0.f);
-            const Vec3 at = band + (front * std::cos(angle) + top * std::sin(angle)) * radius;
+            const Vec3 at = band + (lensSide * std::cos(angle) + top * std::sin(angle)) * radius;
             rod(i == 0 ? Wine : Coal, at, at + dir * (i == 0 ? 4.8f : 2.4f), i == 0 ? .62f : .27f, 5);
         }
     }

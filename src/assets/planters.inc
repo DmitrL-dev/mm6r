@@ -91,7 +91,7 @@ void planter(MeshBatch& batch, const Panel& sill) {
         }
         if (x == -9)
             continue;
-        const auto centre = at(hand * (x + 2), 21, x == 8 ? 13 : (x < 0 ? 9 : 6));
+        const auto centre = at(hand * (x + 2), 21, x == 8 ? 13.f : (x < 0 ? 9.f : 6.f));
         const auto front = glm::normalize(out + right * (.017f * x * hand) + kUp * .38f);
         const auto r = glm::normalize(glm::cross(kUp, front)), up = glm::cross(front, r);
         stalk(root, centre, front);

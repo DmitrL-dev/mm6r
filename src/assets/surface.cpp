@@ -1379,8 +1379,8 @@ void watchtower(std::vector<Edge>& edges, std::vector<Spire>& towers, const Buil
         const bool glazed = support.bays != 0;
         const Vec3 lip = kUp * (glazed ? 12.0f : 17.0f);
         const Vec3 bead = kUp * (glazed ? 20.0f : 38.0f);
-        beam(l - lip, r - lip, out, glazed ? 9 : 15, offset[i] + 4, Stone);
-        beam(l - bead, r - bead, out, glazed ? 2 : 5, offset[i] * 0.75f, Iron);
+        beam(l - lip, r - lip, out, glazed ? 9.f : 15.f, offset[i] + 4, Stone);
+        beam(l - bead, r - bead, out, glazed ? 2.f : 5.f, offset[i] * 0.75f, Iron);
         beam(side.eaveL, side.left, glm::normalize(out + kUp), 7, 10, keep ? Copper : Iron);
         // Over glazing the stone corbels sit on the jambs. Do not put a
         // tooth on a partial bay where the painted opening can be off-centre.
@@ -1390,7 +1390,7 @@ void watchtower(std::vector<Edge>& edges, std::vector<Spire>& towers, const Buil
             const auto p = glazed ? support.at(support.width * (static_cast<float>(k) / support.bays - 0.5f),
                                                0, support.height)
                                   : l + (r - l) * ((k + 0.5f) / teeth);
-            beam(p - kUp * 76.0f, p - bead + out * (offset[i] * 0.5f), out, glazed ? 7 : 12, 13, Stone);
+            beam(p - kUp * 76.0f, p - bead + out * (offset[i] * 0.5f), out, glazed ? 7.f : 12.f, 13, Stone);
         }
         if (keep && tall == 8) {
             const auto drop = kUp * (root.z - low - 20);
@@ -1721,7 +1721,7 @@ void mould(Edges& edges, u16 sector, const MeshBatch& source, std::span<const u3
                 continue;
             }
             constexpr float kInset = 9.0f; // clear the opening even at the widest point
-            add(13, len - 24, kInset, 6, outdoors ? 7 : 4, outdoors ? Wood : Stone);
+            add(13, len - 24, kInset, 6, outdoors ? 7.f : 4.f, outdoors ? Wood : Stone);
             add(10, 27, kInset, 8, 9, Stone);
             add(len - 36, len - 18, kInset, 9, 10, Stone);
             add(len - 40, len - 36, kInset, 8, 9, Metal);

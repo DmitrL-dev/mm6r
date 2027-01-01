@@ -265,7 +265,7 @@ void breastplate(Machine& m, float rank) {
     m.plate(Pelvis, Edge, {117, 0, 496}, {7, 31, 9}, {4, 0, 0}, 1.2f);
     m.drum(Spine, Seal, {-11, 0, 589}, kZ, 68, 75, 18);
     for (int i = 0; i < 4; ++i)
-        m.drum(Spine, i == 0 ? Brass : Iron, {-12, 0, 542 + i * 24}, kZ, 82 + i * 4, 9, 18);
+        m.drum(Spine, i == 0 ? Brass : Iron, {-12, 0, 542 + i * 24}, kZ, 82.f + i * 4, 9, 18);
     m.plate(Spine, Iron, {-10, 0, 712}, {103, 122, 110}, {8, 0, 0}, 1.32f);
     m.plate(Spine, Enamel, {14, 0, 748}, {115, 151, 82}, {5, 0, 0}, 1.1f);
     m.plate(Spine, Iron, {1, 0, 810}, {102, 128, 26});
@@ -445,7 +445,7 @@ void heart(Machine& m) {
         m.hose(b.hip, Hose, {-9, s * 187, 322}, {-109, s * 246, 352}, {-102, s * 195, 534},
                {-15, s * 180, 582}, 18, b.arm);
         for (int i = 0; i < 4; ++i) {
-            const float h = 402 + 61 * i;
+            const float h = 402.f + 61 * i;
             m.hose(b.arm, i % 2 ? Copper : Brass, {-92, s * 113, h + 57}, {1, s * 240, h + 40},
                    {132, s * 153, h - 16}, {88, s * 66, h + 12}, 10, Spine);
         }

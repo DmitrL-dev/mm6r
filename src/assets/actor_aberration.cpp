@@ -157,7 +157,7 @@ void rings(Flesh& m, float rank) {
         const float r = (outer ? 386.f : 326.f) + rank * 10;
         const Joint j = b.fin;
         m.pin(j, kCentre);
-        m.ring(j, Bronze, kCentre, kY, kZ, r, outer ? 11 : 8, 72, 1.44f);
+        m.ring(j, Bronze, kCentre, kY, kZ, r, outer ? 11.f : 8.f, 72, 1.44f);
         for (float s : {-1.f, 1.f})
             m.ring(j, Gold, kCentre, kY, kZ, r + s * (outer ? 9 : 6), 3.4f, 72);
         m.ring(j, Filament, kCentre + kX * (outer ? 15.f : 11.f), kY, kZ, r, 3.5f, 72);
@@ -287,7 +287,7 @@ void sentinel(Flesh& m, float rank) {
                16);
         const float crest = rank * 26;
         for (int i = 0; i < int(rank); ++i) {
-            const float y = 94 - 48 * i;
+            const float y = 94.f - 48 * i;
             m.tube(Spine, Hook,
                    {{17, s * y, 746, 30},
                     {19, s * (y + 24), 787, 26},
@@ -303,7 +303,7 @@ void sentinel(Flesh& m, float rank) {
                 {-196, s * 211, 826 + crest, 1}},
                15);
         for (int i = 0; i < 4; ++i) {
-            const float z = 638 - 44 * i;
+            const float z = 638.f - 44 * i;
             const float y = 202 + 18 * std::sin(.9f * i);
             m.tube(Spine, Ridge,
                    {{86, s * (y - 55), z - 19, 13},
@@ -315,7 +315,7 @@ void sentinel(Flesh& m, float rank) {
             m.oval(Spine, Gland, {47, s * (y - 7), z - 12}, {8, 14, 6}, 10);
         }
         for (int i = 0; i < 2 + int(rank); ++i) {
-            const float y = 41 + i * 30;
+            const float y = 41.f + i * 30;
             m.tube(Spine, Ridge,
                    {{-24, s * y, 743, 13},
                     {-73, s * y, 778 - i * 7, 20},
@@ -355,8 +355,8 @@ void sail(Flesh& m, const Side& b, bool rear, float rank) {
         }
         m.path(b.fin, dye, line, 6);
     };
-    vein(0, 0, 0, 1, s > 0 ? 3 : 6, Mantle);
-    vein(1, 1, 0, 1, s > 0 ? 6 : 3, Mantle);
+    vein(0, 0, 0, 1, s > 0 ? 3.f : 6.f, Mantle);
+    vein(1, 1, 0, 1, s > 0 ? 6.f : 3.f, Mantle);
     vein(.5f, .61f, 0, 1, 2.4f, Ridge);
     for (int i = 0; i < 4; ++i) {
         const float v = .08f + i * .18f;
@@ -508,7 +508,7 @@ void parasite(Flesh& m, float rank) {
         sail(m, b, false, rank);
         sail(m, b, true, rank);
         for (int i = 0; i < 4; ++i) {
-            const float x = 94 - 63 * i;
+            const float x = 94.f - 63 * i;
             m.tube(Spine, Ridge,
                    {{x, b.sign * 112, 676, 20},
                     {x - 20, b.sign * 128, 617, 24},

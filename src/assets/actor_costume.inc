@@ -382,7 +382,7 @@ void armour() {
     };
     if (style != Outfit::Barbarian && style != Outfit::Archer) {
         panel(
-            metal, 48, 20, [&](float u, float v) { return cuirass(kTurn * u, v, 0); }, false, mail ? 4 : 1,
+            metal, 48, 20, [&](float u, float v) { return cuirass(kTurn * u, v, 0); }, false, mail ? 4.f : 1.f,
             mail ? 12 : 6, true);
         for (int j = 0; j < (big ? 4 : 2); ++j) {
             panel(

@@ -409,7 +409,7 @@ class Interior {
             block(Wine, p + Vec3(11 * s, 0, 1), {22, 31, 2});
             block(Linen, p + Vec3(10.6f * s, 0, 3), {20, 29, 2.4f});
             for (int j = 0; j < 8; ++j) {
-                const float extent = (j % 3 == 1 ? 9 : 13);
+                const float extent = j % 3 == 1 ? 9.f : 13.f;
                 block(j == 0 ? Wine : Walnut, p + Vec3(10.5f * s, 10 - 2.8f * j, 4.26f),
                       {extent, .49f, .12f});
             }
@@ -452,11 +452,11 @@ class Interior {
                 return Vec3((outer ? 83 : 55) * std::cos(a), depth, 91 + (outer ? 41 : 24) * std::sin(a));
             };
             float a = j * kTurn / 22 + .002f, b = (j + 1) * kTurn / 22 - .002f;
-            const float front = j == 5 ? -43.f : -39.f;
-            const auto p = corner(a, front, false), q = corner(a, front, true);
-            const auto r = corner(b, front, true), s = corner(b, front, false);
+            const float frontY = j == 5 ? -43.f : -39.f;
+            const auto p = corner(a, frontY, false), q = corner(a, frontY, true);
+            const auto r = corner(b, frontY, true), s = corner(b, frontY, false);
             quad(Stone, p, q, r, s);
-            const auto d = Vec3(0, 40.f - front, 0);
+            const auto d = Vec3(0, 40.f - frontY, 0);
             quad(Slate, p, s, s + d, p + d);
             quad(Stone, q, q + d, r + d, r);
             quad(Stone, p, p + d, q + d, q);
@@ -1118,7 +1118,7 @@ class Interior {
                 for (int j = -1; j <= 1; ++j) {
                     const auto q = p + Vec3(0, 3 * j, 6);
                     const auto d = glm::normalize(Vec3(.32f * j, 0, 1));
-                    const float h = 27 - 7 * j * j;
+                    const float h = 27.f - 7 * j * j;
                     rod(Oak, q, q + d * h, 1.1f, 6);
                     turned(Brass, q, {{h - 1, 1.3f}, {h + 3, 2.7f}}, 6, d);
                     turned(j < 0   ? Wine
@@ -1676,7 +1676,7 @@ public:
         if (fires && !cold())
             fires->push_back({point({0, -11, 20}), 52});
         for (float x : {-61.f, 63.f})
-            candle({x, -32, 142.5f}, x > 0 ? 34 : 27);
+            candle({x, -32, 142.5f}, x > 0 ? 34.f : 27.f);
         if (mesh)
             hearth();
         if (upstairs())
@@ -1714,13 +1714,13 @@ std::optional<Vec3> jarDripPoint(const FurnishingRoom& room) {
 std::optional<Vec3> furnishingClue(FurnishingRoom room) {
     if (room.style == InteriorStyle::Court || !fits(room))
         return std::nullopt;
-    static constexpr std::array<std::pair<std::string_view, float>, 7> heights{{{"coat", 139},
-                                                                                {"bell", 121},
-                                                                                {"ledger", 102},
-                                                                                {"barrel", 121},
-                                                                                {"scope", 116},
-                                                                                {"lantern", 121},
-                                                                                {"ice", 113}}};
+    static constexpr std::array<std::pair<std::string_view, float>, 7> heights{{{"coat", 139.f},
+                                                                                {"bell", 121.f},
+                                                                                {"ledger", 102.f},
+                                                                                {"barrel", 121.f},
+                                                                                {"scope", 116.f},
+                                                                                {"lantern", 121.f},
+                                                                                {"ice", 113.f}}};
     for (const auto& [name, z] : heights) {
         if (room.prop == name) {
             // Shift the stand towards the next bay so that the object is in the

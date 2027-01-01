@@ -636,7 +636,7 @@ void tempest(Mesh& m) {
         for (int i = 0; i < 5; ++i) {
             const Vec3 o = glm::mix(elbow, palm, i * .19f) + Vec3(0, 39 * s, 6);
             plume(m, b.elbow, b.arm, i % 2 ? Fringe : Crest, o,
-                  o + Vec3(-111, s * (38 + 28 * noise(i, 2)), 126 + 55 * noise(i, 1)), 23, 14 * i, 33);
+                  o + Vec3(-111, s * (38 + 28 * noise(i, 2)), 126 + 55 * noise(i, 1)), 23, 14.f * i, 33);
         }
     }
 }
@@ -758,7 +758,7 @@ void tide(Mesh& m) {
 constexpr std::array<Joint, 8> lobes{RightHand, LeftHand,  LeftElbow, LeftArm,
                                      LeftWing,  RightWing, RightArm,  RightElbow};
 void sludge(Mesh& m) {
-    const float w = m.rank * 21;
+    const float w = m.rank * 21.f;
     m.surface(Pelvis, Flow, 72, 26, [&](float u, float v, int) {
         const float a = u * turn;
         const float swell = .092f * std::sin(a * 5 + v * 4) + .039f * std::cos(8 * a - 3 * v);

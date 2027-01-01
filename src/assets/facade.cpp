@@ -151,7 +151,8 @@ core::Image vergeSurfaceMap(const core::Image& base, const core::Image& dirt) {
         // Mixed tiles reuse the corresponding dirt texel with a different
         // palette. Comparing the actual swatches also works on sand and snow.
         const auto c = base.pixels()[i], ref = dirt.pixels()[i];
-        const float delta = std::abs(c.r - ref.r) + std::abs(c.g - ref.g) + std::abs(c.b - ref.b);
+        const float delta =
+            static_cast<float>(std::abs(c.r - ref.r) + std::abs(c.g - ref.g) + std::abs(c.b - ref.b));
         out.pixels()[i].a = static_cast<u8>(255 - std::lround(254 * glm::smoothstep(12.0f, 54.0f, delta)));
     }
     return out;
