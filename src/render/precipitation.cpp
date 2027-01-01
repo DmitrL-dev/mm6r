@@ -477,7 +477,7 @@ struct Precipitation::State {
                     }
                 }
             }
-            if (drop.hidden || visible.size() >= kVisible || !field.view.intersects(p, flakes ? 4 : 16))
+            if (drop.hidden || visible.size() >= kVisible || !field.view.intersects(p, flakes ? 4.f : 16.f))
                 continue;
             const auto offset = p - field.eye;
             const auto edge = glm::abs(offset) / kHalf;

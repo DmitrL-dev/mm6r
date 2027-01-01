@@ -406,9 +406,10 @@ struct SpriteBillboards::State {
         auto [it, added] = transforms.try_emplace(&sprite);
         if (added) {
             const auto motion = frames.group(sprite.firstFrame);
-            float duration = motion.empty() ? 0.0f
-                                            : static_cast<float>(motion.front().totalTime) /
-                                                  assets::kFrameTimeUnitsPerSecond;
+            float duration =
+                motion.empty()
+                    ? 0.0f
+                    : static_cast<float>(motion.front().totalTime / assets::kFrameTimeUnitsPerSecond);
             const float factor = model.restScale * sprite.size;
             double time = sprite.seconds.value_or(seconds);
             if (sprite.pose == data::MonsterPose::Walking && model.rig->strideLength() > 0) {

@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <map>
+#include <ostream>
 #include <utility>
 #include <vector>
 
@@ -230,9 +231,9 @@ TEST_CASE("Surface: projecting trim respects sector, moving walls and water") {
     using Position = std::array<float, 3>;
     std::map<std::pair<Position, Position>, int> balance;
     for (std::size_t i = 0; i < trim.indices.size(); ++i) {
-        const auto& a = trim.vertices[trim.indices[i]];
-        const auto& b = trim.vertices[trim.indices[(i / 3) * 3 + (i + 1) % 3]];
-        const Position p{a.x, a.y, a.z}, q{b.x, b.y, b.z};
+        const auto& from = trim.vertices[trim.indices[i]];
+        const auto& to = trim.vertices[trim.indices[(i / 3) * 3 + (i + 1) % 3]];
+        const Position p{from.x, from.y, from.z}, q{to.x, to.y, to.z};
         ++balance[{p, q}];
         --balance[{q, p}];
     }
@@ -1391,7 +1392,7 @@ TEST_CASE("Surface: a split hip eave spans only two bearing timber bays") {
         auto& wall = mesh.batches.back();
         wall.texture = i == 1 ? "door" : i == 2 ? "glass" : "oak-panel";
         for (auto& p : wall.vertices) {
-            p.u = (glm::dot(Vec3(p.x, p.y, p.z), across) + 256 - x) > 64 ? 1 : 0;
+            p.u = (glm::dot(Vec3(p.x, p.y, p.z), across) + 256 - x) > 64 ? 1.f : 0.f;
             p.v = 1 - p.z / 256;
         }
     }

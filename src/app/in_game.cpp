@@ -1433,8 +1433,8 @@ void InGame::drawParty(IVec2 viewport) {
             if (face || node.id == "hud.apple" || node.visibleIf.starts_with("{hud.pile.") ||
                 node.id == "hud.rest" || node.id == "hud.options") {
                 // Include the glass arcs round a portrait, never its neighbours.
-                const Vec2 size = face ? p.size + Vec2(18 * scale) : p.size;
-                hudShadow(*m_canvas, m_hudShadow, p.position + p.size * .5f, size, scale);
+                const Vec2 shadowSize = face ? p.size + Vec2(18 * scale) : p.size;
+                hudShadow(*m_canvas, m_hudShadow, p.position + p.size * .5f, shadowSize, scale);
             }
         }
     }
@@ -8127,7 +8127,7 @@ void InGame::poseMonsters() {
         std::optional<float> walkSpeed;
         if (pose == data::MonsterPose::Walking) {
             if (m_world.spellOn(i, "stone") || m_world.spellOn(i, "paralyze")) {
-                walkSpeed = 0;
+                walkSpeed = 0.f;
             } else if (const auto* desc = m_catalog->monsters().byId(monsters[i].kind)) {
                 const float speed = desc->speed * (m_world.spellOn(i, "slow") ? 0.5f : 1.0f);
                 walkSpeed = game::pace(acts[i], speed, m_monsterActs);

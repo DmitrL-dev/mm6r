@@ -75,7 +75,7 @@ TEST_CASE("Actor: missing action group uses the standing frame and keeps the rig
     SpritePlacement sprite;
     sprite.poses[static_cast<std::size_t>(Pose::Standing)] = 22;
     sprite.poses[static_cast<std::size_t>(Pose::Walking)] = 46;
-    sprite.setPose(Pose::Walking, 4, 1, 70);
+    sprite.setPose(Pose::Walking, 4, 1, 70.f);
     REQUIRE(sprite.firstFrame == 46);
     sprite.setPose(Pose::RangedAttack, 0.2, 1, std::nullopt);
     CHECK(sprite.firstFrame == 22);
@@ -127,9 +127,9 @@ TEST_CASE("Fitted strides use the current size while sprite clips follow the pos
     sprite.walkSpeed = 80;
     sprite.setPose(Pose::Walking, 5.25, 1, std::nullopt);
     CHECK(sprite.walkSeconds == 5.25);
-    sprite.setPose(Pose::Walking, 5.25, 0.5f, 80);
+    sprite.setPose(Pose::Walking, 5.25, 0.5f, 80.f);
     CHECK(sprite.walkSeconds == 5.25);
-    sprite.setPose(Pose::Walking, 5.5, 0.5f, 80);
+    sprite.setPose(Pose::Walking, 5.5, 0.5f, 80.f);
     CHECK(sprite.walkSeconds == 5.75);
     CHECK(sprite.seconds == 5.5);
     CHECK(sprite.size == 0.5f);
@@ -137,7 +137,7 @@ TEST_CASE("Fitted strides use the current size while sprite clips follow the pos
     CHECK_FALSE(sprite.walkSeconds);
     CHECK(sprite.pose == Pose::MeleeAttack);
     CHECK(sprite.seconds == 0.25);
-    sprite.setPose(Pose::Walking, 10, 1, 40);
+    sprite.setPose(Pose::Walking, 10, 1, 40.f);
     CHECK(sprite.walkSeconds == 5);
     sprite.setPose(Pose::Walking, 0.5, 1, std::nullopt);
     CHECK(sprite.walkSeconds == 0.5);

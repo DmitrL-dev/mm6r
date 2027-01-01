@@ -202,7 +202,7 @@ struct Ink : VisitLayout {
         for (int i = 0; i < 72; ++i) {
             const auto angle = std::numbers::pi_v<float> * i / 36;
             const float depth = i % 9 == 0 ? 12.f : i % 3 == 0 ? 6.f : 2.f;
-            stroke({std::sin(angle), -std::cos(angle)}, radius - depth, radius, 1, i % 9 == 0 ? 3 : 1);
+            stroke({std::sin(angle), -std::cos(angle)}, radius - depth, radius, 1, i % 9 == 0 ? 3.f : 1.f);
         }
         canvas.fill(dots, 0x849599FF);
         dots.clear();
