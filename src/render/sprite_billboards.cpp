@@ -722,9 +722,9 @@ struct SpriteBillboards::State {
                             : plant        ? static_cast<u32>(sprite.decoration % kVariants)
                                            : 0;
         constexpr float kFullCrown = 2580.0f;
-        const bool distant =
+        const bool farTree =
             plant == assets::Plant::Tree && glm::dot(separation, separation) > kFullCrown * kFullCrown;
-        auto detail = distant ? assets::ActorDetail::Far : assets::ActorDetail::Close;
+        auto detail = farTree ? assets::ActorDetail::Far : assets::ActorDetail::Close;
         if (actor) {
             auto [height, added] = restHeights.try_emplace(first);
             if (added) {
@@ -784,7 +784,7 @@ struct SpriteBillboards::State {
                         model.upload(bound.surface, layout, true, bound.skin);
                 }
             } else if (plant) {
-                model.upload(assets::plantVolume(views.front(), *plant, variant, distant), layout, true);
+                model.upload(assets::plantVolume(views.front(), *plant, variant, farTree), layout, true);
             } else if (decoration.cask) {
                 model.upload(assets::caskVolume(views.front()), layout, true);
             } else {
