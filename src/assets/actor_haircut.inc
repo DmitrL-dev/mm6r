@@ -73,6 +73,7 @@ struct Haircut {
     };
     static constexpr int kColumns = 240, kRows = 152;
     static constexpr float kFloor = 838; // height of the first row of the density
+    static constexpr int kLockRows = 9;  // of a short lock
 
     const Face& face;
     const SkullMap& skull;
@@ -296,9 +297,19 @@ struct Haircut {
         return curve(std::min(1.f, t + .015f)) - curve(std::max(0.f, t - .015f));
     }
 
+    // The lowest point of a guide at the rows of a short lock.
+    template <class Guide>
+    static float lowestPoint(Guide guide) {
+        float z = guide(0.f).z;
+        for (int row = 1; row <= kLockRows; ++row)
+            z = std::min(z, guide(static_cast<float>(row) / kLockRows).z);
+        return z;
+    }
+
     // A flat lock along a guide, which runs from the free end to the root.
     template <class Guide>
-    void lock(Actor& actor, Guide guide, float width, u32 seed, int rows = 9, bool beard = false) const {
+    void lock(Actor& actor, Guide guide, float width, u32 seed, int rows = kLockRows,
+              bool beard = false) const {
         const float column = 62 + 428 * chance(seed, 11);
         const float sheen = .70f + .10f * chance(seed, 12);
         shell(
@@ -394,14 +405,24 @@ struct Haircut {
             if (cover(skull.point(root, 0)) < .45f)
                 continue;
             const auto s = stroke(seed, ramp(.15f, .75f, root.z));
-            Vec3 tip = comb(root, s.towards, s.length);
             // A root by the outline leaves only its tip on the skin beyond,
             // be it the forehead, the ear or the nape.
-            const float fall = e - std::asin(std::clamp(tip.z, -1.f, 1.f));
+            const Vec3 end = comb(root, s.towards, s.length);
+            const float fall = e - std::asin(std::clamp(end.z, -1.f, 1.f));
             const float room = .55f * (e - rim) + (std::abs(a) < 1.1f ? .09f : .14f);
-            if (fall > room)
-                tip = comb(root, s.towards, s.length * room / fall);
-            lock(actor, over(root, tip, s.lift, s.flick, s.wave, seed), s.width, seed);
+            const float length = fall > room ? s.length * room / fall : s.length;
+            const auto combed = [&](float scale) {
+                const Vec3 tip = comb(root, s.towards, scale * length);
+                return over(root, tip, s.lift, s.flick, scale * s.wave, seed);
+            };
+            // The neck is a steep wall far below the middle of the skull. The
+            // angle that leaves a tip on the forehead is a long way down it, so
+            // limit the height of the built curve, its sway and lift included.
+            const float bottom = hairline(a) - 8;
+            float share = 1;
+            for (int pass = 0; pass < 8 && lowestPoint(combed(share)) < bottom; ++pass)
+                share *= .7f;
+            lock(actor, combed(share), s.width, seed);
         }
     }
 
