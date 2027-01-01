@@ -415,13 +415,16 @@ void braceForWeather(BonePalette& pose, const Rig& rig, data::MonsterPose action
     const auto rotate = rotateJoint(pose, rig, exposed);
     if (shrug > 0) {
         rotate(Spine, {0, .045f * shrug, 0},
-               {Head, Neck, Tip, LeftArm, LeftElbow, LeftHand, RightArm, RightElbow, RightHand});
+               {Head, Tip, LeftArm, LeftElbow, LeftHand, RightArm, RightElbow, RightHand});
         const auto raise =
             glm::translate(glm::mat4(1), Vec3(.003f, 0, .013f) * (exposed * shrug * rig.height));
         for (auto j : {LeftArm, LeftElbow, LeftHand, RightArm, RightElbow, RightHand})
             pose[j] = raise * pose[j];
     }
-    rotate(Head, {-.23f * turn, bow, turn}, {Neck, Tip});
+    rotate(Head, {-.23f * turn, bow, turn}, {Tip});
+    // As in animateEyes, Neck is the closed jaw of a non-speaking resident.
+    // Share the final transform so the two sides of the lip seam stay aligned.
+    pose[Neck] = pose[Head];
     if (close > 0) {
         // Only use the remaining lid travel. Preserve a natural blink and
         // the sideways glance, both already present in the eye transform.

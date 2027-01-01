@@ -603,6 +603,8 @@ TEST_CASE("Residents: gusts turn the face downwind, preserve blinks and leave th
     for (int i = 0; i < 610; ++i) {
         const auto t = i * .02;
         const auto gait = animate(rig, Pose::Walking, t, 1);
+        if (gait[Neck] != gait[Head])
+            FAIL("The walking pose opened the jaw before the gust at frame " << i);
         auto pose = gait;
         braceForWeather(pose, rig, Pose::Walking, t, -.5f * pi, air);
         for (auto j :
@@ -616,8 +618,11 @@ TEST_CASE("Residents: gusts turn the face downwind, preserve blinks and leave th
         if (i)
             maxStep = std::max(maxStep, std::abs(turn - previous));
         previous = turn;
-        if (pose[Neck] != pose[Head] || std::abs(glm::determinant(pose[Tip]) - 1) > .0001f)
-            FAIL("A gust distorted the face");
+        if (pose[Neck] != pose[Head])
+            FAIL("A gust separated the closed jaw from the head at frame " << i);
+        const float determinant = glm::determinant(pose[Tip]);
+        if (!std::isfinite(determinant) || std::abs(determinant - 1) > .0001f)
+            FAIL("A gust distorted the eyelid at frame " << i << ", determinant " << determinant);
     }
     CHECK(maxAngle == doctest::Approx(lidAngle(animate(rig, Pose::Dead, 0, 0))));
     CHECK(restored < .0001f);
@@ -637,6 +642,8 @@ TEST_CASE("Residents: cold rain raises both shoulders without changing the lengt
         return pose;
     };
     const auto cold = rain(2), warm = rain(24);
+    CHECK(cold[Neck] == cold[Head]);
+    CHECK(warm[Neck] == warm[Head]);
     for (auto arm : {LeftArm, RightArm}) {
         const Vec4 origin(rig.pivots[arm], 1);
         const float lift = ((cold[arm] - idle[arm]) * origin).z / rig.height;
