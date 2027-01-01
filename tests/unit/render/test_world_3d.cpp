@@ -188,7 +188,9 @@ TEST_CASE("World 3D: rendering and picking across the map catalogue" *
     REQUIRE(entry.size == IVec2(256));
     REQUIRE(entry.levels.size() == 9);
     {
-        const game::BuildingDoor door{.size = {704, 800}, .seed = 415};
+        game::BuildingDoor door{};
+        door.size = {704, 800};
+        door.seed = 415;
         const auto room = game::buildingRoom(door, true);
         assets::FurnishingRoom interior{door.size, door.seed, "Tavern", "coat", "warm", true};
         interior.specimen = "last_post.washer";

@@ -157,7 +157,7 @@ TEST_CASE("Precipitation: snow builds and clears smoothly without rain impacts")
     const auto snow = scene.frame(1.3, 0, 1);
     REQUIRE(snow.size() > 40);
     CHECK(early < snow.size());
-    CHECK(std::ranges::all_of(snow, [](const auto& p) {
+    CHECK(std::ranges::all_of(snow, [](const PrecipitationParticle& p) {
         return p.kind == Kind::Snow && p.velocity.z < 0 && p.velocity.z > -250 && std::isfinite(p.angle);
     }));
     const auto thaw = scene.frame(1.36, 0, 0);
