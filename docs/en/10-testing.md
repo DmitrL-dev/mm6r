@@ -25,10 +25,32 @@ and counts reconstructed meshes. It does not check every view or animation.
 ## Metal on macOS
 
 On a Mac with an active desktop run
-`MM6R_TEST_METAL=1 build/ci/tests/mm6r_tests --test-case='Metal:*'`.
-It creates a hidden SDL window, starts the default renderer and checks the
-pixel dimensions and colour of a frame read back from the GPU. It uses no
-game data. The test is opt-in because a CI runner may have no Metal device.
+`python3 scripts/check_metal.py build/ci <folder for the views>`, with a new
+folder each time. It uses no game data. CI runs the same script in its macOS
+job:
+
+1. Apple's compiler builds every Metal shader that shaderc generated. bgfx
+   compiles the same source only when the game runs, so without this step a
+   bad shader shows up on the player's Mac.
+2. The `Metal:*` tests open a hidden window and check frames read back from
+   the GPU.
+3. The `Visual scene:*` test draws the same views as on Windows. CI keeps
+   them apart, as `mm6r-views-macos`, also when a test fails.
+
+A hosted runner may lack a part of this. The script asks the system, not the
+engine, and shows the answer on the page of the run:
+
+| What the script finds | Result |
+| --- | --- |
+| A one-line test shader does not compile: no working Metal compiler | Warning, step 1 skipped |
+| No desktop session, display or Metal device | Warning, steps 2 and 3 skipped |
+| No generated shaders, or one that bgfx could not read | Failure, with or without the compiler |
+| The test shader compiles and one of ours does not | Failure |
+| There is a device, and a test fails, crashes or does not run at all | Failure |
+
+A green macOS job with a warning has therefore not checked that part. The
+compiler targets the macOS of the runner, not older ones.
+`tests/test_check_metal.py` checks these rules without a Mac.
 
 ## Synthetic fixtures
 

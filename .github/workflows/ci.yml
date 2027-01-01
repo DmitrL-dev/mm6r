@@ -30,6 +30,8 @@ jobs:
         run: python scripts/check_stories.py
       - name: Scene sounds in Windows and macOS packages
         run: python -B tests/test_package.py
+      - name: What the Metal check reports, skips and fails
+        run: python -B tests/test_check_metal.py
       - name: clang-format
         run: |
           pip install clang-format==20.1.8
@@ -169,11 +171,30 @@ jobs:
           path: ${{ runner.temp }}/mm6r-views/*.png
           if-no-files-found: error
           retention-days: 7
-      - name: Check the macOS app away from the source tree
+      # A hosted Mac may lack the Metal compiler, a GPU or a desktop. The
+      # script reports that as a warning. Any other trouble fails the job
+      # (docs/en/10-testing.md). The limit is for a driver that hangs.
+      - name: Compile the Metal shaders and draw with them
+        id: metal
         if: env.FULL == 'true' && runner.os == 'macOS'
+        timeout-minutes: 8
         shell: bash
         run: |
           python -B scripts/check_metal_variants.py build/ci
+          python -B scripts/check_metal.py build/ci "$RUNNER_TEMP/mm6r-views"
+      - name: Keep the Metal views
+        if: ${{ !cancelled() && steps.metal.outputs.drawn == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: mm6r-views-macos
+          path: ${{ runner.temp }}/mm6r-views/*.png
+          if-no-files-found: error
+          retention-days: 7
+      - name: Check the macOS app away from the source tree
+        if: env.FULL == 'true' && runner.os == 'macOS'
+        timeout-minutes: 10
+        shell: bash
+        run: |
           python -B scripts/package_macos.py
           python scripts/check_package.py dist/mm6r-macos-*.zip
           stage=$(mktemp -d "$RUNNER_TEMP/mm6r.XXXXXX")
@@ -182,8 +203,11 @@ jobs:
           mkdir "Empty Game"
           status=0
           ./mm6r.app/Contents/MacOS/mm6r "Empty Game" >startup.log 2>&1 || status=$?
+          # A crash has another status. Show its log before giving up.
+          echo "exit code $status"
+          cat startup.log
           test "$status" = 1
-          grep -i 'bitmaps.lod' startup.log
+          grep -qi 'bitmaps.lod' startup.log
           codesign --verify --strict mm6r.app
       - name: Keep the tested macOS app
         if: env.FULL == 'true' && runner.os == 'macOS'
