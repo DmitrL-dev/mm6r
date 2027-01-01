@@ -143,6 +143,22 @@ TEST_CASE("Resident: the resting lower lid uncovers the iris almost to its edge"
     }
 }
 
+TEST_CASE("Resident: full cheeks stay behind the lower iris at every eye spacing and lid height") {
+    for (auto body : {Body::Human, Body::Skirt}) {
+        for (u32 n = 0; n < 16; ++n) {
+            // The third setting is the cheek, the seventh and eighth are
+            // the distance between the eyes and the height of the lids.
+            const u32 id = 48 + 4096 * n;
+            CAPTURE(static_cast<int>(body));
+            CAPTURE(id);
+            const auto actor = resident(body, id);
+            const auto rest = animate(actor.rig, Pose::Standing, 0, 1);
+            for (float y : {-18.f, 18.f})
+                CHECK(roughnessAt(actor, rest, y, 907.75f) < .4f);
+        }
+    }
+}
+
 TEST_CASE("Resident: hair ends in separate strands over an opaque crown") {
     struct Style {
         Body body;

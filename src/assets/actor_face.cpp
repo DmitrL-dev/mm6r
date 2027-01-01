@@ -565,6 +565,41 @@ float plane(const Face& face, float y, float z) {
     return glm::mix(row.y, row.x, (cosine + 1) * 0.5f);
 }
 
+// The globe faces forward even on a broad skull. A shallow eyeball
+// with a steeper corneal cap keeps the iris round in three-quarter
+// views. Let only the white of the eye wrap back into the socket.
+float globe(const Face& face, float e, float z) {
+    const float apex = plane(face, face.eye, kEyeHeight) - .32f;
+    const float slope = plane(face, face.eye - .5f, kEyeHeight) - plane(face, face.eye + .5f, kEyeHeight);
+    const float h = z - kEyeHeight;
+    const float cap = soft(e / 5.9f, h / 5.9f);
+    const float cornea = apex + .033f * e - .036f * (e * e + h * h) - .37f * (1 - cap);
+    const float span = 1 - square(e / kEyeWidth);
+    const float tilt = glm::mix(.25f, slope + .033f, std::max(0.f, span));
+    const float rim = plane(face, face.eye + e, kEyeHeight) - 2.24f + span * (1.52f + e * tilt);
+    return glm::mix(cornea, rim - .033f * h * h, ramp(2.4f, 6.9f, std::abs(e)));
+}
+
+// Full cheeks and wide-set eyes carry the sculpted skin through the globe
+// above the lower lid. Measure that overlap within the opening and sink the
+// skin behind it. The clearance allows for the coarser triangles of the face.
+// Fade out over the lower lid before its fixed root, and sooner above the
+// upper margin so the fold keeps its shape.
+float socketRecess(const Face& face, Vec3 p) {
+    const float e = std::abs(p.y) - face.eye;
+    const float across = ramp(9.3f, 6.8f, std::abs(e));
+    // The back of the skull spans the same lateral coordinates.
+    if (p.x <= 0 || across <= 0)
+        return 0;
+    const auto gap = face.aperture(e);
+    const float open = std::clamp(p.z, gap.y, gap.x);
+    const float fade = p.z < open ? ramp(4.8f, .5f, open - p.z) : ramp(1.4f, 0, p.z - open);
+    if (fade <= 0)
+        return 0;
+    const float skin = plane(face, p.y, open) + face.contour(p.y, open);
+    return across * fade * std::max(0.f, skin - globe(face, e, open) + .6f);
+}
+
 float mandible(const Face& face, Vec3 p) {
     const float y = std::abs(p.y);
     const float arc = std::max(0.f, 1 - square(y / face.mouth));
@@ -632,8 +667,10 @@ void portrait(Actor& actor, const Face& face) {
             const float oil = std::min(1.f, soft(across / 17, (p.z - 938) / 19) +
                                                 soft(across / 10, (p.z - face.nose - 7) / 21));
             const float roughness = .66f - .068f * wet - .05f * oil * (1 - wet) + .30f * underside;
-            return Sample{facialRelief(face, p),         skinUv(across, p.z), roughness, 0,
-                          lower ? mandible(face, p) : 0, ActorMaterial::Skin};
+            auto at = facialRelief(face, p);
+            at.x -= socketRecess(face, p);
+            return Sample{at, skinUv(across, p.z),           roughness,
+                          0,  lower ? mandible(face, p) : 0, ActorMaterial::Skin};
         });
     }
     const auto lowerSeam = actor.surface.positions.size() - (meridians + 1);
@@ -685,20 +722,6 @@ void portrait(Actor& actor, const Face& face) {
 }
 
 void eye(Actor& actor, const Face& face, float side) {
-    // The globe faces forward even on a broad skull. A shallow eyeball
-    // with a steeper corneal cap keeps the iris round in three-quarter
-    // views. Let only the white of the eye wrap back into the socket.
-    const float apex = plane(face, face.eye, kEyeHeight) - .32f;
-    const float slope = plane(face, face.eye - .5f, kEyeHeight) - plane(face, face.eye + .5f, kEyeHeight);
-    const auto globe = [&](float e, float z) {
-        const float h = z - kEyeHeight;
-        const float cap = soft(e / 5.9f, h / 5.9f);
-        const float cornea = apex + .033f * e - .036f * (e * e + h * h) - .37f * (1 - cap);
-        const float span = 1 - square(e / kEyeWidth);
-        const float tilt = glm::mix(.25f, slope + .033f, std::max(0.f, span));
-        const float rim = plane(face, face.eye + e, kEyeHeight) - 2.24f + span * (1.52f + e * tilt);
-        return glm::mix(cornea, rim - .033f * h * h, ramp(2.4f, 6.9f, std::abs(e)));
-    };
     const auto travel = [](float x, float z) {
         return std::max(1.0f, (x - kLidPivot.x) * std::sin(kBlinkAngle) +
                                   (z - kLidPivot.z) * (1 - std::cos(kBlinkAngle)));
@@ -712,7 +735,7 @@ void eye(Actor& actor, const Face& face, float side) {
             const float e = side * (2 * u - 1) * kEyeWidth;
             const auto gap = face.aperture(e);
             const float z = glm::mix(gap.y - 0.40f, gap.x + 0.40f, v);
-            const float x = globe(e, z) - 0.66f * ramp(0.09f, 0, std::min(v, 1 - v));
+            const float x = globe(face, e, z) - 0.66f * ramp(0.09f, 0, std::min(v, 1 - v));
             // Tip also closes the eye. Limit travel at the lower margin,
             // but stop increasing it above the centre so the top of the
             // pupil cannot shear sideways ahead of the optical axis.
@@ -768,7 +791,7 @@ void eye(Actor& actor, const Face& face, float side) {
                 // lower lid rounds out below the narrow wet margin.
                 const float fold = upper ? -.24f * soft(e / 9, (p.x - 2.13f) / 1.12f)
                                          : .34f * soft((e - 1.1f) / 10, (p.x - 1.4f) / 1.7f);
-                const float edge = globe(e, z) + p.y * (upper ? 1 : .49f) + fold;
+                const float edge = globe(face, e, z) + p.y * (upper ? 1 : .49f) + fold;
                 const float x = glm::mix(socket - .32f - tuck, edge, cover);
                 const float closure = (gap.x - hood - gap.y + .27f) / travel(x, z);
                 const float weight = upper ? std::clamp(closure, 0.0f, 1.0f) * cover : 0;

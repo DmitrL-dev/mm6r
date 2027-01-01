@@ -1481,6 +1481,7 @@ TEST_CASE("Surface: exterior window trim follows tiled UVs and leaves both panes
     REQUIRE(addArchitecture(mirrored, {}, window) == one);
     for (const auto* trim : {&single.batches.back(), &mirrored.batches.back()}) {
         unsigned blocks = 0, knees = 0;
+        unsigned seat = 0, bedBevel = 0, dripBevel = 0;
         bool bed = false, drip = false, underside = false;
         for (const auto& p : trim->vertices) {
             CHECK(p.y <= 0);
@@ -1489,8 +1490,30 @@ TEST_CASE("Surface: exterior window trim follows tiled UVs and leaves both panes
                 bed |= p.ny < -.99f && std::abs(p.y + 10) < .01f && p.z < sill - 5;
                 drip |= p.ny < -.99f && std::abs(p.y + 16) < .01f && p.z > sill - 5;
                 underside |= p.nz < -.99f && std::abs(p.z - (sill - 8)) < .01f;
-                if (p.nz > .99f)
-                    CHECK(std::abs(p.z - sill) < .01f);
+                // Both bevels are shallow enough to have nz above .99.
+                // Only the horizontal seat should meet the glass. The
+                // top of the bed is buried except for its sloping edge.
+                if (p.nz > .99f) {
+                    if (std::abs(p.ny) < .001f) {
+                        ++seat;
+                        CHECK(std::abs(p.z - sill) < .01f);
+                        CHECK(p.y >= -10.25f);
+                    } else {
+                        CHECK(p.ny < -.1f);
+                        const bool cap = p.z > sill - 2.5f;
+                        const float depth = cap ? 16.f : 10.f;
+                        const float top = cap ? sill : sill - 5.f;
+                        // The bevel falls away from the end of the flat.
+                        const float run = -p.y - .64f * depth;
+                        CHECK(run >= -.01f);
+                        CHECK(-p.y <= depth + .01f);
+                        CHECK(std::abs((p.z - top) * p.nz - run * p.ny) < .01f);
+                        if (cap)
+                            ++dripBevel;
+                        else
+                            ++bedBevel;
+                    }
+                }
             } else if (p.z < sill - 1) {
                 // Each knee starts inside its wall block and ends inside
                 // the cap. Keep the central 68 units for a hanging box.
@@ -1508,6 +1531,9 @@ TEST_CASE("Surface: exterior window trim follows tiled UVs and leaves both panes
         }
         CHECK(blocks == 3);
         CHECK(knees == 15);
+        CHECK(seat == 4);
+        CHECK(bedBevel == 4);
+        CHECK(dripBevel == 4);
         CHECK(bed);
         CHECK(drip);
         CHECK(underside);
