@@ -16,6 +16,13 @@ namespace mm6r::render {
 inline constexpr std::size_t kShadowCascades = 4;
 // Half the side of each square, map units.
 inline constexpr std::array<float, kShadowCascades> kShadowReach{1200.0f, 4000.0f, 12000.0f, 36000.0f};
+// The outer share of a square's reach over which the world shader passes from
+// its shadows to those of the next one (squareShare in fs_world.sc).
+inline constexpr float kShadowBlend = 0.1f;
+
+// Fraction of the depth-map shadow left as a sun or moon sets or its
+// direct light fades. Zero also skips rendering the cascades.
+[[nodiscard]] float shadowStrength(float directionZ, Vec3 direct, bool modern);
 
 // One square: the light's view and its orthographic projection (depth by
 // the graphics API's convention), the size of a texel in map units, and the
@@ -25,7 +32,15 @@ struct ShadowCascade {
     glm::mat4 projection{1.0f};
     float texel = 0.0f;
     Vec3 centre{0.0f};
+
+    // Along the light direction even a distant object may cast into this square.
+    [[nodiscard]] bool intersects(Vec3 at, float radius) const;
 };
+
+// Which depth maps can contribute a sample from this caster to sunlit().
+// A caster spanning the join between two squares belongs to both.
+[[nodiscard]] std::array<bool, kShadowCascades>
+shadowCoverage(const std::array<ShadowCascade, kShadowCascades>& cascades, Vec3 at, float radius);
 
 // The squares for an eye at `eye` looking along `forward`, lit from
 // `towardsLight` (a unit vector to the light, above the horizon), each
@@ -38,5 +53,10 @@ struct ShadowCascade {
                                                                         Vec3 towardsLight, Vec3 low,
                                                                         Vec3 high, int resolution,
                                                                         bool homogeneousDepth);
+
+// One square over the whole box from `low` to `high`, for a room: it does not
+// move with the eye.
+[[nodiscard]] ShadowCascade boxCascade(Vec3 towardsLight, Vec3 low, Vec3 high, int resolution,
+                                       bool homogeneousDepth);
 
 } // namespace mm6r::render

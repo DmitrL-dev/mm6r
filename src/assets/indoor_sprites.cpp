@@ -49,6 +49,13 @@ std::vector<SpritePlacement> placeMonsters(std::span<const data::DlvMonster> mon
         sprite.name = monster.name;
         sprite.hint = monster.name;
         sprite.monster = index;
+        sprite.walkSpeed = static_cast<float>(desc->speed);
+        // A persistent home and map slot, never the wandering actor's current position.
+        u32 seed = static_cast<u32>(index);
+        for (auto coordinate : monster.startPosition)
+            seed = seed * 65599u + static_cast<u16>(coordinate);
+        seed *= 2654435761u;
+        sprite.face = seed ^ (seed >> 16);
         for (std::size_t pose = 0; pose < sprite.poses.size(); ++pose) {
             sprite.poses[pose] = frames.findGroup(desc->sprite(static_cast<data::MonsterPose>(pose)));
         }
@@ -94,6 +101,33 @@ std::vector<SpritePlacement> placeSprites(std::span<const data::BlvDecoration> p
 }
 
 } // namespace
+
+void SpritePlacement::setPose(data::MonsterPose next, double elapsed, float scale,
+                              std::optional<float> speed) {
+    // A missing clip must not borrow the previous action's pose clock.
+    // The rig still performs the new action over the standing group.
+    const auto rest = poses[static_cast<std::size_t>(data::MonsterPose::Standing)];
+    firstFrame = poses[static_cast<std::size_t>(next)].value_or(rest.value_or(firstFrame));
+    if (next == data::MonsterPose::Walking) {
+        // Keep the period constant. Only new travel uses a change of pace or size.
+        if (walkSpeed <= 0 && speed > 0)
+            walkSpeed = *speed;
+        double rate = speed == 0.0f ? 0.0 : 1.0;
+        if (walkSpeed > 0 && scale > 0)
+            rate = static_cast<double>(speed.value_or(walkSpeed)) / walkSpeed / scale;
+        if (!walkSeconds || !seconds || elapsed < *seconds) {
+            // The map clock includes a per-monster offset, even on the first frame.
+            walkSeconds = elapsed * (rate > 0 ? rate : 1.0);
+        } else {
+            *walkSeconds += (elapsed - *seconds) * rate;
+        }
+    } else {
+        walkSeconds.reset();
+    }
+    pose = next;
+    seconds = elapsed;
+    size = scale;
+}
 
 std::vector<SpritePlacement> buildIndoorSprites(const data::BlvMap& map, const data::DlvMap* state,
                                                 const data::DecorationList& decorations,

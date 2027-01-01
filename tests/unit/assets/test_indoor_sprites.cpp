@@ -1,3 +1,4 @@
+#include "mm6r/assets/actor.h"
 #include "mm6r/assets/indoor_sprites.h"
 
 #include <doctest/doctest.h>
@@ -68,6 +69,79 @@ mm6r::data::BlvDecoration decoration(std::string name, std::int32_t x, std::int3
 }
 
 } // namespace
+
+TEST_CASE("Actor: missing action group uses the standing frame and keeps the rig action") {
+    using Pose = mm6r::data::MonsterPose;
+    SpritePlacement sprite;
+    sprite.poses[static_cast<std::size_t>(Pose::Standing)] = 22;
+    sprite.poses[static_cast<std::size_t>(Pose::Walking)] = 46;
+    sprite.setPose(Pose::Walking, 4, 1, 70.f);
+    REQUIRE(sprite.firstFrame == 46);
+    sprite.setPose(Pose::RangedAttack, 0.2, 1, std::nullopt);
+    CHECK(sprite.firstFrame == 22);
+    CHECK(sprite.pose == Pose::RangedAttack);
+    sprite.poses = {};
+    sprite.setPose(Pose::Hit, 0.1, 1, std::nullopt);
+    CHECK(sprite.firstFrame == 22);
+}
+
+TEST_CASE("A planted paw stays in place through pursuit, paralysis and slow") {
+    using namespace mm6r::assets;
+    using Pose = mm6r::data::MonsterPose;
+    SpriteViews views;
+    views[0] = mm6r::core::Image(180, 100);
+    views[0].at(0, 0) = {128, 128, 128, 255};
+    const auto rat = bindActor(views, Body::Rat);
+    const auto& rig = rat.rig;
+    REQUIRE(rig.body == Body::Rat);
+    SpritePlacement sprite;
+    constexpr float scale = 0.5f;
+    sprite.walkSpeed = scale * rig.strideLength(); // one full stride per second
+    const float period = scale * rig.strideLength() / sprite.walkSpeed;
+    const auto frame = [&](double seconds, float speed) {
+        sprite.setPose(Pose::Walking, seconds, 1, speed);
+        REQUIRE(sprite.walkSeconds.has_value());
+        CHECK(sprite.seconds == seconds);
+        return animate(rig, sprite.pose, *sprite.walkSeconds, period);
+    };
+    const auto paw = [&](const BonePalette& bones) {
+        return scale * (bones[LeftHand] * mm6r::Vec4(rig.pivots[LeftHand], 1)).x;
+    };
+    // The left forepaw stays planted through phase 0.56. Vary speed within this contact.
+    const float speed = sprite.walkSpeed;
+    const auto first = frame(3600.125, speed);
+    CHECK(frame(3600.125, 2 * speed) == first);
+    const auto running = frame(3600.250, 2 * speed);
+    CHECK(paw(running) + 0.25f * speed == doctest::Approx(paw(first)));
+    CHECK(frame(3600.375, 0) == running);
+    CHECK(frame(3687.375, 0) == running);
+    CHECK(frame(3687.375, speed / 2) == running);
+    const auto slow = frame(3687.625, speed / 2);
+    CHECK(paw(slow) + 0.375f * speed == doctest::Approx(paw(first)));
+    CHECK(sprite.walkSpeed == speed);
+}
+
+TEST_CASE("Fitted strides use the current size while sprite clips follow the pose clock") {
+    using Pose = mm6r::data::MonsterPose;
+    SpritePlacement sprite;
+    sprite.walkSpeed = 80;
+    sprite.setPose(Pose::Walking, 5.25, 1, std::nullopt);
+    CHECK(sprite.walkSeconds == 5.25);
+    sprite.setPose(Pose::Walking, 5.25, 0.5f, 80.f);
+    CHECK(sprite.walkSeconds == 5.25);
+    sprite.setPose(Pose::Walking, 5.5, 0.5f, 80.f);
+    CHECK(sprite.walkSeconds == 5.75);
+    CHECK(sprite.seconds == 5.5);
+    CHECK(sprite.size == 0.5f);
+    sprite.setPose(Pose::MeleeAttack, 0.25, 1, std::nullopt);
+    CHECK_FALSE(sprite.walkSeconds);
+    CHECK(sprite.pose == Pose::MeleeAttack);
+    CHECK(sprite.seconds == 0.25);
+    sprite.setPose(Pose::Walking, 10, 1, 40.f);
+    CHECK(sprite.walkSeconds == 5);
+    sprite.setPose(Pose::Walking, 0.5, 1, std::nullopt);
+    CHECK(sprite.walkSeconds == 0.5);
+}
 
 TEST_CASE("buildIndoorSprites places decorations and monsters with their sprite groups") {
     const auto t = tables();

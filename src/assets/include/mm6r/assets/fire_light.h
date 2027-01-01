@@ -20,16 +20,42 @@ namespace mm6r::assets {
 // more: the warm of a wood fire.
 inline constexpr Vec3 kFireColour{1.25f, 0.68f, 0.3f};
 
+// The glass a light shines through: a window seen from the street, one seen
+// from inside a furnished room, or the round window of a chapel.
+enum class Pane { Street, Room, Rose };
+
 // A fire's light for a frame: where it stands, how far it reaches, its
 // colour as strong as it flickers now, its sector (0: none) and which fire
-// of the map's it is, from 1 (0: none).
+// of the map's it is, from 1 (0: none). A window shines only one way:
+// `outward`, level and of length 1 (0: a flame, all round), as large as its
+// `pane`.
 struct FireLight {
     Vec3 position{0.0f};
     float radius = 0.0f;
     Vec3 colour{0.0f};
     std::size_t sector = 0;
     std::size_t id = 0;
+    Vec3 outward{0.0f};
+    Pane pane = Pane::Street;
 };
+
+// The opening of a glazed bay in an outdoor wall: its middle and the way it
+// faces, level and of length 1.
+struct WindowOpening {
+    Vec3 centre{0.0f};
+    Vec3 outward{0.0f};
+};
+
+// How strong the lamp behind a window burns, 0..1, with the sun's direction
+// `sunHeight` up (its z), `seconds` into the water's clock. The room drawn
+// behind the glass (shaders/common/windows.sh) has the same formula, so only
+// a window seen to be lit lights the street.
+[[nodiscard]] float windowLamp(const WindowOpening& window, float sunHeight, float seconds);
+
+// The lights of the lit ones among `windows`. By day there are none.
+inline constexpr float kWindowReach = 480.0f;
+[[nodiscard]] std::vector<FireLight> windowLights(std::span<const WindowOpening> windows, float sunHeight,
+                                                  float seconds);
 
 // How strong a fire with its own `seed` burns at `seconds`: about 1, from
 // kFlickerLow to kFlickerHigh, changing smoothly a few times a second and
@@ -41,7 +67,8 @@ inline constexpr float kFlickerHigh = 1.12f;
 // The light `lights` give a point: each its colour by (1 - d / radius)^2
 // within its radius, on a face whose `normal` (any length) turns away from
 // it none, toward it by the cosine; with a zero `normal` (a sprite, all
-// sides at once) by half.
+// sides at once) by half. A window gives what a pane of its size sends to
+// the point, and nothing behind its wall.
 [[nodiscard]] Vec3 fireLightAt(Vec3 point, Vec3 normal, std::span<const FireLight> lights);
 
 // The `count` lights nearest to `eye` among those in a flagged sector of

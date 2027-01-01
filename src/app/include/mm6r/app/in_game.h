@@ -24,6 +24,7 @@
 #include "mm6r/app/title_screens.h"
 #include "mm6r/assets/asset_catalog.h"
 #include "mm6r/audio/mixer.h"
+#include "mm6r/audio/scene_sounds.h"
 #include "mm6r/audio/sound_bank.h"
 #include "mm6r/core/image.h"
 #include "mm6r/core/result.h"
@@ -86,6 +87,9 @@
 
 namespace mm6r::app {
 
+class Visits;
+class LocalWeather;
+
 // The "in game" state of the application (02-architecture.md): the party
 // walks the world from the start of a new game, opens doors and goes from
 // map to map; the world is drawn from the party's eyes with a minimal HUD
@@ -93,6 +97,7 @@ namespace mm6r::app {
 // Needs a live Renderer, `catalog` and `maps` for its whole life.
 class InGame {
 public:
+    ~InGame();
     // How a game begins. Given: the party is that of a save, brought before
     // the map is entered, at once. Create: the creation screen first, the map entered at
     // once (the options of checks). Fresh: the creation screen (or the
@@ -118,6 +123,11 @@ public:
           const rules::NewGame& newGame, Opening opening,
           const Saved& saved = {.game = nullptr, .at = std::nullopt, .behindLoading = false},
           std::uint32_t seed = std::mt19937::default_seed);
+
+    // The mixer is shared across games. Keep the current world sounding
+    // until its replacement is ready, then stop the loops only it knows.
+    static core::Result<void> replace(std::unique_ptr<InGame>& current,
+                                      core::Result<std::unique_ptr<InGame>> next);
 
     // What `rules` say of all the parts below; the sounds apart (setSounds).
     void setRules(const rules::Ruleset& rules);
@@ -336,6 +346,9 @@ public:
 
 private:
     friend struct InGameCheck; // of the tests: casts as a key or a click does
+    friend class Visits;
+    friend class LocalWeather;
+    friend struct VisitCheck;
 
     InGame(const assets::AssetCatalog& catalog, const game::MapSource& maps, const rules::Movement& movement,
            const rules::Travel& travel, const rules::Clock& clock);
@@ -612,12 +625,15 @@ private:
     void showGround();
     // The camera at the party's eyes, between its last two steps.
     void placeCamera();
+    // Sample the sky at the current eye and clock, even before the first step.
+    void updateSky();
 
     const assets::AssetCatalog* m_catalog;
     const game::MapSource* m_maps;
     game::World m_world;
     rules::Movement m_movement;
     std::unique_ptr<render::MapView> m_view;
+    std::unique_ptr<LocalWeather> m_localWeather;
     render::MapViewOptions m_options;
     Controls m_controls;
     game::FixedStep m_clock;
@@ -632,6 +648,7 @@ private:
     render::Camera m_camera;
     audio::SoundBank* m_soundBank = nullptr;
     audio::Mixer* m_mixer = nullptr;
+    std::unique_ptr<audio::SceneSounds> m_sceneSounds;
     rules::SoundRules m_soundRules;
     std::set<std::size_t> m_doorLoops;         // the doors whose sound is playing
     std::set<std::size_t> m_decorationLoops;   // the decorations whose sound is playing
@@ -687,6 +704,7 @@ private:
     std::unique_ptr<render::Canvas> m_canvas;
     std::optional<assets::FontAtlas> m_font; // of the interface's texts
     render::Texture m_fontTexture;
+    std::unique_ptr<Visits> m_visits;
     std::unique_ptr<HouseScreen> m_houseScreen;  // while the party is in a house
     std::uint32_t m_screenHouse = 0;             // the house it shows
     std::string m_screenFilm;                    // the film it plays (World::houseFilm)
@@ -763,6 +781,7 @@ private:
     rules::AppraisalRules m_appraisal;
     std::unique_ptr<Minimap> m_minimap;
     std::unique_ptr<ClockDial> m_clockDial;
+    render::Texture m_hudShadow;
     std::unique_ptr<BookWindow> m_book;
     // The Load window (read from the exe), over the title or the game.
     std::unique_ptr<LoadWindow> m_loadWindow;
@@ -1342,11 +1361,14 @@ private:
     void reactFace(std::size_t character, int expression);
     // Plays sound `id` (dsounds.bin): flat, or heard from `at` in the world.
     void playSound(std::uint32_t id, std::optional<Vec3> at = std::nullopt, float pitch = 1.0f);
+    // Map music continues while a visit holds the world clock still.
+    void updateMapMusic();
     // The sounds the world made, heard from where the party stands.
     void playWorldSounds();
-    // Stops the sounds played over and over (the footsteps, the doors, the
-    // decorations): the world is not shown.
-    void silenceLoops();
+    [[nodiscard]] audio::Wave footstepWave(std::uint32_t sound, bool inRoom) const;
+    void playFootsteps(std::optional<std::uint32_t> sound, bool inRoom);
+    // Only a walkable room keeps the weather audible behind the window.
+    void silenceLoops(bool keepWeather = false);
     // `character`'s face after its blow, hand to hand (`melee`) or shot
     // (rules::PortraitRules::reactions).
     void reactToBlow(std::size_t character, const game::World::Blow& blow, bool melee);

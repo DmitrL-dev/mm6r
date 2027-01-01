@@ -11,16 +11,20 @@ $input v_texcoord0
 
 #include <bgfx_shader.sh>
 
+#if !MM6R_OPAQUE
 SAMPLER2D(s_texture, 0);
+#endif
 
 void main()
 {
 	float depth = gl_FragCoord.z;
 	float slope = max(abs(dFdx(depth)), abs(dFdy(depth)));
+#if !MM6R_OPAQUE
 	if (texture2D(s_texture, v_texcoord0).a < 0.5)
 	{
 		discard;
 	}
+#endif
 	gl_FragColor = vec4_splat(0.0);
 	gl_FragDepth = depth + 1.5 * slope;
 }

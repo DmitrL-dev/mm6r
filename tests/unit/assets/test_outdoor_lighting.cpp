@@ -1,12 +1,21 @@
 #include "mm6r/assets/outdoor_lighting.h"
+#include "mm6r/game/game_clock.h"
+#include "mm6r/rules/sky.h"
 
 #include <doctest/doctest.h>
 #include <glm/geometric.hpp>
 
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <ostream>
+#include <sstream>
 #include <vector>
 
 using mm6r::Vec3;
+using mm6r::assets::daylit;
+using mm6r::assets::modernDaylight;
 using mm6r::assets::outdoorDarkness;
 using mm6r::assets::outdoorSkyBrightness;
 using mm6r::assets::partyLight;
@@ -111,4 +120,73 @@ TEST_CASE(
     // The low sun is red.
     const auto low = mm6r::assets::daylight(glm::normalize(Vec3(1.0f, 0.0f, 0.1f)), below, 0.0f, 0.0f);
     CHECK(low.direct.x > low.direct.z * 1.5f);
+}
+
+TEST_CASE("Modern daylight keeps clear daytime, moonlight and a moonless night unchanged") {
+    const Vec3 up(0, 0, 1);
+    for (const Vec3 sun : {up, -up}) {
+        for (float lit : {0.0f, 1.0f}) {
+            const auto classic = mm6r::assets::daylight(sun, -sun, lit, 0);
+            const auto modern = modernDaylight(sun, -sun, lit, 0);
+            CHECK(modern.on);
+            CHECK(modern.direction == classic.direction);
+            CHECK(modern.direct == classic.direct);
+            CHECK(modern.ambient == classic.ambient);
+        }
+    }
+}
+
+TEST_CASE("Modern daylight passes between opposite bodies through diffuse light") {
+    const auto sample = [](float z) {
+        const Vec3 sun(std::sqrt(1.0f - z * z), 0, z);
+        const auto classic = mm6r::assets::daylight(sun, -sun, 1, 0);
+        const auto modern = modernDaylight(sun, -sun, 1, 0);
+        CHECK(modern.direction == classic.direction);
+        const auto brightness = [](const auto& light) { return glm::dot(daylit(light, Vec3(0)), Vec3(1)); };
+        CHECK(brightness(modern) == doctest::Approx(brightness(classic)).epsilon(1e-6));
+        return modern;
+    };
+    // Sweep both shoulders of the transition through equal strength at z near -0.00912.
+    auto previous = sample(-0.0102f);
+    CHECK(previous.direction.x < 0);
+    for (int i = 1; i <= 220; ++i) {
+        const auto current = sample(-0.0102f + static_cast<float>(i) * 0.00001f);
+        CHECK(glm::distance(previous.direct, current.direct) < 0.002f);
+        CHECK(glm::distance(previous.ambient, current.ambient) < 0.002f);
+        if (glm::dot(previous.direction, current.direction) < 0) {
+            CHECK(previous.direct == Vec3(0));
+            CHECK(current.direct == Vec3(0));
+        }
+        previous = current;
+    }
+    CHECK(previous.direction.x > 0);
+}
+
+TEST_CASE("Modern daylight keeps colours continuous on adjacent game ticks at dusk") {
+    using mm6r::game::GameClock;
+    std::ifstream file(std::filesystem::path(MM6R_RULES_DIR) / "mm6.json");
+    std::stringstream text;
+    text << file.rdbuf();
+    const auto sky = mm6r::rules::parseSkyRules(text.str(), "mm6.json").value();
+    const auto sample = [&](std::uint64_t tick, bool modern) {
+        GameClock clock;
+        clock.setTicks(tick);
+        constexpr double kDay = GameClock::kTicksPerMinute * GameClock::kMinutesPerDay;
+        const double days = static_cast<double>(tick) / kDay;
+        const auto sun = mm6r::rules::sunDirection(sky, clock.hour());
+        const auto moon = mm6r::rules::modernMoonDirection(sky, days);
+        const auto lit = static_cast<float>(mm6r::rules::moonLight(mm6r::rules::moonPhase(sky, days)));
+        // Hold the orbit fixed to isolate the two light calculations.
+        return modern ? modernDaylight(sun, moon, lit, 0) : mm6r::assets::daylight(sun, moon, lit, 0);
+    };
+    for (const auto tick : {5'112'839ULL, 5'482'354ULL}) {
+        CAPTURE(tick);
+        CHECK(glm::distance(sample(tick, false).direct, sample(tick + 1, false).direct) > 0.1f);
+        const auto before = sample(tick, true);
+        const auto after = sample(tick + 1, true);
+        CHECK(glm::dot(before.direction, after.direction) < -0.9f);
+        CHECK(before.direct == Vec3(0));
+        CHECK(after.direct == Vec3(0));
+        CHECK(glm::distance(before.ambient, after.ambient) < 0.0002f);
+    }
 }

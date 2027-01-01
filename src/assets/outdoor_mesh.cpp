@@ -172,8 +172,9 @@ WorldMesh buildOutdoorMesh(const data::OdmMap& map, const data::TileTable& tiles
             const Vec4 facing(static_cast<float>(face.normal[0]) / kFixed,
                               static_cast<float>(face.normal[1]) / kFixed,
                               static_cast<float>(face.normal[2]) / kFixed, 0.0f);
-            builder.addPolygon(face.texture, corners, 0.0f, 0, {.water = isWater(face.texture)}, false,
-                               facing);
+            const bool clickable = (face.attributes & data::OdmFace::kClickable) != 0 && face.event > 0;
+            builder.addPolygon(face.texture, corners, 0.0f, 0,
+                               {.water = isWater(face.texture), .clickable = clickable}, false, facing);
         }
     }
     return builder.finish(animations);

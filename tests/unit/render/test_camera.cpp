@@ -15,6 +15,45 @@ namespace {
 
 constexpr float kQuarter = glm::pi<float>() / 2.0f;
 
+TEST_CASE("Camera: sphere culling keeps the frustum edges and partial near and far caps") {
+    Camera camera;
+    camera.fieldOfView = kQuarter;
+    camera.nearPlane = 16;
+    camera.farPlane = 200;
+    const mm6r::render::Frustum view(camera, 1);
+    CHECK(view.intersects({100, -116, 0}, 12));
+    CHECK_FALSE(view.intersects({100, -118, 0}, 12));
+    CHECK(view.intersects({100, 0, 116}, 12));
+    CHECK_FALSE(view.intersects({100, 0, -118}, 12));
+    CHECK(view.intersects({8, 0, 0}, 9));
+    CHECK_FALSE(view.intersects({8, 0, 0}, 7));
+    CHECK(view.intersects({210, 0, 0}, 11));
+    CHECK_FALSE(view.intersects({210, 0, 0}, 9));
+    CHECK_FALSE(view.intersects({-20, 0, 0}, 5));
+}
+
+TEST_CASE("Camera: the culling volume follows the pitch, aspect and orientation of the rendered view") {
+    Camera camera;
+    camera.position = {-1306, 1240, 75};
+    camera.yaw = 2.913f;
+    for (const float pitch : {-1.54f, -0.59f, 0.24f, 1.53f}) {
+        camera.pitch = pitch;
+        for (const float aspect : {0.625f, 1.0f, 2.33f}) {
+            const mm6r::render::Frustum view(camera, aspect);
+            for (const float x : {-1.0f, 1.0f}) {
+                for (const float y : {-1.0f, 1.0f}) {
+                    const auto point = [&](float u, float v) {
+                        return camera.position + camera.through({u, v}, aspect) * 1000.0f;
+                    };
+                    CHECK(view.intersects(point(x, y), 0.5f));
+                    CHECK_FALSE(view.intersects(point(1.05f * x, y), 0.5f));
+                    CHECK_FALSE(view.intersects(point(x, 1.05f * y), 0.5f));
+                }
+            }
+        }
+    }
+}
+
 void checkVec(const Vec3& actual, const Vec3& expected) {
     CHECK(actual.x == doctest::Approx(expected.x).epsilon(1e-4));
     CHECK(actual.y == doctest::Approx(expected.y).epsilon(1e-4));

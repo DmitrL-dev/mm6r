@@ -17,6 +17,42 @@ A release is the entire process below, from a green `main` to published packages
 
 A tag is never placed on a red or unverified commit. If the tag build fails, the tag is deleted, the fix goes the usual way through a PR, then a new tag with the next `PATCH`.
 
+## macOS test builds
+
+On a Mac with limited memory, open the successful GitHub Actions CI run
+for the pull request revision you want to test. Under **Artifacts**, download
+**mm6r-macos**. Extract the download, then unzip the app archive inside.
+For a pull request, the inner filename identifies the merge commit tested
+by CI. Its ID can differ from the tip of the branch.
+
+After the unit tests the full macOS job runs `scripts/package_macos.py` and
+`scripts/check_package.py`, unpacks the zip away from the source tree and
+starts it with an empty game folder. It must load its own rules, report the
+missing game archive and keep a valid signature. The job retains the zip as
+`mm6r-macos`. This is an ad hoc signed test build (ADR-0020). The tag workflow
+still publishes only Windows packages.
+
+The zip name `mm6r-macos-YYYY-MM-DD-<commit>.zip` records the packaging date
+and the short ID of `HEAD`. If `git status --porcelain` reports changes,
+the name ends in `-dirty.zip`. The packager checks the format of all 21 WAV
+files in [ui/sounds](../../ui/sounds) and compares each archived resource
+with the corresponding file in the working tree.
+
+Check each unpacked build with `lipo -archs mm6r.app/Contents/MacOS/mm6r`.
+The packager copies the executable's `minos` to `LSMinimumSystemVersion` in
+`mm6r.app/Contents/Info.plist`. An arm64 build with a deployment target of
+26.0 requires Apple silicon and macOS 26.0 or later.
+
+For a new build, launch from Finder and check `~/Library/Application Support/mm6r/mm6r.log`.
+Look for `graphics API: Metal`. The `window:` line gives the window size in points
+and pixels and the scene size in pixels. Load a map for `first map frame` with the active
+`ModernGraphics` and `Models3D` modes and model counts. `WorldPass unavailable`
+reports a fallback to Classic for that frame. If `Saves` is read-only, the path
+after `the saves go into` should be under `VirtualStore/` in the same support folder.
+Check for `bedrock.png: 512x512 tile` loaded from the bundle's `Resources/ui/images`.
+On a machine that previously used a relative CLI path, check for `Possible older saves`
+and preserve both locations before attempting to recover any slots.
+
 ## Preparation (feature branch `release/vX.Y.Z`, via PR)
 
 - [ ] Version in `CMakeLists.txt` bumped.

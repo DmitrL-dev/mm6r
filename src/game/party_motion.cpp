@@ -123,6 +123,41 @@ float stepParty(PartyBody& body, const MotionInput& input, const rules::Movement
         at.position.x = from.x;
         at.position.y = from.y;
     }
+    // On the first stride from a wall, or while falling past a narrower
+    // chimney pot, the centre can cross a face before pushOut sees it.
+    // Stay on the side we came from. The cap remains a normal landing.
+    for (const auto& c : around.chimneys) {
+        const auto d = at.position - c.foot;
+        // Predict the same gravity step used below. A save or a beacon
+        // can capture the position before the next horizontal correction.
+        const float fall = body.onGround ? 0.f : body.verticalSpeed - movement.gravity * seconds;
+        const float z = d.z + std::min(0.f, (body.flying ? flightRise : fall) * seconds);
+        if (z >= c.cap.x || d.z < -.5f * c.shoulder.y - movement.stepHeight)
+            continue;
+        const Vec3 across(-c.downhill.y, c.downhill.x, 0);
+        const float half = c.shoulder.y;
+        const float reach = std::max(std::abs(glm::dot(d, c.downhill)), std::abs(glm::dot(d, across)));
+        if (reach > half)
+            continue;
+        // A low step can lead onto the cap. Beyond its lip the tapered
+        // wall has no floor above it to stop a flight through the bevel.
+        if (d.z + movement.stepHeight >= c.cap.x) {
+            const float taper = std::max(0.f, (z - c.shoulder.x) / (c.cap.x - c.shoulder.x));
+            if (reach < c.cap.y || reach >= std::lerp(half, c.cap.y, taper))
+                continue;
+            // The floor polygons include one edge of each pair of opposite rims.
+            if (reach == c.cap.y) {
+                const auto rim = around.ground(at.position);
+                if (rim && rim->height >= c.foot.z + c.cap.x)
+                    continue;
+            }
+        }
+        const auto before = from - c.foot;
+        const float x = glm::dot(before, c.downhill), y = glm::dot(before, across);
+        const auto side = std::abs(x) > std::abs(y) ? c.downhill : across;
+        const float edge = std::copysign(half + movement.radius, glm::dot(before, side));
+        at.position += side * (edge - glm::dot(d, side));
+    }
     if (around.pushOut) {
         at.position = around.pushOut(at.position);
     }
@@ -393,7 +428,9 @@ Surroundings indoorSurroundings(const Collider& collider, const rules::Movement&
 
 Surroundings surroundingsOf(const World& world, const rules::Movement& movement) {
     if (const data::OutdoorMapFiles* map = world.outdoor()) {
-        return outdoorSurroundings(map->geometry, world.tiles(), world.collider(), movement);
+        auto around = outdoorSurroundings(map->geometry, world.tiles(), world.collider(), movement);
+        around.chimneys = world.chimneys();
+        return around;
     }
     if (world.indoor() != nullptr) {
         return indoorSurroundings(world.collider(), movement);

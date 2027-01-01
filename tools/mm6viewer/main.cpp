@@ -464,7 +464,9 @@ private:
             m_mapStatus = map.error().message + " " + map.error().context;
             return;
         }
-        if (!createView(map.value(), render::MapView::createIndoor)) {
+        if (!createView(map.value(), [](const auto& catalog, const auto& files) {
+                return render::MapView::createIndoor(catalog, files);
+            })) {
             return;
         }
         const auto& geometry = map.value().geometry;

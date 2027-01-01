@@ -2,6 +2,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -92,7 +93,14 @@ TEST_CASE("render: the draws of a frame keep within what bgfx's Vulkan holds of 
     constexpr std::size_t kCasterDraws = 8000;
     const auto world = worldDrawUniformBytes("spirv");
     const auto caster = fireShadowDrawUniformBytes("spirv");
+    const auto actor = worldDrawUniformBytes("spirv", true);
+    const auto actorCaster = fireShadowDrawUniformBytes("spirv", true);
     REQUIRE(world.has_value());
     REQUIRE(caster.has_value());
-    CHECK((*world * kWorldDraws) + (*caster * kCasterDraws) <= kFrameBytes);
+    REQUIRE(actor.has_value());
+    REQUIRE(actorCaster.has_value());
+    // Bound any mix of rigid and animated draws, including repeated views of
+    // a single actor in several faces of a fire shadow cube.
+    CHECK(std::max(*world, *actor) * kWorldDraws + std::max(*caster, *actorCaster) * kCasterDraws <=
+          kFrameBytes);
 }

@@ -48,6 +48,12 @@ Vec3 seen(const SkyRules& rules, double declination, double angle) {
     return glm::normalize(Vec3(static_cast<float>(east), static_cast<float>(north), static_cast<float>(up)));
 }
 
+Vec3 moonAt(const SkyRules& rules, double days, double elongation) {
+    const double hour = (days - std::floor(days)) * kHoursPerDay;
+    const double declination = radians(rules.swing) * std::sin(2.0 * kPi * days / rules.swingDays);
+    return seen(rules, declination, hourAngle(rules, hour) - elongation);
+}
+
 } // namespace
 
 Vec3 sunDirection(const SkyRules& rules, double hour) noexcept {
@@ -64,10 +70,19 @@ double moonLight(double phase) noexcept {
 }
 
 Vec3 moonDirection(const SkyRules& rules, double days) noexcept {
-    const double hour = (days - std::floor(days)) * kHoursPerDay;
-    const double angle = hourAngle(rules, hour) - (2.0 * kPi * moonPhase(rules, days));
-    const double declination = radians(rules.swing) * std::sin(2.0 * kPi * days / rules.swingDays);
-    return seen(rules, declination, angle);
+    return moonAt(rules, days, 2.0 * kPi * moonPhase(rules, days));
+}
+
+Vec3 modernMoonDirection(const SkyRules& rules, double days) noexcept {
+    // Exact calendar opposition always falls at noon in MM6. The second-order
+    // equation of centre lets the apparent opposition drift into the night.
+    // Weighting by the lit fraction preserves conjunction at every new moon.
+    const double phase = moonPhase(rules, days);
+    const double cycle = std::remainder(days - rules.newAt, rules.anomalyDays) / rules.anomalyDays;
+    const double anomaly = 2.0 * kPi * cycle;
+    const double e = rules.eccentricity;
+    const double centre = 2.0 * e * std::sin(anomaly) + 1.25 * e * e * std::sin(2.0 * anomaly);
+    return moonAt(rules, days, 2.0 * kPi * phase + moonLight(phase) * centre);
 }
 
 Vec3 toStars(const SkyRules& rules, double hour, Vec3 seen) noexcept {
@@ -103,6 +118,8 @@ Result<SkyRules> parseSkyRules(std::string_view json, std::string_view source) {
         out.newAt = moon.at("newAt").get<double>();
         out.swing = moon.at("swing").get<double>();
         out.swingDays = moon.at("swingDays").get<double>();
+        out.anomalyDays = moon.value("anomalyDays", out.month);
+        out.eccentricity = moon.value("eccentricity", 0.0);
     } catch (const nlohmann::json::exception& error) {
         return makeError(error.what(), where);
     }
@@ -111,6 +128,12 @@ Result<SkyRules> parseSkyRules(std::string_view json, std::string_view source) {
         return makeError("a sunrise before the sunset within the day, a month and a swing of days above 0, "
                          "a latitude within 90",
                          where);
+    }
+    if (out.anomalyDays <= 0.0) {
+        return makeError("the moon's anomalistic period must be positive", where);
+    }
+    if (out.eccentricity < 0.0 || out.eccentricity >= 1.0) {
+        return makeError("the moon's eccentricity must be in [0, 1)", where);
     }
     return out;
 }

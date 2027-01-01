@@ -1,8 +1,10 @@
 #pragma once
 
+#include "mm6r/assets/actor.h"
 #include "mm6r/assets/art_pack.h"
 #include "mm6r/assets/fire_sprites.h"
 #include "mm6r/assets/made_images.h"
+#include "mm6r/assets/surface.h"
 #include "mm6r/core/image.h"
 #include "mm6r/core/result.h"
 #include "mm6r/data/blv.h"
@@ -26,6 +28,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -107,6 +110,15 @@ public:
     // exist or does not decode.
     [[nodiscard]] std::vector<core::Image> textureLevels(std::string_view name, bool colorKey = false) const;
 
+    // Map coordinates use the original dimensions even when the GPU gets
+    // a larger picture. Missing mip levels are made on upload.
+    struct WorldTexture {
+        IVec2 size{0};
+        std::vector<core::Image> levels;
+        bool original = false; // from bitmaps.lod, without a patch or art pack
+    };
+    [[nodiscard]] WorldTexture worldTexture(std::string_view name, bool colorKey = false) const;
+
     // Names of the indoor maps (*.blv of games.lod) without the extension.
     [[nodiscard]] std::span<const std::string> indoorMaps() const noexcept { return m_indoorMaps; }
 
@@ -136,10 +148,15 @@ public:
 
     // Our own pictures of the interface (ui/images): an icon named <name>.png
     // is read from there.
-    void setOwnImages(std::filesystem::path directory) { m_ownImages = std::move(directory); }
-    // The art pack (07): what stands for the original's pictures.
-    void setArtPack(ArtPack pack) { m_artPack = std::move(pack); }
-    [[nodiscard]] const ArtPack& artPack() const noexcept { return m_artPack; }
+    void setOwnImages(std::filesystem::path directory, const std::map<int, int>& streetKinds = {});
+    // The fitted head for the residents of every view made from now on, after
+    // setOwnImages. Returns whether it is in use: without a complete
+    // ui/models/resident_head.json the generated heads stay.
+    bool setSculptedHeads(bool on);
+    [[nodiscard]] const ResidentArt& residents() const noexcept { return m_residents; }
+    [[nodiscard]] const ArchitectureArt& architecture() const noexcept { return m_architecture; }
+    void setArtPacks(Resolver packs) { m_artPacks = std::move(packs); }
+    [[nodiscard]] const Resolver& artPacks() const noexcept { return m_artPacks; }
     // The kinds of fire of ours (ui/fires.json); none, no fire of ours.
     void setFireKinds(std::vector<FireKind> kinds) { m_fireKinds = std::move(kinds); }
     [[nodiscard]] std::span<const FireKind> fireKinds() const noexcept { return m_fireKinds; }
@@ -179,8 +196,10 @@ private:
     data::SpriteFrameTable m_frames;
     Tables m_tables;
     MadeImages m_made;
-    ArtPack m_artPack;
+    Resolver m_artPacks;
     std::filesystem::path m_ownImages;
+    ResidentArt m_residents;
+    ArchitectureArt m_architecture;
     std::vector<FireKind> m_fireKinds;
     std::vector<ObjectLight> m_objectLights;
     std::vector<std::string> m_stillWater;

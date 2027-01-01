@@ -48,9 +48,8 @@ public:
     // `place`; higher and faster by `pitch`. False if it cannot be read.
     bool play(const Wave& wave, float volume = 1.0f, std::optional<Place> place = std::nullopt,
               float pitch = 1.0f);
-    // Plays `wave` over and over as the sound of `key`, flat or from
-    // `place`: the same one goes on (there, if it moved), another takes its
-    // place.
+    // Loops `wave` under `key`. The same wave keeps its playback position
+    // as its volume and place change, even at zero volume.
     void loop(int key, const Wave& wave, float volume = 1.0f, std::optional<Place> place = std::nullopt);
     // Plays `wave` once as the sound of `key`, flat (a video's): another
     // of the key stops, stop stops it. False if it cannot be read.
@@ -58,6 +57,9 @@ public:
     // Says `wave` as the speaker of `key`, flat: the same one goes on if it
     // still sounds, another is cut off. False if it cannot be read.
     bool say(int key, const Wave& wave, float volume = 1.0f);
+    // Changes a playing sound's own volume without moving or restarting it.
+    // False if the key is unused or the sound has ended.
+    bool setLevel(int key, float volume);
     // Stops the sound of `key`, if any.
     void stop(int key);
     // Where the listener is and which way it looks (z up).
@@ -76,6 +78,9 @@ public:
     // The volume the sound of `key` is played at now (its own by its
     // kind's); 0 with none.
     [[nodiscard]] float volumeOf(int key) const;
+    // How far into the sound of `key` the mixer is, in seconds; nullopt with
+    // none or once it has ended.
+    [[nodiscard]] std::optional<double> timeOf(int key) const;
     // Lets go of the sounds that have ended; without a device it first
     // mixes `seconds` of them.
     void update(float seconds = 0.0f);
@@ -93,6 +98,7 @@ public:
     // Whether the music played once has come to its end.
     [[nodiscard]] bool musicEnded() const;
     // Holds the music where it is, or lets it go on.
+    // A track selected while paused waits at its requested start position.
     void pauseMusic(bool paused);
     // The music's own volume (0 to 1), under the volume of everything.
     void setMusicVolume(float volume);

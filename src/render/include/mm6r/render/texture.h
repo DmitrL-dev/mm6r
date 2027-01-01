@@ -25,12 +25,19 @@ public:
     // the previous one; missing smaller levels down to 1x1 are made with
     // core::downsample.
     Texture(std::span<const core::Image> levels, Filter filter, Wrap wrap);
+    // One level of `size` pixels, clamped at the edges, whose picture changes
+    // (a film's frames): nothing in it till the first update.
+    [[nodiscard]] static Texture changing(IVec2 size, Filter filter);
     ~Texture();
 
     Texture(Texture&& other) noexcept;
     Texture& operator=(Texture&& other) noexcept;
     Texture(const Texture&) = delete;
     Texture& operator=(const Texture&) = delete;
+
+    // Puts `image`, opaque, into a changing texture of its size; false (and
+    // the texture as it was) for any other.
+    bool update(const core::Image& image);
 
     [[nodiscard]] bool valid() const noexcept { return m_handle != kInvalid; }
     [[nodiscard]] IVec2 size() const noexcept { return m_size; }
@@ -53,6 +60,7 @@ private:
     u16 m_handle = kInvalid;
     IVec2 m_size{};
     u32 m_filter = 0; // the filter's sampler flags, no wrapping
+    bool m_changing = false;
 };
 
 } // namespace mm6r::render

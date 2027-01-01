@@ -72,6 +72,7 @@ private:
     std::unique_ptr<Movie> m_movie;                      // the stage's
     TitleFlow::Stage m_playing = TitleFlow::Stage::Done; // what m_movie is of
     std::size_t m_playingVideo = 0;
+    float m_reveal = 0.0f; // seconds the title still comes out of black after a video
 
     render::Texture m_title;
     std::vector<std::array<render::Texture, 4>> m_hover; // by frame, by button

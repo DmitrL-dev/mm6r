@@ -50,7 +50,15 @@ core::Result<bgfx::ProgramHandle> loadProgram(const shaders::Blob* vertex, const
         }
         return core::makeError("shaders were not built for this graphics API", profile);
     }
-    return bgfx::createProgram(vs, fs, true);
+    // A mismatched pair can fail before bgfx takes ownership. Release our
+    // references explicitly in either case. A linked program holds its own.
+    const auto program = bgfx::createProgram(vs, fs);
+    bgfx::destroy(vs);
+    bgfx::destroy(fs);
+    if (!bgfx::isValid(program)) {
+        return core::makeError("could not link shader program", profile);
+    }
+    return program;
 }
 
 } // namespace mm6r::render

@@ -41,6 +41,8 @@ struct OutdoorBackground::State {
     bgfx::UniformHandle moon = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle moonLight = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle clouds = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle atmosphere = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle skyEvents = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle stars = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle waterLook = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle waterColourUniform = BGFX_INVALID_HANDLE;
@@ -76,6 +78,8 @@ OutdoorBackground::create(std::span<const core::Image> water) {
     state->moon = bgfx::createUniform("u_moon", bgfx::UniformType::Vec4);
     state->moonLight = bgfx::createUniform("u_moonLight", bgfx::UniformType::Vec4);
     state->clouds = bgfx::createUniform("u_clouds", bgfx::UniformType::Vec4);
+    state->atmosphere = bgfx::createUniform("u_atmosphere", bgfx::UniformType::Vec4);
+    state->skyEvents = bgfx::createUniform("u_skyEvents", bgfx::UniformType::Vec4);
     state->stars = bgfx::createUniform("u_stars", bgfx::UniformType::Vec4, 3);
     state->waterLook = bgfx::createUniform("u_water", bgfx::UniformType::Vec4);
     state->waterColourUniform = bgfx::createUniform("u_waterColour", bgfx::UniformType::Vec4);
@@ -95,6 +99,8 @@ OutdoorBackground::create(std::span<const core::Image> water) {
 
 OutdoorBackground::~OutdoorBackground() {
     bgfx::destroy(m_state->triangle);
+    bgfx::destroy(m_state->skyEvents);
+    bgfx::destroy(m_state->atmosphere);
     bgfx::destroy(m_state->clouds);
     bgfx::destroy(m_state->waveSampler);
     bgfx::destroy(m_state->waveTurnsUniform);
@@ -187,7 +193,7 @@ void OutdoorBackground::draw(const Camera& camera, IVec2 viewport, double second
     const std::array<float, 4> mistAt{mistRange.x, mistRange.y, 0.0f, 0.0f};
     bgfx::setUniform(m_state->mist, mistColour.data());
     bgfx::setUniform(m_state->mistRange, mistAt.data());
-    const std::array<float, 4> sun{sky.sun.x, sky.sun.y, sky.sun.z, 0.0f};
+    const std::array<float, 4> sun{sky.sun.x, sky.sun.y, sky.sun.z, sky.modern ? 1.0f : 0.0f};
     const std::array<float, 4> moon{sky.moon.x, sky.moon.y, sky.moon.z, sky.moonLit};
     const std::array<float, 4> moonLight{sky.moonLight.x, sky.moonLight.y, sky.moonLight.z, 0.0f};
     const std::array<float, 4> clouds{sky.cover, sky.cloudSize,
@@ -197,6 +203,10 @@ void OutdoorBackground::draw(const Camera& camera, IVec2 viewport, double second
     bgfx::setUniform(m_state->moon, moon.data());
     bgfx::setUniform(m_state->moonLight, moonLight.data());
     bgfx::setUniform(m_state->clouds, clouds.data());
+    const auto weather = sky.modern && sky.atmosphere.active ? sky.atmosphere.weather : Vec4(0);
+    const auto events = sky.modern && sky.atmosphere.active ? sky.atmosphere.events : Vec4(0);
+    bgfx::setUniform(m_state->atmosphere, glm::value_ptr(weather));
+    bgfx::setUniform(m_state->skyEvents, glm::value_ptr(events));
     const std::array<float, 12> stars{sky.stars[0].x, sky.stars[0].y, sky.stars[0].z, 0.0f,
                                       sky.stars[1].x, sky.stars[1].y, sky.stars[1].z, 0.0f,
                                       sky.stars[2].x, sky.stars[2].y, sky.stars[2].z, 0.0f};

@@ -2,6 +2,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cctype>
 #include <charconv>
 #include <format>
@@ -25,6 +26,9 @@ constexpr std::string_view kAlwaysRun = "AlwaysRun";
 constexpr std::string_view kJumpFlies = "JumpFlies";
 constexpr std::string_view kWalkSound = "WalkSound";
 constexpr std::string_view kShowDamage = "ShowDamage";
+constexpr std::string_view kModels3D = "Models3D";
+constexpr std::string_view kSculptedHeads = "SculptedHeads";
+constexpr std::string_view kModernGraphics = "ModernGraphics";
 constexpr std::string_view kHeight = "WindowHeight";
 // The command "fullscreen" has its own name here, beside the setting
 // Fullscreen.
@@ -105,7 +109,9 @@ core::Result<Settings> readSettings(const IniFile& file, const IniFile& defaults
              {std::pair{kFullscreen, &out.display.fullscreen}, std::pair{kMaximized, &out.display.maximized},
               std::pair{kInvertMouse, &out.invertMouse}, std::pair{kAlwaysRun, &out.alwaysRun},
               std::pair{kJumpFlies, &out.jumpFlies}, std::pair{kWalkSound, &out.walkSound},
-              std::pair{kShowDamage, &out.showDamage}}) {
+              std::pair{kShowDamage, &out.showDamage}, std::pair{kModels3D, &out.models3D},
+              std::pair{kSculptedHeads, &out.sculptedHeads},
+              std::pair{kModernGraphics, &out.modernGraphics}}) {
             if (lower == lowered(name)) {
                 flag = target;
             }
@@ -151,6 +157,22 @@ core::Result<Settings> readSettings(const IniFile& file, const IniFile& defaults
         return keys.error();
     }
     out.keys = std::move(keys).value();
+    // Settings saved before outdoor visits can already use L or F3. A
+    // new default must not take an existing command away from the player.
+    for (const auto& added : app::commands()) {
+        if ((added.name != "localJournal" && added.name != "liveWeather") ||
+            file.get(kSettingsSection, added.name))
+            continue;
+        std::erase_if((out.keys.*added.binding).inputs, [&](const Input& input) {
+            return std::ranges::any_of(app::commands(), [&](const Command& other) {
+                if (other.name == added.name || mayShareKeys(added.name, other.name))
+                    return false;
+                return std::ranges::any_of((out.keys.*other.binding).inputs, [&](const Input& existing) {
+                    return existing.key == input.key && existing.button == input.button;
+                });
+            });
+        });
+    }
     return out;
 }
 
@@ -170,7 +192,9 @@ void putSettings(IniFile& file, const Settings& settings) {
     for (const auto& [key, on] :
          {std::pair{kInvertMouse, settings.invertMouse}, std::pair{kAlwaysRun, settings.alwaysRun},
           std::pair{kJumpFlies, settings.jumpFlies}, std::pair{kWalkSound, settings.walkSound},
-          std::pair{kShowDamage, settings.showDamage}}) {
+          std::pair{kShowDamage, settings.showDamage}, std::pair{kModels3D, settings.models3D},
+          std::pair{kSculptedHeads, settings.sculptedHeads},
+          std::pair{kModernGraphics, settings.modernGraphics}}) {
         file.set(kSettingsSection, key, on ? "1" : "0");
     }
     for (const auto& command : commands()) {

@@ -2,6 +2,7 @@
 
 #include "mm6r/core/random.h"
 #include "mm6r/core/result.h"
+#include "mm6r/core/roof.h"
 #include "mm6r/core/types.h"
 #include "mm6r/data/evt.h"
 #include "mm6r/data/map_files.h"
@@ -64,6 +65,9 @@ struct SavedPerson;
 } // namespace mm6r::data
 
 namespace mm6r::game {
+
+// A safe place on a new chimney when the old roof position is inside it.
+[[nodiscard]] std::optional<Vec3> chimneyLanding(Vec3 feet, std::span<const core::RoofChimney> chimneys);
 
 // Where the party stands: its feet in map units and its yaw in radians, 0
 // along +x (east), counter-clockwise.
@@ -267,6 +271,7 @@ public:
 
     // The current map, or nullptr when it is of the other kind (or none).
     [[nodiscard]] const data::OutdoorMapFiles* outdoor() const noexcept;
+    [[nodiscard]] const data::EvtScript& mapEvents() const noexcept { return m_script.events; }
     [[nodiscard]] const data::IndoorMapFiles* indoor() const noexcept;
     // How many times events changed the map's faces or lights (SetTexture,
     // SetFaceBit, SetLight: the map as indoor() and outdoor() give it).
@@ -275,11 +280,17 @@ public:
     // What the party collides with on the current map, and the terrain tiles
     // of the map source.
     [[nodiscard]] const Collider& collider() const noexcept { return m_collider; }
+    // Optional landing surfaces of the current outdoor view. An empty
+    // surface set returns the collider to the original map.
+    void setRoofs(std::span<const std::array<Vec3, 3>> roofs,
+                  std::span<const core::RoofChimney> chimneys = {});
     [[nodiscard]] const data::TileTable& tiles() const noexcept { return m_maps->tiles(); }
 
     [[nodiscard]] const Placement& party() const noexcept { return m_body.placement; }
     [[nodiscard]] const PartyBody& body() const noexcept { return m_body; }
-    void placeParty(Placement placement) noexcept { m_body.placement = placement; }
+    void placeParty(Placement placement) noexcept;
+    void turnParty(float radians) noexcept { m_body.placement.yaw += radians; }
+    [[nodiscard]] std::span<const core::RoofChimney> chimneys() const noexcept { return m_chimneys; }
     // Throws the party up at `speed` units a second, its landing hurting no
     // one (Jump; read from the exe).
     void leap(float speed) noexcept {
@@ -298,6 +309,14 @@ public:
     // ground into the bag ("You found an item (%s)!"). Returns whether it
     // did either.
     bool act(Vec3 eye, Vec3 direction, float reach);
+    struct OutdoorFace {
+        std::size_t model = 0, face = 0;
+        u16 event = 0;
+        bool operator==(const OutdoorFace&) const = default;
+    };
+    // Exact map polygon whose event was run by the last click or trigger.
+    // A shared script number alone does not distinguish a sign from a door.
+    [[nodiscard]] std::optional<OutdoorFace> actedFace() const noexcept { return m_actedFace; }
     // What actNearest looks at: anything, or what lies on the ground only:
     // the items and the dead (the key held, the user's design).
     enum class Nearest : std::uint8_t { Anything, Lying };
@@ -464,6 +483,8 @@ public:
     using VisitedPlace = std::pair<std::string, std::uint32_t>;
     [[nodiscard]] const std::set<VisitedPlace>& visitedPlaces() const noexcept { return m_visitedOn; }
     void setVisitedPlaces(std::set<VisitedPlace> places) { m_visitedOn = std::move(places); }
+    [[nodiscard]] std::set<std::string>& storyFlags() noexcept { return m_storyFlags; }
+    [[nodiscard]] const std::set<std::string>& storyFlags() const noexcept { return m_storyFlags; }
     // Houses known by number alone, of a save from before the maps were
     // kept: on any map, but for one that stands on several (2DEvents.txt
     // names more than one map), as no map tells which of them it was.
@@ -1172,6 +1193,11 @@ public:
     // naming a house of 2DEvents.txt (a dungeon's door) shows it as a house
     // the party is in.
     [[nodiscard]] bool atEntrance() const noexcept { return m_entrance && m_house == m_entrance->house; }
+    // Only a direct outdoor action can ask to enter a house without moving.
+    // The last acted face alone can outlive a refusal or another script.
+    [[nodiscard]] std::optional<OutdoorFace> entranceDoor() const noexcept {
+        return atEntrance() && !m_entrance->move ? m_entrance->door : std::nullopt;
+    }
     // One naming none asks as a house without one of 2DEvents.txt (house()
     // has number kWayOut and no picture): the way out of the map the party
     // is on, or the way into one of `setEnteredWithout`.
@@ -1580,6 +1606,7 @@ private:
         std::optional<std::size_t> monster;    // its index in the map's state
         std::optional<std::size_t> decoration; // its place among the map's decorations
         float distance = std::numeric_limits<float>::infinity();
+        std::optional<OutdoorFace> face;
     };
     // The hint of event `event` of the map's script: the name of the house
     // it lets the party into, or its Hint record.
@@ -1642,6 +1669,8 @@ private:
     std::string m_file;
     std::variant<std::monostate, data::OutdoorMapFiles, data::IndoorMapFiles> m_map;
     Collider m_collider;
+    std::vector<std::array<Vec3, 3>> m_roofs;
+    std::vector<core::RoofChimney> m_chimneys;
     std::vector<FaceBox> m_faceBoxes;
     std::optional<Doors> m_doors;
     PartyBody m_body;
@@ -1719,6 +1748,7 @@ private:
         Vec3 eye{0.0f};
     };
     std::optional<Acting> m_acting;
+    std::optional<OutdoorFace> m_actedFace;
     std::vector<TrapBurst> m_trapBursts;
     // A trapped `chest` opened by a click: disarmed, or its trap goes off
     // (true: it stays shut).
@@ -1762,7 +1792,8 @@ private:
     std::vector<std::pair<Action, ActionParams>> m_logOnMap; // logOnMap's
     std::set<std::uint32_t> m_visited;                       // by number alone: visitedHouses
     std::set<VisitedPlace> m_visitedOn;                      // by map: visitedPlaces
-    std::vector<std::pair<std::string, int>> m_portalTowns;  // setPortalTowns
+    std::set<std::string> m_storyFlags;
+    std::vector<std::pair<std::string, int>> m_portalTowns; // setPortalTowns
     // The party in house `number`: visited, its news picked, the town's
     // map its last town (setPortalTowns).
     void enterHouse(std::uint32_t number);
@@ -1803,6 +1834,7 @@ private:
         std::optional<Move> move; // none: the party stays where it is
         std::uint16_t event = 0;  // what goes on after it
         std::size_t next = 0;
+        std::optional<OutdoorFace> door = std::nullopt;
     };
     std::optional<Entrance> m_entrance; // shown, the move waiting
     bool m_entranceAtStart = false;     // it comes out at the party start of its map

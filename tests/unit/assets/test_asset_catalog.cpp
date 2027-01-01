@@ -1,5 +1,6 @@
 #include "mm6r/assets/asset_catalog.h"
 #include "mm6r/assets/smacker_video.h"
+#include "mm6r/core/png.h"
 #include "mm6r/ui/paper_doll.h"
 
 #include <doctest/doctest.h>
@@ -328,6 +329,75 @@ TEST_CASE("AssetCatalog gives every mip level of a texture") {
     CHECK(levels[0].width() == 8);
     CHECK(levels[0].height() == 4);
     CHECK(catalog.value().textureLevels("missing").empty());
+}
+
+TEST_CASE("AssetCatalog: a patch and an art pack can replace a tile without changing its size") {
+    const TempDir dir;
+    writeGame(dir);
+    dir.write(
+        "Data/00 patch.bitmaps.lod",
+        LodBuilder("MMVI", "Patch").directory("bitmaps").entry("cobble", image("cobble", 2, 2, 3)).build());
+    auto catalog = AssetCatalog::open(dir.path());
+    REQUIRE(catalog.ok());
+    const auto patched = catalog.value().worldTexture("cobble");
+    REQUIRE_FALSE(patched.levels.empty());
+    CHECK_FALSE(patched.original);
+    const auto grass = catalog.value().worldTexture("bark");
+    REQUIRE(grass.original);
+    dir.write("art/manifest.json", R"({"entries":{"tex/bark":{"albedo":"copy.png"}}})");
+    dir.write("art/copy.png", mm6r::core::encodePng(grass.levels.front()));
+    catalog.value().setArtPacks(mm6r::assets::Resolver::open(dir.path() / "art"));
+    const auto copy = catalog.value().worldTexture("bark");
+    REQUIRE_FALSE(copy.levels.empty());
+    CHECK(copy.levels.front().pixels() == grass.levels.front().pixels());
+    CHECK_FALSE(copy.original);
+}
+
+TEST_CASE("AssetCatalog: HD changes the pixels but keeps the map scale and the shore mask") {
+    const TempDir dir;
+    writeGame(dir);
+    auto tile = image("slab", 2, 2, 3);
+    tile[48] = std::byte{0}; // transparent only when keyed
+    dir.write("Data/BITMAPS.LOD", LodBuilder("MMVI", "Textures")
+                                      .directory("bitmaps")
+                                      .entry("slab", tile)
+                                      .entry("broken", image("broken", 2, 2, 7))
+                                      .build());
+    auto catalog = AssetCatalog::open(dir.path());
+    REQUIRE(catalog.ok());
+    dir.write("art/manifest.json", R"({"entries":{"tex/slab":{"albedo":"hd.png"},
+                                                "tex/absent":{"albedo":"hd.png"},
+                                                "tex/broken":{"albedo":"bad.png"}}})");
+    mm6r::core::Image hd(4, 4);
+    for (auto& pixel : hd.pixels()) {
+        pixel = {12, 34, 56, 255};
+    }
+    hd.at(3, 3).a = 100;
+    dir.write("art/hd.png", mm6r::core::encodePng(hd));
+    dir.write("art/bad.png", "broken");
+    catalog.value().setArtPacks(mm6r::assets::Resolver::open(dir.path() / "art"));
+    const auto world = catalog.value().worldTexture("SLAB", true);
+    REQUIRE(world.levels.size() == 1);
+    CHECK(world.size == mm6r::IVec2(2, 2));
+    const auto& picture = world.levels.front();
+    REQUIRE(picture.width() == 4);
+    REQUIRE(picture.height() == 4);
+    CHECK(picture.at(0, 0).a == 0);
+    CHECK(picture.at(1, 1).a == 0);
+    CHECK(picture.at(2, 1) == hd.at(2, 1));
+    CHECK(picture.at(1, 2) == hd.at(1, 2));
+    CHECK(picture.at(3, 3).a == 100);
+    const auto regular = catalog.value().worldTexture("slab");
+    REQUIRE_FALSE(regular.levels.empty());
+    CHECK(regular.levels.front().at(0, 0).a == 255);
+    const auto raw = catalog.value().textureLevels("slab", true);
+    REQUIRE_FALSE(raw.empty());
+    CHECK(raw.front().width() == 2);
+    CHECK(raw.front().at(1, 1).r == 3);
+    CHECK(catalog.value().worldTexture("absent").levels.empty());
+    const auto fallback = catalog.value().worldTexture("broken");
+    REQUIRE_FALSE(fallback.levels.empty());
+    CHECK(fallback.levels.front().at(0, 0).r == 7);
 }
 
 TEST_CASE("AssetCatalog fails without the archives") {

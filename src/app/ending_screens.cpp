@@ -2,6 +2,7 @@
 
 #include "mm6r/core/log.h"
 
+#include <algorithm>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -23,6 +24,9 @@ constexpr float kStoryMore = 7.0f;  // of one won: five lines so much taller
 constexpr float kStoryLines = 5.0f;
 constexpr float kTimeLess = 5.0f; // two lines and so much above the bottom
 constexpr u32 kInk = 0x000000FF;
+// The picture out of the black the last video went into; cut to at once
+// where that one was skipped.
+constexpr float kRevealSeconds = 0.4f;
 
 } // namespace
 
@@ -68,7 +72,9 @@ EndingScreens::EndingScreens(const assets::AssetCatalog& catalog, const rules::S
 void EndingScreens::followFlow() {
     m_movie.reset(); // its sound stopped before the next one's begins
     while (!m_movie && m_flow.showsVideo()) {
-        m_movie = Movie::open(*m_catalog, m_ending.videos.at(m_flow.video()), m_mixer);
+        const auto video = m_flow.video();
+        m_movie = Movie::open(*m_catalog, m_ending.videos.at(video), m_mixer,
+                              {.in = video == 0, .out = video + 1 == m_ending.videos.size()});
         if (!m_movie) {
             m_flow.videoEnded();
         }
@@ -76,9 +82,11 @@ void EndingScreens::followFlow() {
 }
 
 void EndingScreens::update(float seconds) {
+    m_reveal = std::max(0.0f, m_reveal - seconds);
     if (m_movie && !m_movie->update(seconds)) {
         m_flow.videoEnded();
         followFlow();
+        m_reveal = m_flow.showsVideo() ? 0.0f : kRevealSeconds;
     }
     m_flow.update(seconds);
 }
@@ -104,12 +112,21 @@ void EndingScreens::draw(render::Canvas& canvas, IVec2 viewport) const {
         m_movie->draw(canvas, viewport);
         return;
     }
-    const Vec2 frame(static_cast<float>(viewport.x), static_cast<float>(viewport.y));
-    const float scale = frame.y / kScreen.y;
-    const Vec2 origin((frame.x - (kScreen.x * scale)) / 2.0f, 0.0f);
+    drawCard(canvas, viewport);
+    if (m_reveal > 0.0f) {
+        canvas.fill({0.0f, 0.0f}, Vec2(viewport), blackOver(m_reveal / kRevealSeconds));
+    }
+}
+
+void EndingScreens::drawCard(render::Canvas& canvas, IVec2 viewport) const {
+    const Vec2 frame(viewport);
+    // Where the videos before it were, to the pixel.
+    const auto rect = legacyRect(viewport);
+    const float scale = static_cast<float>(rect.size.y) / kScreen.y;
+    const Vec2 origin(rect.origin);
     canvas.fill({0.0f, 0.0f}, frame, 0x000000FFU);
     if (m_picture.valid()) {
-        const render::Canvas::Quad quad{.position = origin, .size = kScreen * scale};
+        const render::Canvas::Quad quad{.position = origin, .size = Vec2(rect.size)};
         canvas.draw(m_picture, std::span(&quad, 1));
     }
     if (!m_fontTexture.valid()) {

@@ -86,6 +86,7 @@ TEST_CASE("platform: mouse events carry position, button and wheel") {
     SDL_Event press{};
     press.button.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
     press.button.button = SDL_BUTTON_RIGHT;
+    press.button.clicks = 2;
     press.button.down = true;
     EventQueue::push(press);
 
@@ -113,6 +114,7 @@ TEST_CASE("platform: mouse events carry position, button and wheel") {
     REQUIRE(down.has_value());
     CHECK(down->type == Event::Type::MouseDown);
     CHECK(down->button == MouseButton::Right);
+    CHECK(down->clicks == 2);
 
     const auto up = pollEvent();
     REQUIRE(up.has_value());

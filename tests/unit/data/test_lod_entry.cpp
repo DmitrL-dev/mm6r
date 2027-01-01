@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <ostream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -104,6 +105,32 @@ TEST_CASE("unpackMapEntry reads a save's own map, the size of its whole entry fi
     const auto result = unpackMapEntry(entry, "oute3.ddm");
     REQUIRE(result.ok());
     CHECK(asString(result.value()) == std::string(kText));
+}
+
+TEST_CASE("unpackMapEntry checks the CRC and size of a Steam map before any padding") {
+    auto entry = mapEntry(kText);
+    const auto trailer = entry.size() - 4; // replace the zlib Adler-32
+    entry.resize(trailer + 8);
+    const auto crc = crc32(0, reinterpret_cast<const Bytef*>(kText.data()), static_cast<uInt>(kText.size()));
+    put32(entry, trailer, static_cast<std::uint32_t>(crc));
+    put32(entry, trailer + 4, static_cast<std::uint32_t>(kText.size()));
+    SUBCASE("padding belongs to the entry but not to the stream") {
+        entry.resize(entry.size() + 29, std::byte{0x5a});
+    }
+    SUBCASE("no padding") {}
+    put32(entry, 0, static_cast<std::uint32_t>(entry.size() - 8));
+    const auto result = unpackMapEntry(entry, "test.blv");
+    REQUIRE(result.ok());
+    CHECK(asString(result.value()) == kText);
+    CHECK_FALSE(inflate(std::span(entry).subspan(8), kText.size(), "other").ok());
+    for (const auto at : {std::size_t{4}, std::size_t{8}, trailer, trailer + 4}) {
+        auto broken = entry;
+        broken[at] ^= std::byte{1};
+        CHECK_FALSE(unpackMapEntry(broken, "test.blv").ok());
+    }
+    entry.resize(trailer + 7);
+    put32(entry, 0, static_cast<std::uint32_t>(entry.size() - 8));
+    CHECK_FALSE(unpackMapEntry(entry, "test.blv").ok());
 }
 
 TEST_CASE("unpackMapEntry rejects truncated entries") {

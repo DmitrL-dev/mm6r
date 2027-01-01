@@ -91,6 +91,7 @@ constexpr std::string_view kVisitedKey = "visitedHouses";       // by number alo
 constexpr std::string_view kVisitedPlacesKey = "visitedPlaces"; // [map, number] each
 constexpr std::string_view kAttackSpellsKey = "attackSpells";   // by character
 constexpr std::string_view kWeatherSeedKey = "weatherSeed";
+constexpr std::string_view kStoryFlagsKey = "storyFlags";
 
 // None when there is nothing to keep.
 std::optional<std::vector<std::byte>> writeOwn(const World& world) {
@@ -98,7 +99,7 @@ std::optional<std::vector<std::byte>> writeOwn(const World& world) {
     for (const auto& character : world.roster().characters) {
         spells.push_back(character.attackSpell);
     }
-    if (world.visitedHouses().empty() && world.visitedPlaces().empty() &&
+    if (world.visitedHouses().empty() && world.visitedPlaces().empty() && world.storyFlags().empty() &&
         std::ranges::all_of(spells, [](int spell) { return spell == 0; }) && world.weatherSeed() == 0) {
         return std::nullopt;
     }
@@ -110,6 +111,8 @@ std::optional<std::vector<std::byte>> writeOwn(const World& world) {
     }
     own[kAttackSpellsKey] = spells;
     own[kWeatherSeedKey] = world.weatherSeed();
+    if (!world.storyFlags().empty())
+        own[kStoryFlagsKey] = world.storyFlags();
     const auto text = own.dump();
     const auto bytes = std::as_bytes(std::span(text));
     return std::vector<std::byte>(bytes.begin(), bytes.end());
@@ -148,6 +151,15 @@ void readOwn(std::span<const std::byte> bytes, World& world) {
         }
     }
     world.setVisitedPlaces(std::move(places));
+    if (const auto flags = own.find(kStoryFlagsKey); flags != own.end() && flags->is_array()) {
+        for (const auto& flag : *flags) {
+            if (!flag.is_string())
+                continue;
+            const auto& name = flag.get_ref<const std::string&>();
+            if (!name.empty() && name.size() <= 160)
+                world.storyFlags().insert(name);
+        }
+    }
     const auto spells = numbers(kAttackSpellsKey);
     auto& characters = world.roster().characters;
     for (std::size_t i = 0; i < std::min(spells.size(), characters.size()); ++i) {
@@ -256,6 +268,7 @@ Result<void> bringSave(World& world, const SavedGame& save, const MapSource& map
     world.arriveFlying(save.party.flying);
     world.setVisitedHouses({});
     world.setVisitedPlaces({});
+    world.storyFlags().clear();
     if (const auto own = save.files->data(kOwnFile)) {
         readOwn(own.value(), world);
     }

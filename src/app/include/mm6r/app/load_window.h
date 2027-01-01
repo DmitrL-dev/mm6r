@@ -56,10 +56,13 @@ struct SaveSlot {
 // autosave nor one that cannot be loaded; nullopt with none.
 [[nodiscard]] std::optional<std::size_t> lastSaved(std::span<const SaveSlot> slots);
 
-// The place among `places` that is the file `file`, the autosave never
-// (the same path, the letters' case aside); nullopt with none. The quick
-// save writes into the save the game was loaded from or last saved into
-// (the user's rule).
+// After a successful write, follow a manual save or the same autosave
+// moving from the original folder to VirtualStore.
+void rememberSavedSlot(std::optional<std::filesystem::path>& playedFrom, const SharedFolder& saves,
+                       const std::filesystem::path& written);
+
+// The manual slot the game was loaded from or last saved into. With no
+// match, quick save asks the player to choose a slot.
 [[nodiscard]] std::optional<std::size_t> slotOf(std::span<const SaveSlot> places,
                                                 const std::filesystem::path& file);
 

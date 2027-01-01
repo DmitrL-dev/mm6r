@@ -15,7 +15,21 @@ struct OwnFiles {
     // What mm6r writes of its own (the images it makes, the notes of F6 and
     // of slow frames): mm6r\ shipped, else the program's folder.
     std::filesystem::path written;
+    // A macOS app reads from Contents/Resources and writes only outside it.
+    bool bundled = false;
 };
+
+// The directory beside a macOS app, given SDL's base path inside it.
+[[nodiscard]] std::optional<std::filesystem::path> bundleParent(const std::filesystem::path& base);
+
+[[nodiscard]] OwnFiles bundleFiles(const std::filesystem::path& resources,
+                                   const std::filesystem::path& support);
+
+// Finder needs every archive required by AssetCatalog::open, in any letter case.
+[[nodiscard]] bool hasGameArchives(const std::filesystem::path& dir);
+
+// A saved choice is usable only while the directory still holds the game.
+[[nodiscard]] std::optional<std::filesystem::path> rememberedGame(const std::filesystem::path& support);
 
 // The own files for a program in `programDir`: shipped when
 // `programDir`/mm6r/rules/mm6.json is there, else those of `sourceTree`
@@ -51,8 +65,19 @@ gameFolder(const std::optional<std::filesystem::path>& argument,
 // The folder Windows gives a program with no manifest instead of `dir`
 // where it may not write (Program Files): VirtualStore of `localAppData`,
 // then the path of `dir` without its drive.
+// On macOS an empty result signals that the overlay path could not be
+// resolved. Check it before appending a file name.
 [[nodiscard]] std::filesystem::path virtualStoreFor(const std::filesystem::path& dir,
                                                     const std::filesystem::path& localAppData);
+
+#if defined(__APPLE__)
+// Old builds keyed the overlay by the CLI argument, even when relative.
+// Different installations could share a key. Report it without loading it.
+[[nodiscard]] std::optional<std::filesystem::path> previousSaveFolder(const std::filesystem::path& dir,
+                                                                      const std::filesystem::path& written,
+                                                                      const std::filesystem::path& support,
+                                                                      int slots);
+#endif
 
 // A folder whose files mm6r shares with the original (Saves, mm6.ini):
 // written where the original writes them. In a folder the player may not

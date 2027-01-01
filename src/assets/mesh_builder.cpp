@@ -69,6 +69,9 @@ void MeshBuilder::addPolygon(const std::string& texture, std::span<const Corner>
                                  .lineCount = 0});
     }
     const auto first = static_cast<u32>(batch.vertices.size());
+    if (style.clickable) {
+        batch.clickableFaces.push_back(first);
+    }
     const auto count = static_cast<u32>(corners.size());
     // The terrain's tiles run on into one another across the cells but a
     // shore's, whose transparent edge would show through at the next, and

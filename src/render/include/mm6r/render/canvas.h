@@ -37,6 +37,39 @@ public:
     // Draws `quads` of `texture` tinted by `rgba` (0xRRGGBBAA: white keeps
     // its colours).
     void draw(const Texture& texture, std::span<const Quad> quads, u32 rgba = 0xFFFFFFFF);
+    // Draws a film's frame, opaque, made larger with its edges and its
+    // letters kept sharper than draw()'s linear filter leaves them. The
+    // alpha of `rgba` lays one frame over another.
+    void film(const Texture& texture, const Quad& quad, u32 rgba = 0xFFFFFFFF);
+    // Light on a portrait, in its own axes (right, up, towards the viewer).
+    // The picture and its alpha mask stay the same as for draw().
+    struct Portrait {
+        Vec3 ambient{1};
+        Vec3 key{0};
+        Vec3 direction{0, 1, 0};
+        Vec4 weather{0}; // rain, snow, dust, mist
+        float night = 0;
+        float flash = 0;
+        float cover = 0;
+        float aurora = 0;
+        float rainbow = 0;
+        float north = 0; // projection of north on the horizontal axis
+        float sunset = 0;
+        float seconds = 0;
+        float wind = 0;
+        float seed = 0;
+        float stars = 0;
+        float temperature = 15;
+        float humidity = 0.5f;
+        float damp = 0;
+        float frost = 0;
+        float heat = 0;
+        float exposure = 1;
+        float crosswind = 0;
+        float condensation = 0;
+    };
+    void portrait(const Texture& texture, const Quad& quad, const Portrait& light, u32 rgba = 0xFFFFFFFF);
+
     // Fills a rectangle with `rgba`.
     void fill(Vec2 position, Vec2 size, u32 rgba);
     void fill(std::span<const Quad> quads, u32 rgba);

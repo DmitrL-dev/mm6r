@@ -96,4 +96,15 @@ TEST_CASE("data: the video of the stables plays and loops" * doctest::skip(!mm6r
         REQUIRE(video.value().next().ok());
     }
     CHECK(video.value().frameIndex() == 0);
+    // Passed over without its picture, a frame still counts for the next.
+    const auto before = video.value().frame().pixels();
+    REQUIRE(video.value().next(/*picture=*/false).ok());
+    CHECK(video.value().frameIndex() == 1);
+    CHECK(video.value().frame().pixels() == before);
+    REQUIRE(video.value().next().ok());
+    auto straight = SmackerVideo::open(vid.value().data(*entry));
+    REQUIRE(straight.ok());
+    REQUIRE(straight.value().next().ok());
+    REQUIRE(straight.value().next().ok());
+    CHECK(video.value().frame().pixels() == straight.value().frame().pixels());
 }

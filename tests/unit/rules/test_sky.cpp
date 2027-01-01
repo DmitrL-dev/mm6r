@@ -1,3 +1,5 @@
+#include "mm6r/assets/atmosphere.h"
+#include "mm6r/game/game_clock.h"
 #include "mm6r/rules/sky.h"
 
 #include <doctest/doctest.h>
@@ -13,6 +15,9 @@
 using mm6r::rules::SkyRules;
 
 namespace {
+
+using mm6r::game::GameClock;
+constexpr double kTicksPerDay = GameClock::kTicksPerMinute * GameClock::kMinutesPerDay;
 
 SkyRules mm6Sky() {
     std::ifstream file(std::filesystem::path(MM6R_RULES_DIR) / "mm6.json");
@@ -61,6 +66,62 @@ TEST_CASE("sky: the full moon rises as the sun sets, and a night later it rises 
     CHECK(glm::dot(withSun, sunDirection(rules, 12.0)) > 0.85f);
     // From night to night it stands otherwise at the same hour.
     CHECK(moonDirection(rules, midnight).z != doctest::Approx(moonDirection(rules, midnight + 1.0).z));
+}
+
+TEST_CASE("sky: Modern admits a lunar eclipse above the horizon on the game clock") {
+    const auto rules = mm6Sky();
+    GameClock clock;
+    clock.setTicks(171048960); // Midnight near the ascending node.
+    const double days = static_cast<double>(clock.ticks()) / kTicksPerDay;
+    const auto sun = sunDirection(rules, clock.hour());
+    const auto moon = modernMoonDirection(rules, days);
+    CHECK(sun.z < -0.8f);
+    CHECK(moon.z > 0.8f);
+    CHECK(mm6r::assets::lunarEclipse(sun, moon) == 1);
+    const auto classic = moonDirection(rules, days);
+    CHECK(glm::distance(classic, mm6r::Vec3(0.4836883f, -0.3098931f, 0.8185426f)) < 1e-5f);
+    CHECK(mm6r::assets::lunarEclipse(sun, classic) == 0);
+    CHECK(moonPhase(rules, days) == doctest::Approx(14.5 / 28.0));
+
+    clock.setTicks(382454016); // The solar eclipse is still visible at 11:21.
+    const auto byDay = modernMoonDirection(rules, static_cast<double>(clock.ticks()) / kTicksPerDay);
+    CHECK(mm6r::assets::solarEclipse(sunDirection(rules, clock.hour()), byDay) == 1);
+}
+
+TEST_CASE("sky: the modern orbit is continuous through new moons and successive perigees") {
+    const auto rules = mm6Sky();
+    for (int n : {0, 1, 17, 37, 1000}) {
+        const auto newMoon = rules.newAt + n * rules.month;
+        CHECK(modernMoonDirection(rules, newMoon) == moonDirection(rules, newMoon));
+        CHECK(moonPhase(rules, newMoon + rules.month / 2) == doctest::Approx(0.5));
+        for (double day : {newMoon, rules.newAt + n * rules.anomalyDays,
+                           rules.newAt + (n + 0.5) * rules.anomalyDays, std::floor(newMoon)}) {
+            constexpr double tick = 1.0 / kTicksPerDay;
+            const auto before = modernMoonDirection(rules, day - tick);
+            const auto after = modernMoonDirection(rules, day + tick);
+            CHECK(glm::length(after) == doctest::Approx(1));
+            CHECK(glm::distance(before, after) < 0.00006f);
+        }
+    }
+}
+
+TEST_CASE("sky: old sky rules retain the Classic orbit and invalid orbital parameters are rejected") {
+    const auto parse = [](const std::string& extra) {
+        return mm6r::rules::parseSkyRules(
+            R"({"sky":{"latitude":20,"sunrise":5,"sunset":21,"moon":{"month":30,)"
+            R"("newAt":1.5,"swing":28,"swingDays":27.3)" +
+                extra + "}}}",
+            "sky.json");
+    };
+    const auto old = parse("");
+    REQUIRE(old.ok());
+    CHECK(old.value().anomalyDays == 30);
+    CHECK(modernMoonDirection(old.value(), 464) == moonDirection(old.value(), 464));
+    CHECK_FALSE(parse(R"(,"anomalyDays":0)").ok());
+    CHECK_FALSE(parse(R"(,"anomalyDays":-1)").ok());
+    CHECK_FALSE(parse(R"(,"eccentricity":-0.1)").ok());
+    CHECK_FALSE(parse(R"(,"eccentricity":1)").ok());
+    CHECK_FALSE(parse(R"(,"eccentricity":"round")").ok());
 }
 
 TEST_CASE("sky: the stars turn with the sun round the pole, so that it stays among them") {

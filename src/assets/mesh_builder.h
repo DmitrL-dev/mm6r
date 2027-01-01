@@ -22,6 +22,7 @@ struct PolygonStyle {
     // A terrain cell kept to its own tile: one beside a cell of another
     // tile, whose other edge would show at their border (05-rendering.md).
     bool held = false;
+    bool clickable = false;
 };
 
 class MeshBuilder {

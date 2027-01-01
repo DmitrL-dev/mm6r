@@ -1,0 +1,1235 @@
+{
+  "id": "neighbours",
+  "title": {"en": "Through the Wall", "ru": "За тонкой стеной"},
+  "local": true,
+  "residents": [
+    {
+      "id": "crumb",
+      "map": "outa1.odm",
+      "name": {"en": "Bess of the Crust", "ru": "Бесса Горбушка"},
+      "weather": {
+        "dust": {"en": "Little tracks in the dust this morning. Barefoot going out, flour coming back.", "ru": "Утром следочки по пыли нашла. Туда босиком, обратно в муке."},
+        "rain": {"en": "First rain and the house spirit takes the dry half of the bed. I get the half by the wall.", "ru": "При первом же дожде домовой занимает сухую половину постели. Мне опять у стенки."},
+        "dawn": {"en": "I slice the morning loaf by the window. The light shows who tunnelled through it.", "ru": "По утрам хлеб лучше резать у окна. На свету видно, кто в нём ход прокопал."}
+      },
+      "female": true,
+      "nodes": [
+        {
+          "id": "supper",
+          "when": ["crumb_inside"],
+          "text": {"en": "A line of crumbs leads right under the door. “There was a draught there for ten years. Gone this morning. The little brute must be sleeping across the gap.”", "ru": "Дорожка крошек тянется под дверь. «Десять лет из этой щели дуло. Сегодня перестало. Видно, улёгся поперёк, поганец»."}
+        },
+        {
+          "id": "tax",
+          "when": ["crumb_outside"],
+          "text": {"en": "Two crumbs lie on the step, neatly stacked. “First time in my life I've had change from a house spirit.”", "ru": "На пороге две крошки, аккуратно одна на другой. «Первый раз в жизни домовой сдачу дал»."}
+        },
+        {
+          "id": "door",
+          "when": [],
+          "text": {"en": "I'm moving. They say you take your house spirit out on a heel of bread. Which side do I butter? I don't want him slipping off halfway.", "ru": "Переезжаю. Говорят, домового вывозят на горбушке. С какой стороны мазать маслом? Боюсь, соскользнёт по дороге."},
+          "choices": [
+            {"say": {"en": "Butter the soft side.", "ru": "Намазать мякиш."}, "set": ["crumb_inside"], "next": "soft"},
+            {"say": {"en": "Give him the butter separately.", "ru": "Подать масло отдельно."}, "set": ["crumb_outside"], "next": "dish"},
+            {"say": {"en": "Wait for him to choose.", "ru": "Подождать, пока сам выберет."}, "next": "tracks"}
+          ]
+        },
+        {
+          "id": "soft",
+          "text": {"en": "She presses a thumb into the middle. “There's his seat. I suppose he'll want a window now.”", "ru": "Бесса вдавливает в середину большой палец. «Вот ему сиденье. Теперь ещё окошко попросит»."}
+        },
+        {
+          "id": "dish",
+          "text": {"en": "“Treat him like a passenger, you mean?” Bess sets a saucer on the step and names a fare.", "ru": "«Понимаю. Как с пассажиром». Бесса ставит на порог блюдце и называет цену проезда."}
+        },
+        {
+          "id": "tracks",
+          "text": {"en": "Bess dusts a board with flour and lays the bread on it. Tiny bare feet leave tracks from the stove to the crust. Then all the way back to the stove. “Oh dear. Do you think he wants to stay?”", "ru": "Бесса посыпает доску мукой, кладёт горбушку. Крохотные босые следы бегут от печки к хлебу. И обратно к печке. «Батюшки. Он что же, уезжать не хочет?»"},
+          "choices": [
+            {"say": {"en": "Tempt him with a saucer of butter.", "ru": "Подманите его блюдцем с маслом."}, "set": ["crumb_outside"], "next": "dish"},
+            {"say": {"en": "Give him another minute.", "ru": "Дать ему ещё минутку."}, "next": "luggage"}
+          ]
+        },
+        {
+          "id": "luggage",
+          "text": {"en": "A rusty nail inches out from under the stove. Two cherry stones follow it, then a thimble. Bess sits down on her trunk. “I’ve been packing all week. Never thought he’d have things of his own.”", "ru": "Из-под печки ползёт ржавый гвоздь. За ним две вишнёвые косточки и напёрсток. Бесса садится на сундук. «Я неделю собиралась. А что у него тоже вещи есть, и в голову не пришло»."},
+          "choices": [
+            {"say": {"en": "Make a seat in the soft bread.", "ru": "Устройте ему место в мякише."}, "set": ["crumb_inside"], "next": "soft"},
+            {"say": {"en": "Send his bags on the saucer.", "ru": "Пусть багаж едет на блюдце."}, "set": ["crumb_outside"], "next": "dish"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pine",
+      "map": "outc1.odm",
+      "name": {"en": "Old Wirt", "ru": "Дед Вирт"},
+      "weather": {
+        "snow": {"en": "Once it snows I can sell the shavings too. People stuff their boots to keep warm.", "ru": "Со снегом и за стружку платят. Рассовывают по сапогам для тепла."},
+        "nightsky": {"en": "I leave a tiny knothole in every lid. What if somebody wants to see the stars?", "ru": "Всякому человеку оставляю в крышке крошечный сучок. Вдруг захочется звёзд?"},
+        "aurora": {"en": "If I found a pine with a vein of green like that, I'd set it aside for myself.", "ru": "Эх, с такой бы зелёной жилкой сосну найти! Сразу отложил бы для себя."},
+        "fog": {"en": "Hear the plank in the fog? That was my best pine. Ask anyone on the pass.", "ru": "В тумане слышно, как по доске стучат? Лучшая моя сосна. На всём перевале подтвердят."},
+        "dawn": {"en": "Sun on one face of the plank, frost on the other. Two different notes till breakfast.", "ru": "С лица на доске солнце, с изнанки иней. До завтрака два разных звука."}
+      },
+      "female": false,
+      "nodes": [
+        {
+          "id": "heel",
+          "when": ["pine_boots"],
+          "text": {"en": "He came to see the coffin. Brought his good boots to try. Sat in it for an hour telling me what he'd paid for them.", "ru": "Приходил гроб смотреть. Сапоги парадные принёс на примерку. Целый час в нём сидел, рассказывал, почём достались."},
+          "choices": [
+            {"say": {"en": "Touch the six dents in the pine.", "ru": "Потрогать вмятины в сосне."}, "when": ["@thaw.end_north"], "next": "spoons"},
+            {"say": {"en": "Why hang a coffin lid outside?", "ru": "Зачем крышка от гроба на улице?"}, "when": ["@thaw.end_south"], "next": "plank"},
+            {"say": {"en": "Why spare that one board?", "ru": "А эту доску зачем сберегли?"}, "when": ["@thaw.end_cross"], "next": "fuel"}
+          ]
+        },
+        {
+          "id": "lid",
+          "when": ["pine_plane"],
+          "text": {"en": "“I made a little rise in the lid, like you said. His wife wants a second one for herself. Says she can always tell when he's got his feet on her side.”", "ru": "«Сделал на крышке горбик, как вы сказали. Жена его теперь и себе такой хочет. Утверждает, что сразу узнаёт, когда у него ноги на её половине»."},
+          "choices": [
+            {"say": {"en": "Touch the six dents in the pine.", "ru": "Потрогать вмятины в сосне."}, "when": ["@thaw.end_north"], "next": "spoons"},
+            {"say": {"en": "Why hang a coffin lid outside?", "ru": "Зачем крышка от гроба на улице?"}, "when": ["@thaw.end_south"], "next": "plank"},
+            {"say": {"en": "Why spare that one board?", "ru": "А эту доску зачем сберегли?"}, "when": ["@thaw.end_cross"], "next": "fuel"}
+          ]
+        },
+        {
+          "id": "measure",
+          "when": [],
+          "text": {"en": "A man ordered his coffin in summer. Today he tells me he means to die in his boots. There's two inches of heel I haven't allowed for.", "ru": "Человек летом заказал себе гроб. А нынче объявил, что помирать собирается в сапогах. У меня на два пальца каблука места нет."},
+          "choices": [
+            {"say": {"en": "Ask him to wear the heels down.", "ru": "Пусть пока стачивает каблуки."}, "set": ["pine_boots"], "next": "walk"},
+            {"say": {"en": "Raise the lid over his feet.", "ru": "Поднять крышку у ног."}, "set": ["pine_plane"], "next": "hump"}
+          ]
+        },
+        {
+          "id": "walk",
+          "text": {"en": "“Know what? I'll make him come over here every day for a fitting.” Wirt considers the hill. “Twice on fine days.”", "ru": "«Знаете что? Пусть каждый день ходит сюда на примерку». Вирт прикидывает расстояние. «В сухую погоду два раза»."}
+        },
+        {
+          "id": "hump",
+          "text": {"en": "Wirt passes his palm over a knot in the pine. “A bit like a bridge. Give him something to walk over.”", "ru": "Вирт проводит ладонью по сосновому сучку. «Вроде мостика. Будет по чему перейти»."}
+        },
+        {
+          "id": "spoons",
+          "text": {"en": "“In a whiteout we beat that plank to guide folk home. The six they brought off the north island took first watch. Too weak for the mallet, so they used their spoons.” Wirt taps the last dent. “Silver. You could hear it.”", "ru": "«В пургу бьём в эту доску, чтоб люди на звук шли. Первыми вызвались те шестеро с северного острова. Молоток не поднять, так они ложками». Вирт стучит по шестой вмятине. «Серебро. Сразу слышно было»."}
+        },
+        {
+          "id": "plank",
+          "text": {"en": "“One of the glassworkers asked me for an empty coffin. Her man was left at the locks. What was I to do, measure him in snow?” Wirt looks out. “Hung up the lid. She beats it when the path drifts over. Just in case.”", "ru": "«Пришла стекольщица, просит пустой гроб. Муж остался на шлюзе. А я что, со снега мерку сниму?» Вирт смотрит в окно. «Подвесил пока крышку. Как заметёт тропу, она по ней колотит. А вдруг»."}
+        },
+        {
+          "id": "fuel",
+          "text": {"en": "“Had both islands at my door asking for firewood. No coal, you see. Came for the plank we sound in a blizzard. I gave them four coffin lids instead.” Wirt winks. “Most of my customers can wait.”", "ru": "«С обоих островов за дровами ко мне шли. Уголь-то бросили. Добрались до доски, в которую мы в метель бьём. Я им взамен четыре крышки от гробов отдал». Вирт подмигивает. «У меня заказчики по большей части терпеливые»."}
+        }
+      ]
+    },
+    {
+      "id": "storm",
+      "map": "outc1.odm",
+      "name": {"en": "Fenla", "ru": "Фенла"},
+      "weather": {
+        "thunder": {"en": "In a storm like this, every lid on the shelf rattles. Hard to tell which jar answered.", "ru": "В такую грозу на полке все крышки дребезжат. Сразу и не поймёшь, какая банка отозвалась."},
+        "snow": {"en": "My boy's put snow in a jug against the summer heat. I'll let him find out.", "ru": "Сын набрал снегу в кувшин. Говорит, на случай летней жары. Не разубеждаю."},
+        "aurora": {"en": "The lights won't keep in a bottle. Even sealed in wax, by dawn all you have is a green cork.", "ru": "Сияние в бутылке не держится. Хоть сургучом залей, к утру одна зелёная пробка."},
+        "fog": {"en": "We keep a ribbon of fog in a jar. My boy swears there's a lane inside it.", "ru": "В банке клочок тумана. Сын клянётся, там внутри целый переулок."},
+        "dawn": {"en": "Caught the first birdsong. Now the second bird's trying to get in through the chimney.", "ru": "Поймала первую утреннюю трель. Вторая птица теперь в трубу лезет."}
+      },
+      "female": true,
+      "nodes": [
+        {
+          "id": "wool",
+          "when": ["storm_wrap"],
+          "weather": {
+            "snow": {"en": "It’s snowing. I’ve pulled the thunder’s cap down over his ears.", "ru": "На дворе снег. Я грому шапку на уши натянула."}
+          },
+          "text": {"en": "The thunder jar is wearing a knitted cap. “Three nights without a peep. Last night it snored. Husband swears that was him.”", "ru": "На банке с громом вязаная шапка. «Три ночи ни звука. А вчера захрапела. Муж клянётся, что это он»."},
+          "choices": [
+            {"say": {"en": "Listen at the seventh jar.", "ru": "Послушать седьмую банку."}, "when": ["@thaw.end_north"], "next": "seventh"},
+            {"say": {"en": "Warm the bottle in both hands.", "ru": "Согреть в ладонях бутылочку."}, "when": ["@thaw.end_south"], "next": "breath"},
+            {"say": {"en": "Breathe on the biggest jar.", "ru": "Подышать на большую банку."}, "when": ["@thaw.end_cross"], "next": "naps"}
+          ]
+        },
+        {
+          "id": "far",
+          "when": ["storm_open"],
+          "weather": {
+            "snow": {"en": "In snow like this, that thunder will want back in the jar.", "ru": "В такой снег гром ещё обратно в банку попросится."}
+          },
+          "text": {"en": "“Let it out. Come morning there was a little bolt of lightning burnt into the clothesline.” Fenla holds up a scorched stocking. “A very local storm.”", "ru": "«Выпустила. К утру на бельевой верёвке выжгло маленькую молнию». Фенла поднимает палёный чулок. «Гроза местного значения»."},
+          "choices": [
+            {"say": {"en": "Listen at the seventh jar.", "ru": "Послушать седьмую банку."}, "when": ["@thaw.end_north"], "next": "seventh"},
+            {"say": {"en": "Warm the bottle in both hands.", "ru": "Согреть в ладонях бутылочку."}, "when": ["@thaw.end_south"], "next": "breath"},
+            {"say": {"en": "Breathe on the biggest jar.", "ru": "Подышать на большую банку."}, "when": ["@thaw.end_cross"], "next": "naps"}
+          ]
+        },
+        {
+          "id": "lid",
+          "when": [],
+          "text": {"en": "Don't lift that lid. I caught the last of a storm for my son. He wants to see thunder. I want to sleep. What do you wrap thunder in?", "ru": "Крышку не поднимайте. Сыну последние раскаты грозы поймала. Хочет увидеть гром. А я хочу спать. Во что гром завернуть?"},
+          "choices": [
+            {"say": {"en": "A winter sock, toe first.", "ru": "В зимний носок. Мыском вперёд."}, "set": ["storm_wrap"], "next": "sock"},
+            {"say": {"en": "Let it out before it grows up.", "ru": "Выпустите, пока не вырос."}, "set": ["storm_open"], "next": "air"},
+            {"say": {"en": "Rest a palm on the lid.", "ru": "Положить ладонь на крышку."}, "next": "drizzle"}
+          ]
+        },
+        {
+          "id": "sock",
+          "text": {"en": "“His father's got a pair that'll smother anything.” From under the lid comes a very small, very indignant rumble.", "ru": "«У отца его есть пара, в ней что угодно задохнётся». Под крышкой что-то негромко и очень обиженно ворчит."}
+        },
+        {
+          "id": "air",
+          "look": "counter",
+          "foley": "lid",
+          "text": {"en": "Thunder nudges the lid open from inside. A single drop of rain falls straight up.", "ru": "Гром приподнимает крышку изнутри. Единственная капля дождя падает вверх."}
+        },
+        {
+          "id": "seventh",
+          "text": {"en": "“Six spoons on Wirt’s snow bell. My boy caught each note in a jar. Says he caught an answer too, from the island we left behind.” Fenla twists the seventh lid. “Wind, I told him.” She has worn the thread smooth.", "ru": "«По доске Вирта в метель шестью ложками стучали. Сын каждый звук в банку поймал. А потом, говорит, ещё ответ с того острова, который оставили. Я ему сказала, что это ветер». На седьмой крышке Фенла до блеска стёрла резьбу."}
+        },
+        {
+          "id": "breath",
+          "text": {"en": "“A glassblower who got out with the coal made this for my boy. Told him to catch the sound of the plank in a snowstorm.” A little cough. “That’s her husband. He used to do that before he knocked. She’s coming over for tea.”", "ru": "«Стекольщица с южного острова выдула для сына. Велела поймать, как в пургу бьют в доску». Внутри кто-то кашлянул. «Муж её. Он всегда так, прежде чем постучать. Я её на чай позвала»."}
+        },
+        {
+          "id": "naps",
+          "text": {"en": "“First blizzard with both camps under my roof, I caught the sound of them sleeping. My boy says he can tell the two banks apart.” The jar mists over. “He can’t. I saw him turn it round to see which end was north.”", "ru": "«В первую метель у нас с обоих берегов ночевали. Я поймала, как они дышат во сне. Сын говорит, отличит одних от других». Банка запотевает. «Ничего он не отличит. Видела, как он её крутил, искал, где север»."}
+        },
+        {
+          "id": "drizzle",
+          "look": "counter",
+          "foley": "jar_rain",
+          "text": {"en": "With your palm on the lid there’s just a patter of rain inside the jar. You lift one finger. Thunder. You put it back. Rain. Fenla draws up a chair for you. “How long are you in town for?”", "ru": "Под ладонью в банке тихо шуршит дождь. Приподнимаете один палец. Гром. Кладёте обратно. Дождь. Фенла пододвигает вам стул. «А вы надолго в наших краях?»"},
+          "choices": [
+            {"say": {"en": "Till you find a woollen sock.", "ru": "Пока вы ищете шерстяной носок."}, "set": ["storm_wrap"], "next": "sock"},
+            {"say": {"en": "Let the rain out while it’s quiet.", "ru": "Выпустим дождь, пока тихо."}, "set": ["storm_open"], "next": "air"},
+            {"say": {"en": "Trade places with Fenla.", "ru": "Поменяться с Фенлой."}, "next": "turn"}
+          ]
+        },
+        {
+          "id": "turn",
+          "look": "counter",
+          "foley": "breath",
+          "text": {"en": "Fenla takes her turn. Someone in the jar yawns so wide the glass rings. “I know that yawn. I spent three winters walking my son up and down the kitchen. I draw the line at walking the weather.”", "ru": "Теперь очередь Фенлы. В банке кто-то так широко зевает, что звенит стекло. «Знаю я этот зевок. Три зимы с сыном на руках по кухне ходила. Теперь ещё и погоду укачивать?»"},
+          "choices": [
+            {"say": {"en": "Let it sleep in a warm sock.", "ru": "Уложите спать в тёплый носок."}, "set": ["storm_wrap"], "next": "sock"},
+            {"say": {"en": "Give it a little air.", "ru": "Чуть приоткройте крышку."}, "set": ["storm_open"], "next": "air"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "chalk",
+      "map": "outc1.odm",
+      "name": {"en": "Roan", "ru": "Роан"},
+      "weather": {
+        "snow": {"en": "Three letters on the fresh snow by the door. We may have a whole word by supper.", "ru": "На свежем снегу у порога уже три буквы. Надеюсь, к вечеру получится слово."},
+        "dawn": {"en": "While they sleep I fill the slate with mistakes. They'll put me right tonight.", "ru": "Пока все спят, я успеваю на доске наделать ошибок. К вечеру пусть исправят."},
+        "nightsky": {"en": "Counting stars tonight. Anyone who loses count gets to invent a constellation.", "ru": "Сегодня учимся считать по звёздам. Кто собьётся, тому можно придумать созвездие."},
+        "fog": {"en": "In this fog I send the class home in pairs. Tomorrow each has to spell the other's name.", "ru": "В такой туман отпускаю с урока парами. Завтра каждый должен написать имя второго."},
+        "aurora": {"en": "Someone wrote on the sky in green. I've got half a class up on the roof sounding it out.", "ru": "Кто-то пишет по небу зелёным. Полкласса на крыше. Читают по складам."}
+      },
+      "female": false,
+      "nodes": [
+        {
+          "id": "room",
+          "when": ["chalk_board"],
+          "text": {"en": "Three hands of different sizes have started a list on the slate. Bread. Soap. A door that locks. Roan has drawn a little box beside each.", "ru": "Тремя разными почерками на доске начат список. Хлеб. Мыло. Дверь с засовом. Напротив каждого слова Роан нарисовал квадратик."},
+          "choices": [
+            {"say": {"en": "Read the back of the plank.", "ru": "Прочесть на обороте доски."}, "when": ["@last_post.end_open"], "next": "list"},
+            {"say": {"en": "Read the name under the frost.", "ru": "Счистить иней с подписи."}, "when": ["@last_post.end_quiet"], "next": "copy"},
+            {"say": {"en": "Count the names on the plank.", "ru": "Сосчитать имена на доске."}, "when": ["@last_post.end_bond"], "next": "pupil"}
+          ]
+        },
+        {
+          "id": "print",
+          "when": ["chalk_owl"],
+          "text": {"en": "There's a crooked owl on the new sign. Under it someone has added, in very small letters, HE NEVER ASKS WHERE YOU CAME FROM.", "ru": "На новой вывеске кривая сова. Под ней кто-то совсем мелко приписал «ОН НЕ СПРАШИВАЕТ, ОТКУДА ТЫ»."},
+          "choices": [
+            {"say": {"en": "Read the back of the plank.", "ru": "Прочесть на обороте доски."}, "when": ["@last_post.end_open"], "next": "list"},
+            {"say": {"en": "Read the name under the frost.", "ru": "Счистить иней с подписи."}, "when": ["@last_post.end_quiet"], "next": "copy"},
+            {"say": {"en": "Count the names on the plank.", "ru": "Сосчитать имена на доске."}, "when": ["@last_post.end_bond"], "next": "pupil"}
+          ]
+        },
+        {
+          "id": "sign",
+          "when": [],
+          "text": {"en": "I'm opening a night school for grown people. The sign says NIGHT SCHOOL in big fine letters. Just occurred to me who can't read it.", "ru": "Открываю вечернюю школу для взрослых. На вывеске крупно и красиво «ВЕЧЕРНЯЯ ШКОЛА». Только сейчас дошло, кто не сумеет прочесть."},
+          "choices": [
+            {"say": {"en": "Set a slate outside.", "ru": "Выставить наружу грифельную доску."}, "set": ["chalk_board"], "next": "slate"},
+            {"say": {"en": "Paint an owl holding a pen.", "ru": "Нарисовать сову с пером."}, "set": ["chalk_owl"], "next": "owl"}
+          ]
+        },
+        {
+          "id": "slate",
+          "text": {"en": "He writes the first word on it. HOME. Then he wipes it off. “Better let them choose their own.”", "ru": "Он выводит первое слово. «ДОМ». Стирает. «Пожалуй, пусть сами выберут»."}
+        },
+        {
+          "id": "owl",
+          "text": {"en": "“Can you draw an owl?” Between you the bird acquires two round eyes and a worrying number of legs.", "ru": "«Умеете рисовать сову?» Общими усилиями птица обзаводится круглыми глазами и тревожным количеством ног."}
+        },
+        {
+          "id": "list",
+          "text": {"en": "“With the post shut, my pupils take their own letters over the pass. Before it snows we list the travellers on the back of the alarm board.” One name is underlined. “He came back three times to see that he’d be missed.”", "ru": "«Почту закрыли. Ученики сами возят письма за перевал. Перед снегопадом пишем на обороте била, кто уехал». Одно имя подчёркнуто. «Он три раза с дороги возвращался. Посмотреть, что его будут ждать»."}
+        },
+        {
+          "id": "copy",
+          "text": {"en": "“We take turns beating the plank in a blizzard. Sign for your watch on the back. Last night a man wrote Lenn.” Roan closes the copybook. “That’s how he signs for the post. Then he asked if I could teach him his own name.”", "ru": "«В метель дежурим у била. Сдал смену, распишись на доске. Один вчера вывел „Ленн“. Он на почте всегда так расписывается». Роан закрывает тетрадь. «А потом спросил, научу ли я его писать своё имя»."}
+        },
+        {
+          "id": "pupil",
+          "text": {"en": "“Fifteen houses carry the mail. Same fifteen take turns sounding the snow bell.” In large letters at the foot of the list, MULE. “Burl insisted. I give lessons at the stable now. Doing nicely on the vowels.”", "ru": "«Пятнадцать дворов носят почту. Они же в пургу дежурят у била». Внизу списка на доске крупно выведено «МУЛ». «Комель настоял. Даю теперь уроки в конюшне. С гласными успехи»."}
+        }
+      ]
+    },
+    {
+      "id": "bellows",
+      "map": "outc1.odm",
+      "name": {"en": "Luff", "ru": "Луф"},
+      "weather": {
+        "snow": {"en": "Our roof sheds snow first. I tell the apprentice it's all his hard work.", "ru": "Снег с крыши цеха сходит первым. Говорю ученику, что это он так жарко работает."},
+        "aurora": {"en": "Green fire dancing on a finished helm. I'd charge triple for a finish like that.", "ru": "На готовом шлеме пляшет зелёный огонь. За такую отделку я бы взял втрое."},
+        "thunder": {"en": "One clap and all three hammers stopped. Thought the master had come in.", "ru": "Громыхнуло, и все три молотка встали. Думали, старший пришёл."},
+        "fog": {"en": "The plank is doing my job in this fog. I lift my hammer and it's already gone knock.", "ru": "В тумане за меня било работает. Я ещё молоток поднимаю, а уже стукнуло."},
+        "dawn": {"en": "The sun's on the anvil. My apprentice is trying to catch it under the hammer.", "ru": "Солнце легло на наковальню. Ученик всё норовит его молотком прихлопнуть."}
+      },
+      "female": false,
+      "type": "Weapon Shop",
+      "nodes": [
+        {
+          "id": "light",
+          "when": ["bellows_bird"],
+          "text": {"en": "The armour still whistles. My apprentice has found the note on a reed. They go out together at dusk and call the swifts home.", "ru": "Латы всё ещё свистят. Ученик подобрал такую же ноту на тростинке. Под вечер выходят вдвоём, созывают стрижей домой."},
+          "choices": [
+            {"say": {"en": "Try the hollow mallet.", "ru": "Взвесить в руке полый молоток."}, "when": ["@last_post.end_open"], "next": "mallet"},
+            {"say": {"en": "Try the little sleigh bell.", "ru": "Тряхнуть бубенчик."}, "when": ["@last_post.end_quiet"], "next": "chime"},
+            {"say": {"en": "Why put iron on a broom?", "ru": "Зачем оковывать метлу?"}, "when": ["@last_post.end_bond"], "next": "sleeve"}
+          ]
+        },
+        {
+          "id": "stop",
+          "when": ["bellows_wax"],
+          "text": {"en": "He came back to get the wax taken out. Said he never knew how often his wife recognised his step from the other side of the market.", "ru": "Вернулся просить, чтобы выскреб воск. Говорит, и не догадывался, как часто жена узнавала его шаги через весь рынок."},
+          "choices": [
+            {"say": {"en": "Try the hollow mallet.", "ru": "Взвесить в руке полый молоток."}, "when": ["@last_post.end_open"], "next": "mallet"},
+            {"say": {"en": "Try the little sleigh bell.", "ru": "Тряхнуть бубенчик."}, "when": ["@last_post.end_quiet"], "next": "chime"},
+            {"say": {"en": "Why put iron on a broom?", "ru": "Зачем оковывать метлу?"}, "when": ["@last_post.end_bond"], "next": "sleeve"}
+          ]
+        },
+        {
+          "id": "wind",
+          "when": [],
+          "text": {"en": "Hear that? Every time this breastplate draws breath it whistles through a nick. My customer wants his money back. He's meant to be a scout.", "ru": "Слышите? На каждом вдохе кираса свистит через зарубку. Заказчик просит вернуть деньги. Он вообще-то разведчик."},
+          "choices": [
+            {"say": {"en": "Teach him to call like a bird.", "ru": "Научить звать птиц."}, "set": ["bellows_bird"], "next": "bird"},
+            {"say": {"en": "Plug the nick with wax.", "ru": "Залепить зарубку воском."}, "set": ["bellows_wax"], "next": "wax"}
+          ]
+        },
+        {
+          "id": "bird",
+          "text": {"en": "Luff tests the plate with the bellows. A bird answers at once. “That's a more polite customer than most.”", "ru": "Луф испытывает кирасу мехами. Сразу отвечает птица. «Вот вежливый заказчик. Редкость»."}
+        },
+        {
+          "id": "wax",
+          "text": {"en": "All you hear now is a faint creak. Luff puts a hand on his hip. “Ah. That's me.”", "ru": "Остаётся тихий скрип. Луф кладёт руку на бедро. «А. Это я»."}
+        },
+        {
+          "id": "mallet",
+          "text": {"en": "“Burl added a bench for folk delivering their own letters. Kids ride at the back. They all want a go on the snow bell, so I drilled out the mallet.” Luff holds out some filings. “First time I’ve been paid for the iron I took out.”", "ru": "«Комель для тех, кто сам письма возит, скамью прибил. Сзади дети ездят. Каждому охота в метель по доске постучать. Я молоток и высверлил». Луф показывает щепоть опилок. «Впервые заплатили за недовес»."},
+          "choices": [
+            {"say": {"en": "Pass the mallet to the children.", "ru": "Передать молоток детям."}, "when": ["@last_post.end_open", "@thaw.end_north"], "next": "lesson"},
+            {"say": {"en": "Offer to carry a letter.", "ru": "Предложить отвезти письмо."}, "when": ["@last_post.end_open", "@thaw.end_south"], "next": "receipt"},
+            {"say": {"en": "Leave a place on the bench.", "ru": "Оставить место на скамье."}, "when": ["@last_post.end_open", "@thaw.end_cross"], "next": "bench"}
+          ]
+        },
+        {
+          "id": "lesson",
+          "text": {"en": "A woman from the sick cart takes the youngest on her lap. One knock with the mallet, two with her silver spoon. The boy offers her a taste from the spoon. “Just a pinch more salt, love.”", "ru": "Женщина из лазаретной телеги сажает младшего на колени. Раз молотком, два серебряной ложкой. Мальчишка подносит ложку ей ко рту. «Ещё бы щепотку соли, милый»."}
+        },
+        {
+          "id": "receipt",
+          "text": {"en": "The woman at the plank gives you an envelope as thin as an onion skin. You turn it over. No address. She reaches up and slides it back into the crack where the sound comes out.", "ru": "У била женщина протягивает вам конверт, тонкий, как луковая кожица. Вы переворачиваете его. Адреса нет. Женщина тянется и вкладывает конверт обратно в щель, откуда выходит звук."}
+        },
+        {
+          "id": "bench",
+          "text": {"en": "Half the bench is already in the stove. Two men squeeze up to make room for you on the other half. One smells of river mud, the other of smoke. They pull you under the same coat.", "ru": "Половина скамьи уже в печке. На другой половине двое подвигаются, дают вам сесть. От одного пахнет речным илом, от другого дымом. Вас укрывают одной с ними шубой."}
+        },
+        {
+          "id": "chime",
+          "text": {"en": "“The laundress sent Burl’s bell back wrapped in a pair of socks. Now he wants it to answer the plank in thick snow.” Luff hooks out a twist of wool. “There. Wouldn’t let me touch it till I promised to put the wool back.”", "ru": "«Прачка вернула Комелю бубенчик в паре носков. А ему надо, чтоб в метель бубенчик нашему билу отвечал». Луф выуживает клочок шерсти. «Вот. Не давал и тронуть, пока не пообещал шерстинку обратно положить»."},
+          "choices": [
+            {"say": {"en": "Ring once between two spoon taps.", "ru": "Звякнуть между ударами ложек."}, "when": ["@last_post.end_quiet", "@thaw.end_north"], "next": "interval"},
+            {"say": {"en": "Tuck the wool back inside.", "ru": "Положить шерстинку обратно."}, "when": ["@last_post.end_quiet", "@thaw.end_south"], "next": "wool"},
+            {"say": {"en": "Help muffle the clapper.", "ru": "Помочь обмотать язычок."}, "when": ["@last_post.end_quiet", "@thaw.end_cross"], "next": "blanket"}
+          ]
+        },
+        {
+          "id": "interval",
+          "text": {"en": "At the end of the street a boy holds out a jar. “All week he’s been trying to catch that seventh note again.” Luff waves him over. “Well?” The boy shakes his head. “Wrong side of the river.”", "ru": "В конце улицы мальчишка подставляет банку. «Неделю уже пытается снова поймать седьмой звук». Луф подзывает его. «Ну как?» Мальчишка мотает головой. «Берег не тот»."}
+        },
+        {
+          "id": "wool",
+          "text": {"en": "The glassblower holds up a finger. You almost miss it. From inside the muffled bell comes the little cough a man makes when he wants to be met at the door.", "ru": "Стекольщица поднимает палец. Чуть было не пропустили. Внутри укутанного бубенчика кто-то кашлянул. Так кашляют, когда хотят, чтобы вышли встречать."}
+        },
+        {
+          "id": "blanket",
+          "text": {"en": "“That’ll get the post past the school without waking either camp.” Luff points to a blanket hung in the doorway. A dozen pairs of eyes gleam along the hem. They’re waiting for letters.", "ru": "«Теперь почта мимо школы проедет, ни тех, ни других не разбудит». Луф указывает на одеяло, которым завесили дверной проём. Под кромкой блестит дюжина пар глаз. Ждут писем."}
+        },
+        {
+          "id": "sleeve",
+          "text": {"en": "“Boatmen are learning to drive the post sleigh. When the snow closes in they steer for Wirt’s plank by ear. With a broom.” Luff lays out two worn iron sleeves. “They’ve got the hang of turning left.” Both are worn on the same side.", "ru": "«Лодочники учатся править почтовыми санями. Как запуржит, идут на звук доски Вирта. Рулят метлой». Луф выкладывает две сношенные железные втулки. «Налево уже научились». Обе стёрты с одной стороны."},
+          "choices": [
+            {"say": {"en": "Show them how to turn right.", "ru": "Показать поворот направо."}, "when": ["@last_post.end_bond", "@thaw.end_north"], "next": "starboard"},
+            {"say": {"en": "Help sort the glass parcels.", "ru": "Помочь разобрать свёртки."}, "when": ["@last_post.end_bond", "@thaw.end_south"], "next": "package"},
+            {"say": {"en": "Strike the plank once.", "ru": "Ударить по доске один раз."}, "when": ["@last_post.end_bond", "@thaw.end_cross"], "next": "round"}
+          ]
+        },
+        {
+          "id": "starboard",
+          "text": {"en": "From the sick cart a woman raises a spoon and calls out the stroke. The boatmen steer neatly past the plank. The broom is out of the driver’s hands before he can thank her. She wants a turn.", "ru": "Из лазаретной телеги женщина поднимает ложку и задаёт гребцам темп. Сани плавно огибают било. Возница и поблагодарить не успевает, а метла уже у неё. Сама хочет."}
+        },
+        {
+          "id": "package",
+          "text": {"en": "Fourteen parcels of good southern glass. The fifteenth is light as air. You turn it over. A woman has drawn the two banks and a door on each. Luff puts it back by the plank. “She keeps trying different addresses.”", "ru": "Четырнадцать свёртков с южным стеклом. Пятнадцатый невесомый. Вместо адреса нарисованы два берега, на каждом по двери. Луф кладёт его обратно у била. «Она всё пробует, как адрес написать»."}
+        },
+        {
+          "id": "round",
+          "text": {"en": "An answer from the next street. Then a third. “Short of wood since both islands came in,” says Luff. “Guess what the boatmen gave us.” You know the sound now. All the way up the pass, oars are calling to each other.", "ru": "С соседней улицы отвечают. Слышен третий удар. «Как оба острова к нам перебрались, дерева не достать, — говорит Луф. — Угадайте, что отдали лодочники». Теперь вы узнаёте звук. По всему перевалу перекликаются вёсла."}
+        }
+      ]
+    },
+    {
+      "id": "cradle",
+      "map": "outc2.odm",
+      "name": {"en": "Molla", "ru": "Молла"},
+      "weather": {
+        "rain": {"en": "The rain taps out the exact pace to rock a cradle. Saves me guessing.", "ru": "Мелкий дождь выстукивает по крыше ровно столько, сколько надо качать колыбель."},
+        "dawn": {"en": "At dawn there's a moment when every child in a house sighs at once. Listen.", "ru": "Есть минута на рассвете, когда дети в одном доме разом вздыхают. Послушайте."},
+        "rainbow": {"en": "Where I come from, a child born under a rainbow gets two favourite colours.", "ru": "У нас говорят, дитя под радугой рождается с двумя любимыми цветами."}
+      },
+      "female": true,
+      "nodes": [
+        {
+          "id": "name",
+          "when": ["cradle_now"],
+          "text": {"en": "My grandson's name is Fenn. First time I said it, my daughter sat up and spoke. We'd been whispering around the two of them so long I'd forgotten the sound of her voice.", "ru": "Внука зовут Фенн. Только произнесла, дочь села и заговорила. Мы столько времени шептались вокруг них двоих, что я и голос её забыла."}
+        },
+        {
+          "id": "leave",
+          "when": ["cradle_wait"],
+          "text": {"en": "We waited till she woke. She wants him called after me. I've never met a boy called Molla. He seems to like it.", "ru": "Дождались, пока проснётся. Велит назвать в мою честь. В жизни не встречала мальчика по имени Молла. А ему, кажется, нравится."}
+        },
+        {
+          "id": "quiet",
+          "when": [],
+          "text": {"en": "At home we never named a baby before its mother woke. The little thing's been here all night. She hasn't stirred. I keep coming to the door to try a name out.", "ru": "У нас детей никогда не называли, пока мать не проснётся. Он с нами уже целую ночь. Она не шевельнулась. Я всё выхожу к двери попробовать имя вслух."},
+          "choices": [
+            {"say": {"en": "Tell us what you call him.", "ru": "Скажите нам, как его зовёте."}, "set": ["cradle_now"], "next": "tell"},
+            {"say": {"en": "Let us mind him a little.", "ru": "Мы пока его подержим."}, "set": ["cradle_wait"], "next": "sleep"}
+          ]
+        },
+        {
+          "id": "tell",
+          "text": {"en": "She leans so close you feel her eyelashes touch your cheek. A single syllable. She tries it again a little louder.", "ru": "Молла наклоняется вплотную. Ресницы щекочут вам щёку. Один слог. Она пробует ещё раз, чуть громче."}
+        },
+        {
+          "id": "sleep",
+          "text": {"en": "The baby grips your finger with alarming strength. Molla sits down on the floor and falls asleep against your knee.", "ru": "Младенец хватает ваш палец с пугающей силой. Молла садится на пол и засыпает у вас на колене."}
+        }
+      ]
+    },
+    {
+      "id": "rent",
+      "map": "outc2.odm",
+      "name": {"en": "Neri", "ru": "Нери"},
+      "weather": {
+        "fog": {"en": "Can't see the wall opposite. At last the place is as spacious as the landlord promised.", "ru": "Соседней стены не видно. Первый раз хозяйское обещание насчёт простора сбылось."},
+        "rain": {"en": "There's a bucket on the sill opposite. By the sound of it we're two fingers from a flood.", "ru": "У соседа на подоконнике ведро. По звуку осталось на два пальца до потопа."},
+        "eclipse": {"en": "Barely a shade darker and the landlady’s round collecting for candles. Quick work.", "ru": "Чуть потемнело, а хозяйка уже за свечи плату потребовала. Вот это проворство."}
+      },
+      "female": true,
+      "nodes": [
+        {
+          "id": "kind",
+          "when": ["rent_kind"],
+          "text": {"en": "The landlord has stopped charging for the view. He wants to know how soon we can take down the view of him.", "ru": "Хозяин перестал брать за вид из окна. Теперь интересуется, скоро ли мы уберём вид на него."}
+        },
+        {
+          "id": "harbour",
+          "when": ["rent_sail"],
+          "text": {"en": "Every morning somebody on the other side paints a ship a little closer. Yesterday we could see a woman waving on deck. I've put a white cloth in our window.", "ru": "Каждое утро с той стороны подрисовывают кораблик чуть ближе. Вчера уже разглядели женщину на палубе. Она машет. Я вывесила в окне белый платок."}
+        },
+        {
+          "id": "night",
+          "when": ["rent_night"],
+          "text": {"en": "The children sit on the sill and tell each other which star belongs to whom. Nobody wants the one over the drainpipe. I've taken it myself.", "ru": "Дети сидят на подоконнике и делят звёзды. Ту, что над водостоком, никто не хотел. Взяла себе."}
+        },
+        {
+          "id": "window",
+          "when": [],
+          "text": {"en": "We pay extra for a room with a view. A lovely view of a brick wall. This morning the people opposite lowered a paint pot on a string and asked what we'd like to see.", "ru": "Доплачиваем за комнату с видом. Прекрасный вид на кирпичную стену. Утром соседи спустили на верёвочке горшок краски и спросили, что бы нам хотелось видеть."},
+          "choices": [
+            {"say": {"en": "The landlord in his drawers.", "ru": "Хозяина в исподнем."}, "set": ["rent_kind"], "next": "pants"},
+            {"say": {"en": "A ship coming home.", "ru": "Корабль на пути домой."}, "set": ["rent_sail"], "next": "ship"},
+            {"say": {"en": "A clear night sky.", "ru": "Ясное ночное небо."}, "set": ["rent_night"], "next": "sky"}
+          ]
+        },
+        {
+          "id": "pants",
+          "text": {"en": "Neri opens the window. “Can anybody do knees?” A confident whistle answers from above.", "ru": "Нери распахивает окно. «Коленки кто-нибудь умеет?» Сверху отвечают уверенным свистом."}
+        },
+        {
+          "id": "ship",
+          "text": {"en": "“I haven't seen one since I was little. Does the smoke go in front or behind?” She sends up a sketch of a very fast ship.", "ru": "«С детства их не видела. Дым спереди или сзади?» Наверх уходит рисунок очень быстрого корабля."}
+        },
+        {
+          "id": "sky",
+          "text": {"en": "She tips a handful of pins into the pot. “For poking stars through the black.”", "ru": "Нери сыплет в горшок горсть булавок. «Чтобы звёзд в черноте накололи»."}
+        }
+      ]
+    },
+    {
+      "id": "counterfeit",
+      "map": "outc2.odm",
+      "name": {"en": "Bramm", "ru": "Брамм"},
+      "weather": {
+        "rain": {"en": "A wet coin rings dull. Today I need the towel more than the scales.", "ru": "У мокрой монеты глухой звон. Полотенце нынче важнее весов."},
+        "eclipse": {"en": "Black coin with a gold rim. Clean strike. Can't make change for it.", "ru": "Чёрная монета с золотым ободком. Чеканка чистая, а размена у меня на неё нет."},
+        "dawn": {"en": "Dawn shows every scratch on the gold and every line on my face. I check the gold first.", "ru": "На заре виднее царапины на золоте и морщины на лице. Сперва проверяю золото."}
+      },
+      "female": false,
+      "type": "Bank",
+      "nodes": [
+        {
+          "id": "chime",
+          "when": ["counterfeit_ring"],
+          "weather": {
+            "rain": {"en": "Dry that penny. Someone’s listening in the back room.", "ru": "Вытрите грош. За перегородкой слушают."}
+          },
+          "text": {"en": "The boy can spot a false coin by ear already. At supper he lined up all the spoons and told me which ones my father had lied about.", "ru": "Парень уже слышит фальшивую монету. За ужином выложил в ряд все ложки и рассказал, про какие из них мне наврал отец."}
+        },
+        {
+          "id": "wage",
+          "when": ["counterfeit_pay"],
+          "weather": {
+            "rain": {"en": "Dry those scales, lad. I’m not paying you for rain.", "ru": "Вытри весы, малой. За дождь я тебе не плачу."}
+          },
+          "text": {"en": "The first thing he bought with his wages was a little scale. The second was a weight to check mine.", "ru": "С жалованья первым делом купил маленькие весы. Вторым — гирьку проверить мои."}
+        },
+        {
+          "id": "two",
+          "when": [],
+          "text": {"en": "My apprentice passed a lead penny. I'm trying to decide whether to send him home or teach him the business. He passed it to me.", "ru": "Ученик сбыл свинцовый грош. Я вот думаю, отослать его домой или учить делу. Грош он сбыл мне."},
+          "choices": [
+            {"say": {"en": "Teach him what real silver sings.", "ru": "Дайте услышать звон серебра."}, "set": ["counterfeit_ring"], "next": "sound"},
+            {"say": {"en": "Pay him twice that to stay.", "ru": "Дайте два, чтобы остался."}, "set": ["counterfeit_pay"], "next": "raise"},
+            {"say": {"en": "Let’s test the boy’s ear.", "ru": "Проверим слух ученика."}, "next": "trial"}
+          ]
+        },
+        {
+          "id": "sound",
+          "look": "counter",
+          "text": {"en": "Bramm sets a coin spinning. Out of the back room a boy's voice pipes up. “That one's bad too!”", "ru": "Брамм запускает монетку волчком. Из-за перегородки тоненько кричат «Эта тоже плохая!»"}
+        },
+        {
+          "id": "raise",
+          "text": {"en": "“Two? He owes me one.” The old man takes out three pennies and inspects them one by one.", "ru": "«Два? Он мне один должен». Старик вынимает три гроша и проверяет каждый."}
+        },
+        {
+          "id": "trial",
+          "look": "counter",
+          "foley": "dip",
+          "text": {"en": "Bramm dips a silver penny and a lead one in a cup and lays them on a striped towel. “It was pouring the day he took me in. Let’s see if he can tell which is which through that partition.”", "ru": "Брамм окунает в кружку два гроша, серебряный и свинцовый, и кладёт их на полосатое полотенце. «В тот день, когда он меня провёл, лило как из ведра. Пусть из-за стенки скажет, где какой»."},
+          "choices": [
+            {"say": {"en": "Drop them wet, one at a time.", "ru": "Бросить по очереди мокрыми."}, "next": "dull"},
+            {"say": {"en": "Dry them first. Then drop them.", "ru": "Вытереть. Бросить по очереди."}, "next": "clear"}
+          ]
+        },
+        {
+          "id": "dull",
+          "look": "counter",
+          "foley": "wet_coins",
+          "text": {"en": "Two dull thuds. “Both lead!” Bramm beams at you. “There you are. An honest mistake.” A drop of water rolls off one penny and soaks into the towel.", "ru": "Два глухих стука. «Оба свинцовые!» Брамм сияет. «Стало быть, он не нарочно». С одного гроша скатывается капля воды и впитывается в полотенце."},
+          "choices": [
+            {"say": {"en": "Dry them and try again.", "ru": "Вытереть и повторить."}, "next": "clear"},
+            {"say": {"en": "Teach him to spin a coin instead.", "ru": "Покажите, как крутить монету."}, "set": ["counterfeit_ring"], "next": "sound"}
+          ]
+        },
+        {
+          "id": "clear",
+          "look": "counter",
+          "foley": "dry_coins",
+          "text": {"en": "“Silver. Lead.” Bramm leans close to the partition. “Where did you get that lead penny you gave me, lad?” A long silence. “From you, sir. On payday.”", "ru": "«Серебро. Свинец». Брамм наклоняется к перегородке. «А тот свинцовый грош, что ты мне подсунул, ты где взял, малый?» Долгое молчание. «У вас, хозяин. В получку»."},
+          "choices": [
+            {"say": {"en": "Teach him to check his pay.", "ru": "Научите его проверять получку."}, "set": ["counterfeit_ring"], "next": "sound"},
+            {"say": {"en": "You owe him two for that.", "ru": "За такое с вас два гроша."}, "set": ["counterfeit_pay"], "next": "raise"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "moth",
+      "map": "outc2.odm",
+      "name": {"en": "Velvet Nelda", "ru": "Нельда Бархат"},
+      "weather": {
+        "rainbow": {"en": "Whoever stitched those bands together, I'd dearly love to see the back of the work.", "ru": "Кто бы ни сшивал эти полосы, с изнанки я бы очень хотела посмотреть."},
+        "rain": {"en": "Speckled hems are coming back. Six puddles between here and the gate.", "ru": "Подол в крапинку опять войдёт в моду. У нас до ворот теперь шесть луж."},
+        "aurora": {"en": "Silk only falls like that on the bias. Pity all the sky that went to waste.", "ru": "Шёлк так ложится, только если кроить наискось. Жалко, сколько неба ушло в обрезки."}
+      },
+      "female": true,
+      "nodes": [
+        {
+          "id": "silk",
+          "when": ["moth_patch"],
+          "text": {"en": "The town ladies want little silver moons on their sleeves now. I have the first gown in a box. The moth's still in it. She's earned her keep.", "ru": "Теперь все городские дамы хотят на рукаве серебряный месяц. Первое платье у меня в коробке. Моль там же. Прокорм себе заработала."}
+        },
+        {
+          "id": "copy",
+          "when": ["moth_star"],
+          "gesture": "palms",
+          "text": {"en": "The bride’s ordered seven more holes and a chain to thread through them. How much should I charge for cloth that isn’t there?", "ru": "Невеста заказала ещё семь дырочек и цепочку к ним. Сколько, по-вашему, брать за ткань, которой нет?"}
+        },
+        {
+          "id": "gown",
+          "when": [],
+          "text": {"en": "See that bite out of the bride's sleeve? A moth. Her mother swears a moon spirit has come to claim the first dance. The bride wants to know if I can have it fixed before supper.", "ru": "Видите, кто-то выкусил кусочек рукава у невесты? Моль. Мать уверяет, что дух луны требует первый танец. Невеста спрашивает, успею ли я заштопать к ужину."},
+          "choices": [
+            {"say": {"en": "Embroider a crescent over it.", "ru": "Вышить поверх дырки полумесяц."}, "set": ["moth_patch"], "next": "needle"},
+            {"say": {"en": "Match it on the other sleeve.", "ru": "Повторить на другом рукаве."}, "set": ["moth_star"], "next": "scissors"}
+          ]
+        },
+        {
+          "id": "needle",
+          "text": {"en": "“Give the spirit a seat of its own. I like that.” She tests a strand of silver against the inside of your wrist.", "ru": "«Выделить духу собственное место. Мне нравится». Нельда примеряет серебряную нить к вашему запястью."}
+        },
+        {
+          "id": "scissors",
+          "text": {"en": "There is a sharp little snip. “If anybody asks, the spirit brought a friend.”", "ru": "Раздаётся короткое «чирк». «Если спросят, дух привёл подругу»."}
+        }
+      ]
+    },
+    {
+      "id": "reed",
+      "map": "outc3.odm",
+      "name": {"en": "Stenn the Reed", "ru": "Стэн Камыш"},
+      "weather": {
+        "fog": {"en": "The reeds edge closer in fog. Come morning my yard's crowded with neighbours again.", "ru": "В тумане камыши подходят к дому. К утру у меня опять полон двор соседей."},
+        "rain": {"en": "While it pours, every frog in the marsh has an orchestra in a bucket.", "ru": "Пока льёт, в болоте у каждой лягушки своё ведро с оркестром."},
+        "nightsky": {"en": "Count stars in pairs above the bog. The single ones fly too low.", "ru": "Над топью звёзды лучше считать парами. Одиночные слишком низко летают."}
+      },
+      "female": false,
+      "nodes": [
+        {
+          "id": "answer",
+          "when": ["reed_echo"],
+          "text": {"en": "I answered the thing in the bog. It answered back in my own voice. My wife has been asking it to take its boots off, just to hear me say yes.", "ru": "Я болотному ответил. А оно мне моим голосом. Жена теперь просит его снимать сапоги, только чтоб услышать, как я соглашаюсь."}
+        },
+        {
+          "id": "silent",
+          "when": ["reed_sign"],
+          "text": {"en": "No voice at the window last night. Just five wet finger marks on the glass. From the inside.", "ru": "Ночью у окна не звали. Только пять мокрых пальцев на стекле отпечатались. Изнутри."}
+        },
+        {
+          "id": "bog",
+          "when": [],
+          "text": {"en": "There's a thing out in the reeds knows the name you had before you were born. Last night it called me Parsley. I ask you. Do I look like a Parsley?", "ru": "В камышах живёт такое, что знает, как тебя звали до рождения. Ночью позвало меня Петрушечкой. Вот скажите, похож я на Петрушечку?"},
+          "choices": [
+            {"say": {"en": "A little round the ears. Answer.", "ru": "Ушами похожи. Отзовитесь."}, "set": ["reed_echo"], "next": "ears"},
+            {"say": {"en": "Write your real name on glass.", "ru": "Написать имя на стекле."}, "set": ["reed_sign"], "next": "glass"}
+          ]
+        },
+        {
+          "id": "ears",
+          "text": {"en": "He feels both ears. “Mother used to say they curled when it rained.”", "ru": "Стэн ощупывает оба уха. «Мать говорила, в дождь завиваются»."}
+        },
+        {
+          "id": "glass",
+          "text": {"en": "Stenn breathes on the pane. He writes his name very slowly, backwards, so it can be read from outside.", "ru": "Стэн дышит на стекло. Очень медленно выводит своё имя задом наперёд, чтобы снаружи можно было прочесть."}
+        }
+      ]
+    },
+    {
+      "id": "stair",
+      "map": "outc3.odm",
+      "name": {"en": "Aunt Pella", "ru": "Тётка Пелла"},
+      "weather": {
+        "fog": {"en": "In fog I trace the print by the door. His foot’s a thumb’s width longer now.", "ru": "В туман трогаю след на дощечке у двери. Малой его уже на палец перерос."},
+        "dawn": {"en": "Before sunrise I can tell who's been walking in the grass. Then the dew goes.", "ru": "До восхода хоть понятно, кто ночью ходил по траве. Потом роса высыхает."},
+        "thunder": {"en": "The dog hides under our table in a storm. The children read to him one syllable at a time.", "ru": "Во время грозы собака прячется у нас под столом. Дети ей читают по слогам."}
+      },
+      "female": true,
+      "nodes": [
+        {
+          "id": "bed",
+          "when": ["stair_open"],
+          "text": {"en": "He came back to his bed last night. In the morning there was a reed under the pillow and wet sand in both his ears. He still won't say where he goes.", "ru": "Ночью он вернулся в постель. Утром под подушкой тростинка, в обоих ушах мокрый песок. Куда ходит, до сих пор не говорит."}
+        },
+        {
+          "id": "talk",
+          "when": ["stair_follow"],
+          "text": {"en": "Found him laying planks across a ditch for an old dog too stiff to jump. He does it at night so the other boys won't laugh at him.", "ru": "Нашла. Настилал доски через канаву старому псу, который уже не может перепрыгнуть. По ночам, чтоб мальчишки не засмеяли."}
+        },
+        {
+          "id": "mark",
+          "when": [],
+          "text": {"en": "A muddy footprint on the table. Pella has drawn round it with a piece of charcoal. “Fits my youngest. They say you shouldn't wake a boy who's walking in his sleep. What if he's walking out?”", "ru": "На столе грязный след. Пелла обвела его угольком. «Младшего. Говорят, нельзя будить, когда во сне ходят. А если он совсем уйдёт?»"},
+          "choices": [
+            {"say": {"en": "Leave a light for the way back.", "ru": "Оставить свет на обратную дорогу."}, "set": ["stair_open"], "next": "light"},
+            {"say": {"en": "Go with him in your stockings.", "ru": "Пойти за ним в одних чулках."}, "set": ["stair_follow"], "next": "socks"},
+            {"say": {"en": "Compare the print by the door.", "ru": "Сверить со следом у двери."}, "next": "heel"}
+          ]
+        },
+        {
+          "id": "light",
+          "text": {"en": "She sets a candle on the sill. “His father used to watch for that one. With a bit of luck he'll remember it too.”", "ru": "Она ставит свечу на подоконник. «По ней его отец дорогу находил. Может, и малой вспомнит»."}
+        },
+        {
+          "id": "socks",
+          "text": {"en": "“My good stockings?” She has already got one boot off.", "ru": "«В парадных чулках?» Один сапог она уже сняла."}
+        },
+        {
+          "id": "heel",
+          "text": {"en": "Pella measures both prints with a thread. The one on the table is a thumb’s width longer. The toes point towards the bed. “He was on his way back.” A curl of wood clings to the thread at the heel.", "ru": "Пелла мерит оба следа ниткой. На столе след длиннее ровно на палец. Носком к кровати. «Он уже домой шёл». К нитке у самой пятки прилипла завитушка стружки."},
+          "choices": [
+            {"say": {"en": "Light his way home.", "ru": "Осветите ему дорогу домой."}, "set": ["stair_open"], "next": "light"},
+            {"say": {"en": "Unroll the shaving.", "ru": "Расправить стружку."}, "next": "shaving"}
+          ]
+        },
+        {
+          "id": "shaving",
+          "text": {"en": "“Fresh pine.” She smells it again. “Every floor in this house has two coats of paint. Where does a little boy find bare boards at night?”", "ru": "«Свежая сосна». Пелла ещё раз нюхает стружку. «У меня все полы в два слоя крашены. И где это он по ночам по свежим доскам ходит?»"},
+          "choices": [
+            {"say": {"en": "Follow him in your stockings.", "ru": "За ним. Только в одних чулках."}, "set": ["stair_follow"], "next": "socks"},
+            {"say": {"en": "Let him be. Leave a candle.", "ru": "Пусть пока молчит. Зажгите свечу."}, "set": ["stair_open"], "next": "light"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "supper",
+      "map": "outc3.odm",
+      "name": {"en": "Ulla Three-Pots", "ru": "Улла Три Горшка"},
+      "weather": {
+        "fog": {"en": "Fog coming in the window, steam going out. Must be the change of shift.", "ru": "Туман в окошко лезет, пар из кухни наружу. У них, видимо, пересменка."},
+        "rain": {"en": "A ladle down your collar, two in the bowl. That's what lunch in this rain amounts to.", "ru": "Один половник за ворот, два в тарелку. Вот как у нас за обедом нынче льёт."},
+        "nightsky": {"en": "Three stars in the broth. Who left the pot outside?", "ru": "Три звезды в бульоне. Это кто опять на дворе котёл забыл?"}
+      },
+      "female": true,
+      "type": "Tavern",
+      "nodes": [
+        {
+          "id": "bowl",
+          "when": ["supper_salt"],
+          "text": {"en": "The ghost finished his soup and washed his bowl. Hasn't done the others yet. Working up to asking him.", "ru": "Покойник доел суп и вымыл за собой миску. За остальными пока не моет. Набираюсь духу попросить."}
+        },
+        {
+          "id": "pay",
+          "when": ["supper_coin"],
+          "text": {"en": "A little green coin lay under his bowl. I put it straight back. What if he needs it to go home?", "ru": "Под миской лежала зелёная монетка. Я сразу обратно положила. Вдруг она ему на дорогу домой нужна?"}
+        },
+        {
+          "id": "steam",
+          "when": [],
+          "text": {"en": "There's somebody at my table you can only see in the soup steam. He's been here three nights. Hasn't touched a drop. I thought my stew was good enough to raise the dead.", "ru": "За столом у меня сидит человек. Видно его только в пару от супа. Третью ночь ни ложки не съел. Я-то думала, моя похлёбка мёртвого поднимет."},
+          "choices": [
+            {"say": {"en": "Pass him the salt.", "ru": "Передать ему соль."}, "set": ["supper_salt"], "next": "pinch"},
+            {"say": {"en": "Tell him the meal is paid for.", "ru": "Сказать, что ужин уже оплачен."}, "set": ["supper_coin"], "next": "free"}
+          ]
+        },
+        {
+          "id": "pinch",
+          "text": {"en": "“My stew needs salt?” A faint half-circle appears where someone has pulled a bowl closer.", "ru": "«Мой суп надо досаливать?» На столе проступает полукруглый след. Кто-то придвинул миску к себе."}
+        },
+        {
+          "id": "free",
+          "text": {"en": "Ulla leans over the steam and whispers the good news. A spoon rises very slowly into the air.", "ru": "Улла наклоняется к пару и шепчет добрую весть. Ложка очень медленно поднимается в воздух."}
+        }
+      ]
+    },
+    {
+      "id": "lasso",
+      "map": "outd1.odm",
+      "name": {"en": "Ketto", "ru": "Кетто"},
+      "weather": {
+        "fog": {"en": "Rope takes up water in fog. The lads swear the quay's pulling out to sea.", "ru": "Канат в тумане набирает воды. Парни ругаются, будто причал уходит в море."},
+        "rain": {"en": "A wet knot is always one fingernail tighter. That's my second gone today.", "ru": "Мокрый узел всегда на один ноготь крепче. Уже второй сегодня сломал."},
+        "thunder": {"en": "When thunder rolls, the knot that pulls tightest is the one in my belly.", "ru": "При раскате туже всего затягивается тот узел, что у меня в животе."}
+      },
+      "female": false,
+      "type": "Boats",
+      "nodes": [
+        {
+          "id": "wedding",
+          "when": ["lasso_open"],
+          "text": {"en": "He slept inside the rope till the tide turned. Then he came out and asked her plain. They're getting married as soon as they've agreed on a surname short enough to fit on the boat.", "ru": "Проспал внутри верёвки до отлива. Вышел и прямо спросил. Поженятся, как только выберут фамилию покороче, чтобы на лодку влезла."}
+        },
+        {
+          "id": "work",
+          "when": ["lasso_knot"],
+          "text": {"en": "“She said yes.” Ketto grins. “Then she pulled the loose end. I spent the rest of the day teaching her to do it one-handed.”", "ru": "«Она согласилась!» Кетто скалится. «А потом дёрнула за конец. Весь остаток дня я учил её развязывать узел одной рукой»."}
+        },
+        {
+          "id": "promise",
+          "when": [],
+          "text": {"en": "Tie me a knot that'll hold in a gale and come free at a word. My brother wants to propose. His girl says she'll marry him the day he can promise her both those things.", "ru": "Завяжите узел, чтоб держал в шторм, а от слова развязался. Брат сватается. Девушка сказала, замуж пойдёт, когда он ей то и другое обещать сможет."},
+          "choices": [
+            {"say": {"en": "Leave a way out of the loop.", "ru": "Оставить выход из петли."}, "set": ["lasso_open"], "next": "loop"},
+            {"say": {"en": "Give her the loose end.", "ru": "Дать ей свободный конец."}, "set": ["lasso_knot"], "next": "end"}
+          ]
+        },
+        {
+          "id": "loop",
+          "text": {"en": "Ketto lays a circle of rope around the sleeping man. His brother moves over, making space for a second pillow.", "ru": "Кетто выкладывает верёвку кольцом вокруг спящего. Брат подвигается, освобождая место для второй подушки."}
+        },
+        {
+          "id": "end",
+          "text": {"en": "He looks at the coils for a while. “Twelve years at sea. Never thought to ask who'd be holding the other end.”", "ru": "Он смотрит на бухту каната. «Двенадцать лет в море. Ни разу не подумал, кто будет за другой конец держать»."}
+        }
+      ]
+    },
+    {
+      "id": "paint",
+      "map": "outd1.odm",
+      "name": {"en": "Issa", "ru": "Исса"},
+      "weather": {
+        "dawn": {"en": "An ear goes almost transparent at dawn. Hardest part of a portrait.", "ru": "На рассвете человеческое ухо делается прозрачным. Самая трудная часть портрета."},
+        "fog": {"en": "The far shore is easy to paint in fog. You have to know when to put the brush down.", "ru": "В тумане проще всего писать дальний берег. Главное вовремя отложить кисть."},
+        "rainbow": {"en": "I thought I knew every shade of yellow. Back to grinding pigment today.", "ru": "Думала, знаю все оттенки жёлтого. Сегодня придётся ещё раз растереть краску."}
+      },
+      "female": true,
+      "nodes": [
+        {
+          "id": "laugh",
+          "when": ["paint_grin"],
+          "text": {"en": "She liked the portrait. Especially the gap in his teeth. Says she put it there herself in the third year of their marriage. Accident with a washing paddle.", "ru": "Портрет ей понравился. Особенно щербинка. Говорит, это она сама на третьем году замужества постаралась. Нечаянно, вальком для белья."}
+        },
+        {
+          "id": "turn",
+          "when": ["paint_back"],
+          "text": {"en": "She knew him by the back of his neck. Before I'd even put the ears on, she said, “That's the way he stood when he was sorry.”", "ru": "Она узнала его по затылку. Я ещё уши дописать не успела, а она уже говорит «Вот так он стоял, когда был виноват»."}
+        },
+        {
+          "id": "face",
+          "when": [],
+          "text": {"en": "I've been paid to paint a dead sailor. His widow wants him looking as he did the morning he left. I saw him that morning. He was laughing at the dog.", "ru": "Мне заплатили за портрет погибшего моряка. Вдова хочет, чтоб был как в то утро, когда уходил. Я его видела в то утро. Он смеялся над собакой."},
+          "choices": [
+            {"say": {"en": "Paint the laugh.", "ru": "Написать его смеющимся."}, "set": ["paint_grin"], "next": "mouth"},
+            {"say": {"en": "Show him watching the dog.", "ru": "Показать со спины, с собакой."}, "set": ["paint_back"], "next": "dog"},
+            {"say": {"en": "Where was his wife standing?", "ru": "А откуда смотрела жена?"}, "next": "bank"}
+          ]
+        },
+        {
+          "id": "mouth",
+          "text": {"en": "Issa wets the point of her brush. “The trick with a laugh is to start at the corners of the eyes.”", "ru": "Исса смачивает кончик кисти. «Кто пишет смех, начинает с уголков глаз»."}
+        },
+        {
+          "id": "dog",
+          "text": {"en": "“We'll need a piece of sausage.” A damp nose appears round the edge of the canvas.", "ru": "«Тогда нам нужен кусок колбасы». Из-за холста показывается мокрый нос."}
+        },
+        {
+          "id": "bank",
+          "text": {"en": "“I was in the boat. She was on the pier, looking straight into the sunrise. I got the gap in his teeth. She got two pink ears with the sun shining through them.” Issa sets her brush down. “Which of us is this picture for?”", "ru": "«Я сидела в лодке. Она на причале, лицом к восходу. Мне досталась щербинка между зубами. Ей два розовых уха, насквозь просвеченных солнцем». Исса кладёт кисть. «Для кого из нас я пишу?»"},
+          "choices": [
+            {"say": {"en": "Show her what she missed.", "ru": "Покажите, чего она не видела."}, "set": ["paint_grin"], "next": "mouth"},
+            {"say": {"en": "Paint it from the pier.", "ru": "Напишите, как было с причала."}, "set": ["paint_back"], "next": "dog"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "spice",
+      "map": "outd1.odm",
+      "name": {"en": "Dove", "ru": "Горлица"},
+      "weather": {
+        "rain": {"en": "Cinnamon at the door. Rain's found the spot where a cart tipped over last spring.", "ru": "На пороге пахнет корицей. Дождь отмыл телегу, что тут опрокинулась прошлой весной."},
+        "dust": {"en": "Grit between my teeth. I'd love to call it pepper, but it tastes too much like road.", "ru": "На зубах хрустит. Можно бы за перец выдать, да больно уж знакомый вкус дороги."},
+        "dawn": {"en": "Before the shop opens the whole street smells of sea. Half an hour off for my nose.", "ru": "До открытия лавки на улице пахнет только морем. Полчаса отдыха для носа."}
+      },
+      "female": true,
+      "type": "General Store",
+      "nodes": [
+        {
+          "id": "spoon",
+          "when": ["spice_seed"],
+          "text": {"en": "My husband sneezed at breakfast. First time in eight years. He's bought a whole sack of the stuff in case his nose changes its mind.", "ru": "Муж за завтраком чихнул. Первый раз за восемь лет. Купил целый мешок этой штуки, пока нос не передумал."}
+        },
+        {
+          "id": "foot",
+          "when": ["spice_boot"],
+          "text": {"en": "“The boot trick worked.” She lowers her voice. “He went straight to the cupboard where I keep the money. Had to catch him by the belt.”", "ru": "«Сапог помог». Она понижает голос. «Прямиком пошёл к шкафу, где я деньги держу. Еле за ремень поймала»."}
+        },
+        {
+          "id": "jar",
+          "when": [],
+          "text": {"en": "My husband lost his sense of smell in a pepper warehouse. Says if I can find a scent he remembers he'll come back to work. What would you start with?", "ru": "Муж потерял нюх на перечном складе. Сказал, что вернётся к работе, если найду запах, который он помнит. С чего бы начали?"},
+          "choices": [
+            {"say": {"en": "One peppercorn, freshly crushed.", "ru": "Растолочь одно зёрнышко перца."}, "set": ["spice_seed"], "next": "bowl"},
+            {"say": {"en": "His own boot after a long walk.", "ru": "Его сапог после долгой ходьбы."}, "set": ["spice_boot"], "next": "laces"}
+          ]
+        },
+        {
+          "id": "bowl",
+          "text": {"en": "She takes a peppercorn out of a little gold box. “From our first sale. I'd been saving it for the last.”", "ru": "Она вынимает из золотой коробочки горошину. «С первой нашей продажи. Берегла на последнюю»."}
+        },
+        {
+          "id": "laces",
+          "text": {"en": "“Bless you. I could smell his money all the way down the street when we were courting. Kept it in the heel.”", "ru": "«Золотые вы мои. Он когда ухаживал, я за квартал его деньги чуяла. Держал в каблуке»."}
+        }
+      ]
+    },
+    {
+      "id": "chart",
+      "map": "outd1.odm",
+      "name": {"en": "Hask", "ru": "Хэск"},
+      "weather": {
+        "nightsky": {"en": "We hung the chart in the window. My grandson pricks a hole for every star he can see.", "ru": "Карту на окно повесили. Внук накалывает иголкой все звёзды, какие разглядит."},
+        "thunder": {"en": "First clap and my hand reaches for something solid. Usually finds the jug.", "ru": "При первом громе рука сама ищет, за что ухватиться. Обычно хватает кувшин."},
+        "fog": {"en": "In fog I draw an eye on either side of the compass. A spare pair to look out for me.", "ru": "В туман рисую по глазу с каждой стороны компаса. Пусть тоже несут вахту."}
+      },
+      "female": false,
+      "nodes": [
+        {
+          "id": "safe",
+          "when": ["chart_floor"],
+          "text": {"en": "Somebody crossed out the monster on the map. Underneath it, in my grandson's writing, it says GRANDAD KNOWS A WAY THROUGH.", "ru": "На карте кто-то зачеркнул чудовище. Внизу почерком внука выведено «ДЕД ЗНАЕТ ПРОХОД»."}
+        },
+        {
+          "id": "fish",
+          "when": ["chart_table"],
+          "text": {"en": "The monster now has a wife and a little one. My grandson keeps turning the page over to check there's room for them to swim underneath.", "ru": "У чудовища теперь жена и малыш. Внук всё переворачивает лист. Проверяет, есть ли у них место проплыть снизу."}
+        },
+        {
+          "id": "sea",
+          "when": [],
+          "text": {"en": "A map of the coast lies on the table, weighted down with fish bones. “Boy wants me to show him where I was wrecked. He won't go near a boat as it is.”", "ru": "Карта побережья прижата к столу рыбьими косточками. «Парень просит показать, где я потерпел крушение. А он и так к лодкам не подходит»."},
+          "choices": [
+            {"say": {"en": "Draw the course you swam home.", "ru": "Начертить, как выплыли домой."}, "set": ["chart_floor"], "next": "swim"},
+            {"say": {"en": "Give the monster a family.", "ru": "Нарисовать чудовищу семью."}, "set": ["chart_table"], "next": "nest"}
+          ]
+        },
+        {
+          "id": "swim",
+          "text": {"en": "His finger comes to rest two inches from shore. “All that water. Only these two little inches were any trouble.”", "ru": "Палец застывает у самого берега. «Столько воды. А беды всего-то на вот этот кусочек»."}
+        },
+        {
+          "id": "nest",
+          "text": {"en": "Hask turns the biggest fish bone sideways. “How many teeth do you suppose a baby sea monster has?”", "ru": "Хэск поворачивает самую большую рыбью кость боком. «Как думаете, сколько зубов у детёныша морского чудовища?»"}
+        }
+      ]
+    },
+    {
+      "id": "swarm",
+      "map": "outd2.odm",
+      "name": {"en": "Mell", "ru": "Мелль"},
+      "weather": {
+        "rain": {"en": "They crowd the hive entrance when it rains. Today? Not a bee.", "ru": "В дождь у летка обычно давка. А тут хоть бы одна."},
+        "eclipse": {"en": "In an eclipse my bees hum a note lower. I learnt to sing along with them.", "ru": "В затмение пчёлы гудят на тон ниже. Я под них училась петь."},
+        "dawn": {"en": "First bees out make for the wet clover. Come home in little yellow breeches.", "ru": "Первые пчёлы летят на мокрый клевер. Домой возвращаются в жёлтых штанишках."}
+      },
+      "female": true,
+      "nodes": [
+        {
+          "id": "band",
+          "when": ["swarm_sweet"],
+          "weather": {
+            "rain": {"en": "Rain can wash off the honey. My bees know the groom now.", "ru": "Мёд с губ дождём смоет. Пчёлы жениха и так узнают."}
+          },
+          "text": {"en": "The bees have gone back to work. My sister's new husband didn't even flinch when the first one landed on his lip. I think we'll keep him.", "ru": "Пчёлы вернулись к работе. Новый муж сестры даже не дёрнулся, когда первая села ему на губу. Думаю, оставим его."}
+        },
+        {
+          "id": "list",
+          "when": ["swarm_roll"],
+          "weather": {
+            "rain": {"en": "Dry your hands, please. Every name on that list is dear to me.", "ru": "Вытрите руки, прошу. В этом списке мне каждое имя дорого."}
+          },
+          "text": {"en": "I read them every guest's name. They settled down when I got to my sister's first husband. It was the first time anyone had said his name at a happy gathering.", "ru": "Я им всех гостей поимённо прочла. Утихли на первом муже сестры. Впервые кто-то произнёс его имя на весёлом празднике."}
+        },
+        {
+          "id": "hive",
+          "when": [],
+          "text": {"en": "We forgot to invite the bees to my sister's second wedding. Now they're all sitting on the bridegroom's hat. Nobody wants to be the one to go and fetch it.", "ru": "На вторую свадьбу сестры забыли позвать пчёл. Теперь они все сидят на шляпе жениха. Никто не желает идти её забирать."},
+          "choices": [
+            {"say": {"en": "Smear honey on the groom’s lips.", "ru": "Смазать жениху губы мёдом."}, "set": ["swarm_sweet"], "next": "kiss"},
+            {"say": {"en": "Read them the guest list.", "ru": "Прочитать им список гостей."}, "set": ["swarm_roll"], "next": "names"},
+            {"say": {"en": "Did they come to the first wedding?", "ru": "А на первую свадьбу их звали?"}, "next": "bass"}
+          ]
+        },
+        {
+          "id": "kiss",
+          "look": "counter",
+          "text": {"en": "Mell reaches for a spoon. “Had to do this once for a runaway queen. Her taste in men was dreadful.”", "ru": "Мелль тянется за ложечкой. «Я так уже делала, когда матка сбежала. В мужчинах она совсем не разбиралась»."}
+        },
+        {
+          "id": "names",
+          "text": {"en": "“From the beginning, you think?” She turns back three pages to a list with a black border.", "ru": "«Думаете, с самого начала?» Она листает на три страницы назад, до списка в чёрной рамке."}
+        },
+        {
+          "id": "bass",
+          "text": {"en": "“The groom called them himself. Sang bass at the hive. Always missed the same note.” Mell hums it very softly. “For two summers after his funeral I kept going back. One of the bees used to get it wrong too.”", "ru": "«Тогда жених сам звал. Пел басом у летка. Одну ноту всё брал мимо». Мелль тихонько тянет её. «Я после похорон два лета к улью ходила. Там одна пчела так же ошибалась»."},
+          "choices": [
+            {"say": {"en": "Give this groom a taste of honey.", "ru": "А этому жениху мёду на губы."}, "set": ["swarm_sweet"], "next": "kiss"},
+            {"say": {"en": "Let them hear his name again.", "ru": "Пусть опять услышат его имя."}, "set": ["swarm_roll"], "next": "names"},
+            {"say": {"en": "Wait for the end of the song.", "ru": "Дослушать песню."}, "next": "duet"}
+          ]
+        },
+        {
+          "id": "duet",
+          "text": {"en": "A man’s voice picks up the second verse outside. “That’s the new groom,” Mell whispers. “How many times must she have sung it to him for him to know all the words?”", "ru": "За дверью мужской голос подхватывает второй куплет. «Это нынешний, — шепчет Мелль. — Сколько же раз она ему пела, если он все слова знает?»"},
+          "choices": [
+            {"say": {"en": "Sweeten his lips for the bees.", "ru": "Подсластите певцу губы."}, "set": ["swarm_sweet"], "next": "kiss"},
+            {"say": {"en": "Read both names to the bees.", "ru": "Прочтите пчёлам оба имени."}, "set": ["swarm_roll"], "next": "names"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hour",
+      "map": "outd2.odm",
+      "name": {"en": "Ansel", "ru": "Ансель"},
+      "weather": {
+        "eclipse": {"en": "Nobody looks at a clock in an eclipse. I could slip in a whole hour.", "ru": "В затмение на часы никто не глядит. Хоть целый час приписывай."},
+        "dawn": {"en": "I check the clock by the first ray on the floor. In summer I'm up before the cocks.", "ru": "Проверяю ход по первому лучу на полу. Летом приходится вставать до петухов."},
+        "thunder": {"en": "See how everyone counts after the flash? Thunderstorms make the finest clockmakers.", "ru": "Заметили, после вспышки все начинают считать? Лучших часовщиков делает гроза."}
+      },
+      "female": false,
+      "nodes": [
+        {
+          "id": "peace",
+          "when": ["hour_stop"],
+          "text": {"en": "I stopped it for a whole day. My wife and I sat in complete silence. About halfway through she took my hand to check I was still there.", "ru": "Остановил на целый день. С женой просидели в полной тишине. Где-то к середине она взяла меня за руку проверить, тут ли я ещё."}
+        },
+        {
+          "id": "bells",
+          "when": ["hour_speed"],
+          "text": {"en": "A queue outside my door this morning. Everybody wants a clock that strikes dinner twice.", "ru": "С утра у двери очередь. Всем нужны часы, которые дважды отбивают обед."}
+        },
+        {
+          "id": "gear",
+          "when": [],
+          "text": {"en": "There's an extra tooth in the gear. Once a day my clock gives us a minute nobody else has. My wife wants to save them up till we can have a holiday.", "ru": "В шестерне лишний зубец. Раз в день часы выдают нам минуту, которой ни у кого нет. Жена хочет копить, пока не хватит на отпуск."},
+          "choices": [
+            {"say": {"en": "Take the holiday today.", "ru": "Взять отпуск сегодня."}, "set": ["hour_stop"], "next": "stop"},
+            {"say": {"en": "Spend the minute at dinner.", "ru": "Потратить минуту за обедом."}, "set": ["hour_speed"], "next": "eat"}
+          ]
+        },
+        {
+          "id": "stop",
+          "text": {"en": "Ansel puts a finger on the pendulum. The sudden quiet has a shape to it, like a room you hadn't noticed before.", "ru": "Ансель останавливает маятник пальцем. Внезапная тишина обретает очертания комнаты, которую вы прежде не замечали."}
+        },
+        {
+          "id": "eat",
+          "text": {"en": "“A second helping of time.” He tries the phrase out on his wife. From the kitchen comes the sound of a ladle striking a pot.", "ru": "«Добавочная порция времени». Он проверяет фразу на жене. Из кухни доносится удар половника о кастрюлю."}
+        }
+      ]
+    },
+    {
+      "id": "stone",
+      "map": "outd2.odm",
+      "name": {"en": "Siela", "ru": "Сиэла"},
+      "weather": {
+        "rain": {"en": "A vein came out on the stone in the rain. The children take turns feeling for a pulse.", "ru": "От дождя у камня проступила жила. Дети по очереди щупают пульс."},
+        "nightsky": {"en": "The children are watching for a falling star. They want to know where stones get brothers.", "ru": "Дети караулят падающую звезду. Хотят узнать, откуда у камня братья берутся."},
+        "rainbow": {"en": "One end of the rainbow's right in our yard. The children have checked under every pebble.", "ru": "У радуги один конец прямо в нашем дворе. Дети уже заглянули под каждый камешек."}
+      },
+      "female": true,
+      "nodes": [
+        {
+          "id": "ward",
+          "when": ["stone_left"],
+          "text": {"en": "A ring of white pebbles surrounds the grey stone. “The children say it's laid eggs. We've moved the chair so we don't frighten it.”", "ru": "Серый камень окружён белыми голышами. «Дети говорят, снёс яйца. Мы отставили стул, чтобы не спугнуть»."}
+        },
+        {
+          "id": "return",
+          "when": ["stone_home"],
+          "text": {"en": "It was back on the shelf when I woke. With a little bit of moss on top. I think it went out for a hat.", "ru": "Утром опять лежал на полке. С клочком мха сверху. Видно, за шапкой выходил."}
+        },
+        {
+          "id": "pocket",
+          "when": ["stone_child"],
+          "text": {"en": "The boy says it's stopped moving. He's carrying it everywhere in his pocket. He's the first one of us to notice when it gets tired.", "ru": "Парень говорит, перестал двигаться. Теперь всюду носит в кармане. Он первый у нас замечает, когда камень устаёт."}
+        },
+        {
+          "id": "shelf",
+          "when": [],
+          "text": {"en": "That stone came home in a lamb's fleece. I set it on the shelf. Every morning it's an inch closer to the door. The children have given it a name. I'm afraid to ask what.", "ru": "Принесли с пастбища вон тот камень. В шерсти у ягнёнка застрял. Положила на полку. Каждое утро он на вершок ближе к двери. Дети уже дали ему имя. Боюсь спросить, какое."},
+          "choices": [
+            {"say": {"en": "Leave it a nest of wool.", "ru": "Свить ему гнездо из шерсти."}, "set": ["stone_left"], "next": "nest"},
+            {"say": {"en": "Let it outside for the night.", "ru": "Выпустить на ночь."}, "set": ["stone_home"], "next": "outside"},
+            {"say": {"en": "Ask the youngest to mind it.", "ru": "Поручить младшему присмотреть."}, "set": ["stone_child"], "next": "mind"}
+          ]
+        },
+        {
+          "id": "nest",
+          "text": {"en": "Siela teases a tuft loose from her sleeve. “If it starts bleating, you're taking it home with you.”", "ru": "Сиэла выдёргивает из рукава клок шерсти. «Заблеет, заберёте к себе»."}
+        },
+        {
+          "id": "outside",
+          "text": {"en": "She turns the stone carefully so that the pointed end faces the door. “Go on then. Before I change my mind.”", "ru": "Она осторожно поворачивает камень острым концом к двери. «Ступай уж. Пока я не передумала»."}
+        },
+        {
+          "id": "mind",
+          "text": {"en": "The boy comes running. “He's called Grandfather. On account of how long it takes him to get anywhere.”", "ru": "Мальчишка прибегает вприпрыжку. «Его Дедушкой зовут. Уж больно долго он до всего добирается»."}
+        }
+      ]
+    },
+    {
+      "id": "drum",
+      "map": "outd2.odm",
+      "name": {"en": "Perrin Vale", "ru": "Перрен Дол"},
+      "weather": {
+        "thunder": {"en": "The sky can have my watch today. Rushing that third beat a little.", "ru": "Ладно, сегодня за меня бьёт небо. Только в третьем такте торопится."},
+        "fog": {"en": "In fog the gate patrol sounds softer. I can hear one of them favouring a heel.", "ru": "Под туманом шаги у ворот звучат глуше. Слышу, как один караульный бережёт пятку."},
+        "dawn": {"en": "Twenty years and I never once got the sun up early. Wasn't for lack of trying.", "ru": "За двадцать лет ни разу не сумел поднять солнце раньше срока. А ведь старался."}
+      },
+      "female": false,
+      "type": "Training",
+      "nodes": [
+        {
+          "id": "street",
+          "when": ["drum_call"],
+          "text": {"en": "They came out when I called. Half with sticks. Half with buckets. We spent the morning putting out a perfectly imaginary fire.", "ru": "На крик выбежали все. Половина с палками, половина с вёдрами. Целое утро тушили чисто воображаемый пожар."}
+        },
+        {
+          "id": "soft",
+          "when": ["drum_spoon"],
+          "text": {"en": "A wooden spoon hangs on the wall where the drum used to be. “Haven't slept so soundly since I was a boy. Nor have the neighbours, apparently.”", "ru": "На месте барабана висит деревянная ложка. «С детства так крепко не спал. Соседи, как выяснилось, тоже»."}
+        },
+        {
+          "id": "loud",
+          "when": [],
+          "gesture": "palms",
+          "text": {"en": "I beat the alarm drum for twenty years. I still get up at night and beat it. They took my sticks away. Last night I used my good leg.", "ru": "Двадцать лет бил в набатный барабан. До сих пор по ночам встаю и бью. Палочки отобрали. Этой ночью бил здоровой ногой."},
+          "choices": [
+            {"say": {"en": "Try calling for help instead.", "ru": "В другой раз позовите на помощь."}, "set": ["drum_call"], "next": "help"},
+            {"say": {"en": "Give your hands a quieter job.", "ru": "Занять руки делом потише."}, "set": ["drum_spoon"], "next": "wood"}
+          ]
+        },
+        {
+          "id": "help",
+          "text": {"en": "He takes a breath. You have just enough time to put your hands over your ears.", "ru": "Он набирает полную грудь воздуха. Вы едва успеваете зажать уши."}
+        },
+        {
+          "id": "wood",
+          "text": {"en": "Perrin takes a knife to the broken drumstick. It's a long time before either of you speaks. By then a spoon is beginning to take shape.", "ru": "Перрен подносит нож к сломанной палочке. Вы долго молчите. К тому времени, когда он заговаривает, уже вырисовывается ложка."}
+        }
+      ]
+    },
+    {
+      "id": "mirror",
+      "map": "outd3.odm",
+      "name": {"en": "Inna Two-Pins", "ru": "Инна Две Булавки"},
+      "weather": {
+        "rain": {"en": "In the mirror the rain blows the other way. I wonder if her roof leaks too.", "ru": "У отражения дождь идёт в другую сторону. Интересно, у неё тоже течёт крыша?"},
+        "eclipse": {"en": "For a moment I was all alone at the glass. My reflection had stepped out.", "ru": "На миг я в стекле осталась одна. Отражение куда-то отлучалось."},
+        "dawn": {"en": "The sun comes up in the mirror before it reaches my window. She gets a head start again.", "ru": "Солнце сначала встаёт в зеркале, потом в окне. У неё опять фора."}
+      },
+      "female": true,
+      "nodes": [
+        {
+          "id": "away",
+          "when": ["mirror_throw"],
+          "text": {"en": "I've covered the mirror. This morning I found a note in my own hand under the cloth. THANK YOU. Very unlike me.", "ru": "Закрыла зеркало. Поутру под тряпкой записка моим почерком. «СПАСИБО». Совсем на меня не похоже."}
+        },
+        {
+          "id": "smile",
+          "when": ["mirror_smile"],
+          "text": {"en": "The face smiled back. It took a moment. I'd forgotten how much I look like my father when I'm trying not to laugh.", "ru": "Лицо мне улыбнулось. Не сразу. Я уж забыла, до чего похожа на отца, когда стараюсь не засмеяться."}
+        },
+        {
+          "id": "hand",
+          "when": ["mirror_trade"],
+          "text": {"en": "The needle went through the glass. This morning there were two neat buttons on my cuff. I wish I'd asked for something bigger.", "ru": "Игла прошла сквозь стекло. Сегодня на обшлаге две аккуратные пуговицы. Теперь думаю, надо было просить чего посерьёзнее."}
+        },
+        {
+          "id": "image",
+          "when": [],
+          "text": {"en": "My reflection's been looking tired. Yesterday I finished hemming a sleeve and looked up. She was still sewing.", "ru": "Моё отражение что-то устало выглядит. Вчера закончила подшивать рукав, подняла голову. А она всё шьёт."},
+          "choices": [
+            {"say": {"en": "Give her a day off.", "ru": "Устроить ей выходной."}, "set": ["mirror_throw"], "next": "off"},
+            {"say": {"en": "Make a face at her.", "ru": "Скорчить ей рожицу."}, "set": ["mirror_smile"], "next": "face"},
+            {"say": {"en": "Pass her the needle.", "ru": "Передать ей иглу."}, "set": ["mirror_trade"], "next": "steel"}
+          ]
+        },
+        {
+          "id": "off",
+          "text": {"en": "“I could throw a sheet over the glass. A clean one, mind you. She'd know.”", "ru": "«Можно простынёй завесить. Только чистой, заметьте. Она-то знает»."}
+        },
+        {
+          "id": "face",
+          "text": {"en": "Inna sticks out her tongue. For the space of one blink, the woman in the glass appears to be considering it.", "ru": "Инна высовывает язык. На одно мгновение кажется, что женщина в стекле решает, как к этому отнестись."}
+        },
+        {
+          "id": "steel",
+          "text": {"en": "“Eye first. I won't risk pricking her.” She holds the needle up to the glass. Something on the other side taps once.", "ru": "«Ушком вперёд. Не дай бог уколоть». Она подносит иглу к зеркалу. С другой стороны раздаётся тихий стук."}
+        }
+      ]
+    },
+    {
+      "id": "luck",
+      "map": "oute3.odm",
+      "name": {"en": "Tann Goosefoot", "ru": "Танн Лапка"},
+      "weather": {
+        "rain": {"en": "The goose is happy and the customers are wet. I should have been more specific.", "ru": "Гусь счастлив, покупатели мокрые. Обещал я, видимо, слишком неопределённо."},
+        "snow": {"en": "Tracks in snow go for a penny. Goose tracks are fetching two today.", "ru": "Всем следам на снегу цена грош. А за гусиные сегодня дают два."},
+        "fog": {"en": "I sell luck by feel in fog. Refunds only if it bites.", "ru": "Удачу в туман отпускаю на ощупь. Возврат принимаю, только если укусила."},
+        "dust": {"en": "Sneezed? That's all the little troubles coming out. No extra charge.", "ru": "Чихнули? Это из вас мелкие неприятности выходят. Я за них отдельно не беру."},
+        "thunder": {"en": "I'll stand surety for the thunder. The lightning works for itself.", "ru": "За гром могу поручиться. Молния работает на себя."},
+        "aurora": {"en": "I sold green luck yesterday. Look how much of it came up overnight.", "ru": "Вчера торговал зелёным счастьем. Видите, сколько за ночь распустилось?"},
+        "rainbow": {"en": "The pot of gold at the far end is spoken for. At this end I can offer you the lid.", "ru": "Горшок золота на том конце уже обещан. На этом могу предложить крышку."},
+        "eclipse": {"en": "Borrow someone’s luck while the shadow lasts. Who’ll see?", "ru": "Пока тень на небе, берите чужую удачу. Кто заметит?"},
+        "dawn": {"en": "I pick the first luck with the dew on it. By noon it's too big to hold in one hand.", "ru": "Первую удачу беру с росой. К полудню она в ладони уже не помещается."},
+        "nightsky": {"en": "We no longer deliver falling stars. There was an incident with a roof.", "ru": "Падающие звёзды с доставкой не продаём. Был один случай с крышей."}
+      },
+      "female": false,
+      "nodes": [
+        {
+          "id": "whole",
+          "when": ["luck_keep"],
+          "text": {"en": "A goose stands in the doorway wearing a red ribbon. Tann takes one look at you. “You've come about the refund, I imagine.”", "ru": "На пороге гусь в красной ленте. Танн бросает на вас один взгляд. «Вы, я так понимаю, деньги назад требовать?»"},
+          "choices": [
+            {"say": {"en": "Only to see our luck.", "ru": "Пришли на свою удачу посмотреть."}, "next": "bite"}
+          ]
+        },
+        {
+          "id": "bite",
+          "text": {"en": "The goose takes an immediate interest in your belt. “There you are. Most people spend a lifetime waiting for luck to get hold of them.”", "ru": "Гусь тут же хватает вас за ремень. «Ну вот. Другие всю жизнь ждут, пока удача за них уцепится»."}
+        },
+        {
+          "id": "share",
+          "when": ["luck_half"],
+          "text": {"en": "I gave the other half of your luck to an old lady going home. She won a goose at cards. Says you can have alternate eggs.", "ru": "Вторую половину вашей удачи отдал старушке по пути домой. Она выиграла в карты гусыню. Говорит, вам каждое второе яйцо."}
+        },
+        {
+          "id": "refuse",
+          "when": ["luck_none"],
+          "text": {"en": "You were right to turn it down. I took my own luck to market. Lost my purse. Found a little wooden horse I'd dropped in the mud when I was six. Here. Feel where I chewed the ear.", "ru": "Хорошо, что отказались. Я со своей удачей пошёл на рынок. Кошель потерял. Нашёл деревянного коня, которого в шесть лет уронил в грязь. Вот, потрогайте, где я ухо грыз."}
+        },
+        {
+          "id": "start",
+          "gesture": "fists",
+          "when": [],
+          "text": {"en": "“First luck of the day is free.” Tann holds his hands out, both fists closed. Something inside the left one gives a small, unmistakable honk.", "ru": "«Первая удача за день даром». Танн протягивает вам два сжатых кулака. Из левого негромко, но отчётливо доносится гогот."},
+          "choices": [
+            {"say": {"en": "Take the noisy one.", "ru": "Взять ту, что шумит."}, "set": ["luck_keep"], "next": "honk"},
+            {"say": {"en": "Split it with the next customer.", "ru": "Поделить со следующим покупателем."}, "set": ["luck_half"], "next": "half"},
+            {"say": {"en": "Keep it. You look short of luck.", "ru": "Оставьте себе. Вам пригодится."}, "set": ["luck_none"], "next": "road"}
+          ]
+        },
+        {
+          "id": "honk",
+          "gesture": "reveal_left",
+          "foley": "honk",
+          "text": {"en": "Tann opens his hand. A piece of white down rises to the ceiling. “She'll be along. Don't wear anything shiny.”", "ru": "Танн разжимает кулак. Под потолок поднимается белая пушинка. «Она подойдёт. Блестящего пока не носите»."}
+        },
+        {
+          "id": "half",
+          "text": {"en": "He tears a tiny feather in two and sneezes so hard he has to sit down.", "ru": "Он разрывает крошечное пёрышко пополам и чихает так сильно, что приходится присесть."}
+        },
+        {
+          "id": "road",
+          "text": {"en": "“Well.” He puts both hands in his pockets, very carefully. “I've never actually tried the stuff.”", "ru": "«Что ж». Он очень осторожно опускает руки в карманы. «Сам-то я эту штуку ещё не пробовал»."}
+        }
+      ]
+    }
+  ]
+}

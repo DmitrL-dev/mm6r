@@ -101,6 +101,8 @@ struct ControlKeys {
     Binding inventoryPage = Binding::ofKey(platform::Key::I);
     Binding awardsPage = Binding::ofKey(platform::Key::V);
     Binding questBook = Binding::ofKey(platform::Key::J);    // the book of quests, open and shut
+    Binding localJournal = Binding::ofKey(platform::Key::L); // neighbours, leads and waypoints
+    Binding liveWeather = Binding::ofKey(platform::Key::F3); // observations and the outdoor gauge
     Binding notesBook = Binding::ofKey(platform::Key::N);    // the book of notes, open and shut
     Binding mapBook = Binding::ofKey(platform::Key::M);      // the book of the map, open and shut
     Binding calendarBook = Binding::ofKey(platform::Key::T); // the book of time, open and shut

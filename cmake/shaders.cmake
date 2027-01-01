@@ -25,7 +25,7 @@ else()
 endif()
 
 function(mm6r_add_shaders target)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "" "GROUP;VARYING" "SHADERS")
+    cmake_parse_arguments(PARSE_ARGV 1 arg "" "GROUP;VARYING;VARIANT" "SHADERS")
     if(NOT BGFX_SHADER_INCLUDE_PATH)
         message(FATAL_ERROR "BGFX_SHADER_INCLUDE_PATH is not set; find_package(bgfx) first")
     endif()
@@ -51,6 +51,12 @@ function(mm6r_add_shaders target)
             message(FATAL_ERROR "shader ${source} must start with vs_ or fs_")
         endif()
 
+        set(defines "")
+        if(arg_VARIANT)
+            string(TOUPPER "${arg_VARIANT}" variant)
+            set(defines --define "MM6R_${variant}=1")
+            string(APPEND shader "_${arg_VARIANT}")
+        endif()
         set(entries "")
         foreach(profile ${MM6R_SHADER_PROFILES})
             string(REPLACE ":" ";" parts ${profile})
@@ -67,6 +73,7 @@ function(mm6r_add_shaders target)
                     --varyingdef ${arg_VARYING}
                     -i ${BGFX_SHADER_INCLUDE_PATH}
                     -i ${common_dir}
+                    ${defines}
                     --bin2c ${array}
                 DEPENDS ${source} ${arg_VARYING} ${common_files}
                 COMMENT "shaderc ${shader} (${name})"

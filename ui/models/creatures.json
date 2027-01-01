@@ -1,0 +1,69 @@
+{
+    "spider": ["SpiderA", "SpiderB", "SpiderC"],
+    "bat": ["BatA", "BatB", "BatC"],
+    "cobra": ["CobraA", "CobraB", "CobraC"],
+    "rat": ["RatA", "RatB", "RatC"],
+    "hydra": ["HydraA", "HydraB", "HydraC"],
+    "serpent": ["SeaSerpentA", "SeaSerpentB", "SeaSerpentC"],
+    "cockatrice": ["CockatriceA", "CockatriceB", "CockatriceC"],
+    "fiend": [
+        "DemonFlyA", "DemonFlyB", "DemonFlyC",
+        "DemonA", "DemonB", "DemonC",
+        "GargoyleA", "GargoyleB", "GargoyleC",
+        "HarpyA", "HarpyB", "HarpyC",
+        "MedusaA", "MedusaB", "MedusaC", "zDemonQueen"
+    ],
+    "construct": ["RobotA", "RobotB", "RobotC", "zReactor"],
+    "aberration": ["BeholderA", "BeholderB", "BeholderC", "BloodsuckerA", "BloodsuckerB", "BloodsuckerC"],
+    "elemental": [
+        "ElemAirA", "ElemAirB", "ElemAirC",
+        "ElemEarthA", "ElemEarthB", "ElemEarthC",
+        "ElemFireA", "ElemFireB", "ElemFireC",
+        "ElemWaterA", "ElemWaterB", "ElemWaterC",
+        "GenieA", "GenieB", "GenieC",
+        "OozeA", "OozeB", "OozeC"
+    ],
+    "undead": [
+        "SkeletonA", "SkeletonB", "SkeletonC",
+        "LichA", "LichB", "LichC",
+        "GhostA", "GhostB", "GhostC"
+    ],
+    "feral": [
+        "GoblinA", "GoblinB", "GoblinC",
+        "JackalmanA", "JackalmanB", "JackalmanC",
+        "LizardArchA", "LizardArchB", "LizardArchC",
+        "MinotaurA", "MinotaurB", "MinotaurC",
+        "OgreA", "OgreB", "OgreC",
+        "WerewolfA", "WerewolfB", "WerewolfC"
+    ],
+    "archer": ["ArcherA", "ArcherB", "ArcherC"],
+    "barbarian": ["BarbarianA", "BarbarianB", "BarbarianC"],
+    "cleric": ["ClericA", "ClericB", "ClericC"],
+    "druid": ["DruidessA", "DruidessB", "DruidessC"],
+    "dwarf": ["DwarfA", "DwarfB", "DwarfC"],
+    "chain": ["FighterChainA", "FighterChainB", "FighterChainC"],
+    "leather": ["FighterLeathA", "FighterLeathB", "FighterLeathC"],
+    "guard": ["GuardA", "GuardB", "GuardC"],
+    "knight": ["KnightPlateA", "KnightPlateB", "KnightPlateC"],
+    "merchant": ["MerchantA", "MerchantB", "MerchantC"],
+    "monk": ["MonkA", "MonkB", "MonkC"],
+    "noble": ["NoblemanA", "NoblemanB", "NoblemanC"],
+    "sorcerer": ["SorcererA", "SorcererB", "SorcererC"],
+    "thief": ["ThiefA", "ThiefB", "ThiefC"],
+    "titan": ["TitanA", "TitanB", "TitanC"],
+    "worker": [
+        "PeasantM2A", "PeasantM2B", "PeasantM2C",
+        "PeasantM3A", "PeasantM3B", "PeasantM3C",
+        "PeasantM4A", "PeasantM4B", "PeasantM4C"
+    ],
+    "workerSkirt": [
+        "PeasantF3A", "PeasantF3B", "PeasantF3C",
+        "PeasantF4A", "PeasantF4B", "PeasantF4C"
+    ],
+    "drake": [
+        "DragonCaveA", "DragonCaveB", "DragonCaveC",
+        "DragonFlyA", "DragonFlyB", "DragonFlyC",
+        "DragonLandA", "DragonLandB", "DragonLandC",
+        "DragonCoverA", "DragonCoverB", "DragonCoverC"
+    ]
+}

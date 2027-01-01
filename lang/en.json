@@ -153,7 +153,8 @@
       "castAtClick": "Hold: cast at a click",
       "nextCharacter": "Next character", "statsPage": "Statistics", "skillsPage": "Skills",
       "inventoryPage": "Inventory", "awardsPage": "Awards", "modifiersPage": "Modifiers", "questBook": "Quests", "notesBook": "Notes",
-      "mapBook": "Map", "calendarBook": "Calendar", "reference": "Quick reference", "spellbook": "Spellbook",
+      "mapBook": "Map", "calendarBook": "Calendar", "localJournal": "Local stories", "liveWeather": "Weather observations",
+      "reference": "Quick reference", "spellbook": "Spellbook",
       "rest": "Rest", "turnBased": "Turn-based mode", "passTurn": "Pass the turn",
       "fullscreen": "Full screen", "frameRate": "Frame rate", "spot": "Note the place",
       "quickSave": "Quick save", "quickLoad": "Quick load", "takeAll": "Chest: take all",
@@ -165,6 +166,10 @@
   },
   "spot": {
     "noted": "The place is noted"
+  },
+  "startup": {
+    "chooseGame": "Select the installed game folder containing Data",
+    "missingData": "Select the game folder that contains Data. Its Data folder needs Bitmaps.lod, Games.lod, Icons.lod and Sprites.lod."
   },
   "crash": {
     "title": "mm6r has stopped",

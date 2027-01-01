@@ -1,5 +1,3 @@
-find_package(ZLIB REQUIRED)
-
 mm6r_add_module(data
     SOURCES
         binary_reader.cpp

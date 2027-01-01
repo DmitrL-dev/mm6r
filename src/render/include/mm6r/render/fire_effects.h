@@ -1,5 +1,6 @@
 #pragma once
 
+#include "mm6r/assets/fire_light.h"
 #include "mm6r/core/result.h"
 #include "mm6r/core/types.h"
 #include "mm6r/render/camera.h"
@@ -42,6 +43,11 @@ struct Fire {
     // flame alone, from the cup's rim, nothing inside it.
     bool rag = true;
 };
+
+// The light `fire` casts at `seconds`, from a third of its flame's height. It
+// rises and sinks with the flame as it flickers and sways a little aside, so
+// that the shadows flicker, lengthen and shorten with it.
+[[nodiscard]] assets::FireLight flameLight(const Fire& fire, double seconds);
 
 // A ball of plasma (a fireball flying, assets::ObjectLight::ball): its
 // middle and radius, in map units.

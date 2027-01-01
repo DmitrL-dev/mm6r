@@ -3,10 +3,82 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
+
+#include "../../../src/app/local_weather.h"
 
 using mm6r::Vec2;
 using mm6r::app::raindrops;
 using mm6r::app::wetness;
+
+TEST_CASE("Portrait blink: one delayed response per visible peak on the weather clock") {
+    mm6r::assets::Atmosphere air;
+    air.active = true;
+    air.events.x = 1;
+    // The four starting faces. Compare at the original 128 ticks per second.
+    constexpr std::array<unsigned, 4> faces{0, 11, 9, 7};
+    std::array<mm6r::app::PortraitBlink, 4> eyes{};
+    std::array<int, 4> first{}, count{};
+    for (int tick = -8; tick < 64; ++tick) {
+        const double now = 100 + tick / 128.;
+        air.flashAge = .105f + tick / 128.f;
+        for (unsigned i = 0; i < eyes.size(); ++i) {
+            const unsigned identity = faces[i] + 13 * i;
+            const bool closed = eyes[i].closed(now, air, identity);
+            REQUIRE(eyes[i].closed(now, air, identity) == closed); // redraw while paused
+            if (closed) {
+                if (count[i] == 0)
+                    first[i] = tick;
+                CHECK(tick == first[i] + count[i]);
+                ++count[i];
+            }
+        }
+    }
+    for (unsigned i = 0; i < eyes.size(); ++i) {
+        CHECK(count[i] == 16);
+        CHECK(first[i] >= 8);
+        CHECK(first[i] <= 13);
+        if (i)
+            CHECK(first[i] != first[i - 1]);
+    }
+}
+
+TEST_CASE("Portrait blink: the street must see the peak before the lids can close") {
+    mm6r::app::PortraitBlink eye;
+    mm6r::assets::Atmosphere air;
+    air.active = true;
+    air.events.x = 1;
+    air.flashAge = .07f;
+    CHECK_FALSE(eye.closed(40, air, 0));
+    air.flashAge = .11f;
+    SUBCASE("ordinary changes of light") {
+        air.flashAge = -1;
+    }
+    SUBCASE("dim strike") {
+        air.events.x = .2f;
+    }
+    SUBCASE("strike behind the party") {
+        air.facing = {-1, 0};
+    }
+    SUBCASE("under a roof") {
+        air.exposure = 0;
+    }
+    SUBCASE("classic display") {
+        air.active = false;
+    }
+    SUBCASE("new map") {
+        eye = {};
+    }
+    SUBCASE("fast travel") {
+        CHECK_FALSE(eye.closed(400, air, 0));
+    }
+    CHECK_FALSE(eye.closed(40.04, air, 0));
+    air.flashAge = .21f;
+    air.active = true;
+    air.exposure = air.events.x = 1;
+    air.facing = {1, 0};
+    CHECK_FALSE(eye.closed(40.14, air, 0));
+}
 
 TEST_CASE("raindrops: as many streaks as the rain is hard, over the view, falling") {
     const Vec2 view(1280.0f, 688.0f);

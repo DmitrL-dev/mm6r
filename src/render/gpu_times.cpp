@@ -17,7 +17,7 @@ GpuTimes groupViews(std::span<const ViewTime> views, u32 draws, double total) {
             out.fireShadows += seconds;
         } else if (view == kReflectionView) {
             out.reflection += seconds;
-        } else if (view == kWorldView) {
+        } else if (view >= kWorldView && view <= kFinishView) {
             out.world += seconds;
         } else if (view == kLastSceneView || (view >= kSceneCopyView && view <= kFirstBarView + 1)) {
             out.overlay += seconds;

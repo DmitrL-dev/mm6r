@@ -63,6 +63,7 @@ struct WeatherRules {
         std::vector<int> chances; // of each sky state
         int rain = 0;
         int fog = 0; // the chance in 100 of a night's fog on a map of `fogNorm`
+        bool arid = false, cold = false;
     };
     std::vector<Climate> climates;
     double changeHours = 1.0;
@@ -117,6 +118,7 @@ struct WeatherNow {
     Vec2 wind{1.0f, 0.0f};
     float windStrength = 0.0f;
     float fog = 0.0f;
+    float arid = 0.0f, cold = 0.0f; // shares of dry and snow-covered ground
 };
 
 // The climate of the rules the tile set `tileSet` is of; nullopt for none
@@ -142,6 +144,19 @@ struct Fog {
 // Where a fog of `thickness` begins and is whole (WeatherRules::steps);
 // nullopt for none.
 [[nodiscard]] std::optional<Fog> fogAt(const WeatherRules& rules, float thickness);
+
+// Continuous distances and maximum colour share for the modern view.
+// Use the same share for the distant landscape, the sky and daylight.
+struct FogProfile {
+    float start = 0.0f;
+    float end = 1.0f;
+    float share = 0.0f;
+};
+
+// Fade in from the clear step to the first full fog, then bring the fog
+// closer through the remaining steps. The map's scripted forecast still
+// supplies the thickness, including zero when there is no map fog.
+[[nodiscard]] FogProfile fogProfile(const WeatherRules& rules, float thickness) noexcept;
 
 // The sky of an outdoor map as the party comes to it: `first` on the first
 // visit (`leftDay` none); else, come on the day of the month it was left

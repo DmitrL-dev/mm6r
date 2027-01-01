@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mm6r/assets/asset_catalog.h"
+#include "mm6r/assets/furnishings.h"
 #include "mm6r/assets/indoor_lighting.h"
 #include "mm6r/assets/indoor_mesh.h"
 #include "mm6r/assets/indoor_sprites.h"
@@ -14,9 +15,11 @@
 #include "mm6r/render/fire_effects.h"
 #include "mm6r/render/indoor_scene.h"
 #include "mm6r/render/outdoor_background.h"
+#include "mm6r/render/room_light.h"
 #include "mm6r/render/shadow_map.h"
 #include "mm6r/render/sprite_billboards.h"
 
+#include <array>
 #include <cstddef>
 #include <map>
 #include <memory>
@@ -30,14 +33,16 @@ namespace mm6r::render {
 
 // What MapView::draw shows; all but the defaults are for debugging.
 struct MapViewOptions {
-    bool culling = true;     // only the sectors seen through portals
-    bool textured = true;    // faces with their textures
-    bool wireframe = false;  // face outlines
-    bool portals = false;    // portal outlines
-    bool invisible = false;  // invisible faces in see-through red
-    bool sprites = true;     // decorations, monsters and objects
+    bool culling = true;    // portal visibility and sprite frustum tests
+    bool textured = true;   // faces with their textures
+    bool wireframe = false; // face outlines
+    bool portals = false;   // portal outlines
+    bool invisible = false; // invisible faces in see-through red
+    bool sprites = true;    // decorations, monsters and objects
+    bool models3D = true;   // reconstruct nearby sprites in three dimensions
+    bool modernGraphics = true;
     bool lighting = true;    // the original's lighting; flat otherwise
-    bool shadows = true;     // outdoors under our own light: the shadows of the sun and the moon
+    bool shadows = true;     // under our own light: the shadows of the sun, the moon and the fires
     bool reflections = true; // outdoors under it: the water mirrors the shores, houses and trees
     // Torch Light's power (1 without): the party's light and the darkness by
     // depth reach so many times as far (read from the exe).
@@ -52,6 +57,11 @@ struct MapViewOptions {
     // Outdoors: our own sky (OutdoorBackground) and light (IndoorLighting::daylight).
     SkyLook sky;
     assets::Daylight daylight;
+    RoomWeather room{};
+    ActorFocus focus{};
+    std::optional<Vec3> flightEye{}; // party eye before the outdoor flight sway, for sprite detail only
+
+    [[nodiscard]] bool wantsModern() const { return modernGraphics && lighting && textured && !wireframe; }
 };
 
 // A map as drawn (05-rendering.md): the faces of its models or rooms with
@@ -67,8 +77,9 @@ public:
     // no decorations there.
     static core::Result<std::unique_ptr<MapView>>
     createOutdoor(const assets::AssetCatalog& catalog, const data::OutdoorMapFiles& map, float edge = 0.0f);
-    static core::Result<std::unique_ptr<MapView>> createIndoor(const assets::AssetCatalog& catalog,
-                                                               const data::IndoorMapFiles& map);
+    static core::Result<std::unique_ptr<MapView>>
+    createIndoor(const assets::AssetCatalog& catalog, const data::IndoorMapFiles& map,
+                 std::optional<assets::FurnishingRoom> room = std::nullopt);
     ~MapView();
 
     MapView(const MapView&) = delete;
@@ -86,6 +97,9 @@ public:
     void refreshIndoor(const data::IndoorMapFiles& map, std::span<const Vec3> vertices,
                        std::span<const assets::TextureShift> shifts);
     void refreshOutdoor(const data::OutdoorMapFiles& map);
+    // A story prop has changed pose, with the same room, lights and obstacles.
+    // Reuse the loaded textures, actors and fire state.
+    [[nodiscard]] bool refreshClue(const assets::FurnishingRoom& room);
 
     // The objects lying on the map (the items on the ground) from now on,
     // drawn with its decorations and monsters.
@@ -104,7 +118,11 @@ public:
         data::MonsterPose pose = data::MonsterPose::Standing;
         float yaw = 0.0f;
         double seconds = 0.0;
-        float size = 1.0f; // of its own (Shrinking Ray)
+        float size = 1.0f;                // of its own (Shrinking Ray)
+        std::optional<float> walkSpeed{}; // override the listed speed, zero holds a fitted walking pose
+        double speechSeconds = 0;
+        float speaking = 0;
+        float skyExposure = -1;
     };
     void poseMonsters(std::span<const MonsterLook> looks);
     // The marks of hits on the monsters now (each frame, after poseMonsters):
@@ -131,9 +149,10 @@ public:
                 const MapViewOptions& options);
 
     // In the world view, between Renderer::beginFrame and endFrame;
-    // `seconds` since the map was opened.
-    void draw(const Camera& camera, IVec2 viewport, double seconds, float hour,
-              const MapViewOptions& options);
+    // `seconds` since the map was opened. On arrival an added building
+    // may block the camera. Use the alternate eye only if it is drawn.
+    void draw(const Camera& camera, IVec2 viewport, double seconds, float hour, const MapViewOptions& options,
+              std::optional<Vec3> arrivalEye = std::nullopt);
 
     // A thin outline in `colour` round the picture of monster `monster` of
     // the map (addMonsters' order), `pixels` thick, from the next draw on;
@@ -145,11 +164,24 @@ public:
     }
 
     [[nodiscard]] bool outdoor() const noexcept { return !m_indoor; }
+    [[nodiscard]] bool outdoorEnhancements() const noexcept { return m_roofsVisible; }
+    // Nominal stone cells of the last enhanced outdoor draw, including worn edges.
+    [[nodiscard]] bool paved(Vec2 at) const { return outdoorEnhancements() && m_scene->paved(at); }
+    // A pool can be in hearing range before its first model pass after a teleport.
+    enum class FountainState { None, Candidate, Confirmed };
+    [[nodiscard]] FountainState fountain(std::size_t decoration) const;
     // The indoor map's geometry; null outdoors.
     [[nodiscard]] const data::BlvMap* indoorGeometry() const noexcept {
         return m_indoor ? &*m_indoor : nullptr;
     }
     [[nodiscard]] const assets::WorldMesh& mesh() const noexcept { return m_mesh; }
+    // Collision shell of the roof additions shown in the last draw.
+    [[nodiscard]] std::span<const std::array<Vec3, 3>> roofs() const {
+        return m_roofsVisible ? std::span(m_roofs).first(m_solidRoofs)
+                              : std::span<const std::array<Vec3, 3>>{};
+    }
+    // A weather sample is taken before the first draw with the new geometry.
+    [[nodiscard]] std::span<const std::array<Vec3, 3>> weatherRoofs() const { return m_roofs; }
     // Of the last update: the camera's sector (indoors) and the sectors to
     // draw (empty: every sector).
     [[nodiscard]] std::optional<std::size_t> cameraSector() const noexcept { return m_cameraSector; }
@@ -159,10 +191,14 @@ public:
     [[nodiscard]] const std::vector<bool>& facesOnScreen() const noexcept { return m_onScreen; }
 
     [[nodiscard]] std::size_t batchCount() const { return m_scene->batchCount(); }
+    [[nodiscard]] std::size_t materialCount() const { return m_scene->materialCount(); }
     [[nodiscard]] std::size_t triangleCount() const { return m_scene->triangleCount(); }
     [[nodiscard]] std::size_t drawnCalls() const { return m_scene->drawnCalls(); }
     [[nodiscard]] std::size_t drawnTriangles() const { return m_scene->drawnTriangles(); }
     [[nodiscard]] std::size_t drawnSprites() const;
+    // Of drawnSprites(), how many used a reconstructed mesh.
+    [[nodiscard]] std::size_t drawnVolumes() const;
+    [[nodiscard]] std::size_t drawnActors() const;
     // The sprite of the last draw (a decoration, a monster or an item on the
     // ground) a ray from `eye` along `direction` meets first on a pixel that
     // shows, and its distance; nullopt if none.
@@ -202,8 +238,8 @@ private:
     std::unique_ptr<OutdoorBackground> m_background; // outdoors, if its textures load
     std::unique_ptr<SpriteBillboards> m_billboards;
     std::unique_ptr<FireEffects> m_fireEffects;
-    std::unique_ptr<FireShadows> m_fireShadows; // where the GPU can
-    std::unique_ptr<ShadowMap> m_shadows;       // outdoors, where the GPU can
+    std::shared_ptr<FireShadows> m_fireShadows; // with the other maps in memory, where the GPU can
+    std::unique_ptr<ShadowMap> m_shadows;       // outdoors and in a furnished room, where the GPU can
     // The picture of the world mirrored under the water (outdoors).
     struct Reflection;
     std::shared_ptr<Reflection> m_reflection; // shared: its type is the source's alone
@@ -221,6 +257,12 @@ private:
     // view; and where that water falls into the pool (IndoorLighting::splashes).
     std::map<std::string, std::vector<std::string>, std::less<>> m_falling;
     std::vector<Vec4> m_splashes;
+    struct Fountain {
+        std::size_t sprite; // index in m_sprites, stable across draw list changes
+        std::size_t frame;
+        bool confirmed = false;
+    };
+    std::vector<Fountain> m_fountains; // in splash order, up to kMaxSplashes
     // The decorations that burn (assets/fire_sprites.h): their pictures whose
     // changing pixels are the flame, taken out, each with its group's
     // pictures of the same view; and the fires drawn on them instead.
@@ -244,7 +286,17 @@ private:
     // Indoors: the pools of still water, the one nearest mirroring the world.
     std::vector<assets::StillPool> m_stillPools;
     std::optional<data::BlvMap> m_indoor;
-    assets::WorldMesh m_mesh; // as drawn
+    std::optional<RoomShell> m_shell; // of a furnished room
+    assets::WorldMesh m_mesh;         // as drawn
+    std::vector<std::array<Vec3, 3>> m_roofs;
+    std::size_t m_solidRoofs = 0; // the remaining canopies shelter faces without blocking flight
+    std::vector<assets::DoorPanel> m_panels;
+    std::vector<assets::DoorPanel> m_stations;
+    std::vector<assets::StreetMark> m_streetMarks;
+    std::vector<Vec3> m_gardenDoors;
+    void addEntrances(std::span<const std::array<Vec3, 3>> canopies);
+    bool m_roofsVisible = false;
+    bool m_reportedDraw = false;
     std::map<std::string, std::optional<IVec2>, std::less<>> m_textureSizes;
     std::vector<assets::SpritePlacement> m_sprites; // decorations and monsters
     std::vector<assets::SpritePlacement> m_objects; // items on the ground
@@ -288,13 +340,19 @@ private:
 class MapViewLoad {
 public:
     static std::unique_ptr<MapViewLoad> outdoor(const assets::AssetCatalog& catalog,
-                                                const data::OutdoorMapFiles& map, float edge = 0.0f);
+                                                const data::OutdoorMapFiles& map, float edge = 0.0f,
+                                                std::span<const assets::DoorPanel> panels = {},
+                                                std::span<const assets::DoorPanel> stations = {},
+                                                std::span<const assets::StreetMark> marks = {});
     static std::unique_ptr<MapViewLoad> indoor(const assets::AssetCatalog& catalog,
-                                               const data::IndoorMapFiles& map);
+                                               const data::IndoorMapFiles& map,
+                                               std::optional<assets::FurnishingRoom> room = std::nullopt);
     ~MapViewLoad();
     MapViewLoad(const MapViewLoad&) = delete;
     MapViewLoad& operator=(const MapViewLoad&) = delete;
 
+    // Set before starting outdoor work. Keep the centres for refreshOutdoor.
+    void setGardenDoors(std::vector<Vec3> centres);
     [[nodiscard]] core::StagedWork& work() noexcept { return m_work; }
     // The view, once the work is finished; null before.
     [[nodiscard]] std::unique_ptr<MapView> take();

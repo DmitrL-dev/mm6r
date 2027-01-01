@@ -64,4 +64,21 @@ glm::mat4 Camera::projection(float aspect, bool homogeneousDepth) const {
                             : glm::perspectiveRH_ZO(fieldOfView, aspect, nearPlane, farPlane);
 }
 
+Frustum::Frustum(const Camera& camera, float aspect)
+    : m_eye(camera.position), m_forward(camera.forward()), m_side(camera.right()),
+      m_up(glm::cross(m_side, m_forward)), m_near(camera.nearPlane), m_far(camera.farPlane) {
+    m_halfHeight = std::tan(camera.fieldOfView * 0.5f);
+    m_halfWidth = m_halfHeight * aspect;
+    m_sideLength = std::sqrt(1 + m_halfWidth * m_halfWidth);
+    m_topLength = std::sqrt(1 + m_halfHeight * m_halfHeight);
+}
+
+bool Frustum::intersects(Vec3 centre, float radius) const {
+    const auto to = centre - m_eye;
+    const float depth = glm::dot(m_forward, to);
+    return depth + radius >= m_near && depth - radius <= m_far &&
+           std::abs(glm::dot(m_side, to)) <= depth * m_halfWidth + radius * m_sideLength &&
+           std::abs(glm::dot(m_up, to)) <= depth * m_halfHeight + radius * m_topLength;
+}
+
 } // namespace mm6r::render

@@ -21,14 +21,24 @@ constexpr bgfx::ViewId kFirstFireShadowView = 5;
 constexpr bgfx::ViewId kReflectionView = 101;
 // The world, into the scene's picture (sceneTexture).
 constexpr bgfx::ViewId kWorldView = 102;
+// Optional world-only passes. Finish before the window copy and UI.
+constexpr bgfx::ViewId kBloomView = 103;
+constexpr bgfx::ViewId kFinishView = 104;
 // The scene's picture copied to the window's game rect.
-constexpr bgfx::ViewId kSceneCopyView = 103;
+constexpr bgfx::ViewId kSceneCopyView = 105;
 // The interface (Canvas) over it.
-constexpr bgfx::ViewId kCanvasView = 104;
+constexpr bgfx::ViewId kCanvasView = 106;
 // The debug UI (ImGui).
-constexpr bgfx::ViewId kImGuiView = 105;
+constexpr bgfx::ViewId kImGuiView = 107;
 // The two views that clear the black bars round the game.
-constexpr bgfx::ViewId kFirstBarView = 106;
+constexpr bgfx::ViewId kFirstBarView = 108;
+
+// fs_world.sc shares stage 12 between still water and solid faces. The
+// vertex sampler in skin.sh has its own slot even in the fully lit pass.
+constexpr unsigned kMaterialStage = 12;
+constexpr unsigned kDetailStage = 14;
+constexpr unsigned kBoneStage = 15;
+[[nodiscard]] bgfx::TextureHandle surfaceDetail();
 
 // The picture the world of this frame is drawn into, the game rect's size;
 // invalid before the first Renderer::beginFrame.

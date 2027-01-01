@@ -2,6 +2,8 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <cstddef>
 #include <ostream>
 
 using mm6r::app::KeyPreset;
@@ -122,6 +124,52 @@ TEST_CASE("SettingsModel: the presets, and keys of the player's own") {
     CHECK_FALSE(model.preset().has_value());
     model.applyPreset(KeyPreset::Modern);
     CHECK(model.preset() == KeyPreset::Modern);
+}
+
+TEST_CASE("Both presets restore the journal and weather shortcuts after a change on the Controls tab") {
+    const auto commands = mm6r::app::commands();
+    const auto weather = std::ranges::find(commands, "liveWeather", &mm6r::app::Command::name);
+    REQUIRE(weather != commands.end());
+    const auto index = static_cast<std::size_t>(weather - commands.begin());
+
+    for (const auto preset : {KeyPreset::Modern, KeyPreset::Classic}) {
+        SettingsModel model;
+        model.open(someSettings());
+        model.setTab(SettingsTab::Controls);
+        model.applyPreset(preset);
+        const auto& keys = model.settings().keys;
+        CHECK(keys.localJournal.pressedBy(keyDown(Key::L)));
+        CHECK(keys.liveWeather.pressedBy(keyDown(Key::F3)));
+        CHECK(keys.nextCharacter.pressedBy(keyDown(Key::Tab)));
+
+        model.scroll(static_cast<int>(index));
+        model.wait(index - model.top(), 0);
+        REQUIRE(model.waiting().has_value());
+        CHECK(model.waiting()->command == index);
+        REQUIRE(model.handleWaiting(keyDown(Key::F8)));
+        CHECK_FALSE(model.preset().has_value());
+        CHECK_FALSE(keys.liveWeather.pressedBy(keyDown(Key::F3)));
+        CHECK(keys.liveWeather.pressedBy(keyDown(Key::F8)));
+        CHECK(keys.localJournal.pressedBy(keyDown(Key::L)));
+
+        model.wait(index - model.top(), 0);
+        REQUIRE(model.waiting().has_value());
+        model.setTab(SettingsTab::Audio);
+        CHECK_FALSE(model.waiting().has_value());
+        CHECK_FALSE(model.handleWaiting(keyDown(Key::F3)));
+        CHECK(keys.liveWeather.pressedBy(keyDown(Key::F8)));
+
+        model.setTab(SettingsTab::Controls);
+        model.wait(index - model.top(), 0);
+        REQUIRE(model.handleWaiting(keyDown(Key::L)));
+        CHECK(keys.liveWeather.pressedBy(keyDown(Key::L)));
+        CHECK_FALSE(keys.localJournal.pressedBy(keyDown(Key::L)));
+        model.applyPreset(preset);
+        CHECK(model.preset() == preset);
+        CHECK(keys.localJournal.pressedBy(keyDown(Key::L)));
+        CHECK(keys.liveWeather.pressedBy(keyDown(Key::F3)));
+        CHECK_FALSE(keys.liveWeather.pressedBy(keyDown(Key::L)));
+    }
 }
 
 TEST_CASE("SettingsModel: the list of keys scrolled, a slot waiting for a key, bound or let be") {

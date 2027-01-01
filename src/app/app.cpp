@@ -42,6 +42,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <numbers>
 #include <optional>
 #include <random>
@@ -292,16 +293,24 @@ std::optional<std::filesystem::path> dataPathVariable() {
 // The game from the log's first line to the exit code.
 int play(const Arguments& args) {
     const auto log = core::logger("app");
-    const auto fail = [&log](const core::Error& error) {
+    const auto& files = ownFiles();
+    const auto variable = dataPathVariable();
+    const bool finder = files.bundled && args.valid && !args.gameDir && !variable;
+    const auto fail = [&](const core::Error& error) {
         log->critical("{}: {}", error.message, error.context);
+        if (finder) {
+            platform::showError(error.message + "\n" + error.context);
+        }
         return 1;
     };
-    // mm6r's own files written: beside the program, else in the user's
-    // folder of programs' data where Windows lets write without rights of
-    // an administrator; nowhere else (ADR-0017).
+    // Even a writable bundle must stay signed. Never probe it for writes.
     const auto programDir = platform::programDirectory();
-    const auto userData = localAppData();
-    const auto logDir = ownWrittenFolder(programDir, canWriteInto(programDir), userData);
+    const auto userData = files.bundled ? files.written : localAppData();
+    if (files.bundled && (userData.empty() || !canWriteInto(userData))) {
+        return fail(core::makeError("Cannot write to Application Support", userData.generic_string()));
+    }
+    const auto logDir =
+        files.bundled ? userData : ownWrittenFolder(programDir, canWriteInto(programDir), userData);
     std::error_code noFolder;
     if (!logDir.empty()) {
         std::filesystem::create_directories(logDir, noFolder);
@@ -314,20 +323,41 @@ int play(const Arguments& args) {
     } else {
         log->warn("no log file: {} cannot be written", programDir.generic_string());
     }
-    {
-        // The crash window's words (lang/), read now: a crash reads nothing.
-        const auto words = ui::Strings::load(ownFiles().lang / "en.json");
-        const auto word = [&words](std::string_view key) {
-            return words ? words.value().get(key) : std::format("[{}]", key);
-        };
-        platform::catchCrashes(
-            logDir,
-            {.title = word("crash.title"), .saved = word("crash.saved"), .unsaved = word("crash.unsaved")});
-    }
+    // The crash window's words (lang/), read now: a crash reads nothing.
+    const auto words = ui::Strings::load(files.lang / "en.json");
+    const auto word = [&words](std::string_view key) {
+        return words ? words.value().get(key) : std::format("[{}]", key);
+    };
+    platform::catchCrashes(
+        logDir,
+        {.title = word("crash.title"), .saved = word("crash.saved"), .unsaved = word("crash.unsaved")});
     platform::setCrashNote("system", platform::systemText());
-    // The game's folder: given, else MM6R_DATA_PATH's, else the program's own
-    // as shipped into it (ADR-0017).
-    const auto gameDir = gameFolder(args.gameDir, dataPathVariable(), platform::programDirectory());
+    // Listing the folder containing a Finder app can block on a privacy
+    // prompt before the first window. Only visit the chosen folder (ADR-0020).
+    auto gameDir = finder ? rememberedGame(userData) : gameFolder(args.gameDir, variable, programDir);
+    const bool selecting = finder && !gameDir;
+    std::unique_ptr<platform::Platform> platform;
+    if (selecting) {
+        auto started = platform::Platform::create();
+        if (!started) {
+            return fail(started.error());
+        }
+        platform = std::move(started).value();
+        while (!gameDir) {
+            auto choice = platform::chooseFolder(word("startup.chooseGame"));
+            if (!choice) {
+                return fail(choice.error());
+            }
+            if (choice.value().empty()) {
+                return 0;
+            }
+            if (!hasGameArchives(choice.value())) {
+                platform::showError(word("startup.missingData"));
+                continue;
+            }
+            gameDir = std::move(choice).value();
+        }
+    }
     if (!args.valid || !gameDir) {
 #if defined(MM6R_DEVELOPER_OPTIONS)
         log->critical("usage: mm6r [--map=<file.odm|file.blv>] [--party=<save.mm6>] [--press=<keys>] "
@@ -342,8 +372,7 @@ int play(const Arguments& args) {
 #endif
         return 2;
     }
-    // mm6r's own files: the folder mm6r beside the program, else the source tree's.
-    auto ruleset = rules::loadRuleset(ownFiles().rules, "mm6");
+    auto ruleset = rules::loadRuleset(files.rules, "mm6");
     if (!ruleset) {
         return fail(ruleset.error());
     }
@@ -358,9 +387,10 @@ int play(const Arguments& args) {
     platform::setCrashNote("game", gameDir->generic_string());
     // What mm6r writes of its own beside its files (the images made once,
     // the notes of F6 and of slow frames), else in the user's folder.
-    const auto written = ownWrittenFolder(ownFiles().written, canWriteInto(ownFiles().written), userData);
-    if (written != ownFiles().written) {
-        log->info("{} cannot be written: mm6r's files go into {}", ownFiles().written.generic_string(),
+    const auto written =
+        files.bundled ? userData : ownWrittenFolder(files.written, canWriteInto(files.written), userData);
+    if (written != files.written) {
+        log->info("{} cannot be written: mm6r's files go into {}", files.written.generic_string(),
                   written.generic_string());
     }
     // The images made once: among mm6r's own written files.
@@ -368,7 +398,14 @@ int play(const Arguments& args) {
     if (!catalog) {
         return fail(catalog.error());
     }
-    catalog.value().setOwnImages(ownFiles().ui / "images");
+    catalog.value().setOwnImages(ownFiles().ui / "images", rules.street.sexOfKind);
+    const auto& rock = catalog.value().architecture().bedrock;
+    if (rock.empty())
+        log->warn("No usable bedrock.png in {}. Keeping the original slope materials.",
+                  (ownFiles().ui / "images").generic_string());
+    else
+        log->info("bedrock.png: {}x{} tile from {}", rock.width(), rock.height(),
+                  (ownFiles().ui / "images").generic_string());
     // The art pack beside the program, among mm6r's own files (07).
     // The kinds of fire of ours (05-rendering.md).
     {
@@ -394,14 +431,18 @@ int play(const Arguments& args) {
             core::logger("app")->warn("water: {}: {}", still.error().message, still.error().context);
         }
     }
-    if (auto pack = assets::ArtPack::open(ownFiles().written / "art")) {
-        catalog.value().setArtPack(std::move(pack).value());
-    } else {
-        core::logger("app")->warn("art pack: {}: {}", pack.error().message, pack.error().context);
-    }
+    catalog.value().setArtPacks(assets::Resolver::open(ownFiles().written / "art"));
     auto maps = game::LodMapSource::open(*gameDir);
     if (!maps) {
         return fail(maps.error());
+    }
+    if (selecting) {
+        std::ofstream saved(userData / "game-path", std::ios::binary);
+        saved << gameDir->string();
+        saved.close();
+        if (!saved) {
+            log->warn("Could not remember the game folder");
+        }
     }
 
     // The original's sounds; the game goes on silent without them or a device.
@@ -417,9 +458,12 @@ int play(const Arguments& args) {
     } else {
         mixer->setBehind({.gain = rules.sounds.behindGain, .cutoff = rules.sounds.behindCutoff});
     }
-    auto platform = platform::Platform::create();
     if (!platform) {
-        return fail(platform.error());
+        auto started = platform::Platform::create();
+        if (!started) {
+            return fail(started.error());
+        }
+        platform = std::move(started).value();
     }
     // The player's settings: mm6r's section of the game's mm6.ini, shared
     // with the original (ADR-0017; mm6r.ini of a build run on a game
@@ -430,9 +474,11 @@ int play(const Arguments& args) {
         !args.map.empty() || !args.press.empty() || !args.shot.empty() || args.at || args.ticks;
     // mm6.ini is the original's too: read and written where it does
     // (VirtualStore where the game's folder may not be written; places.h).
-    const auto iniPlace = settingsFile(programDir, ownFiles());
+    const auto iniPlace = settingsFile(programDir, files);
     const auto iniFolder =
         sharedFolder(iniPlace.parent_path(), canWriteInto(iniPlace.parent_path()), userData);
+    if (iniFolder.under && iniFolder.written.empty())
+        return fail(core::makeError("Cannot resolve the settings folder", iniPlace.generic_string()));
     const auto iniName = iniPlace.filename();
     const auto writeIni = [&](const IniFile& file) {
         const auto path = iniFolder.write(iniName);
@@ -461,6 +507,12 @@ int play(const Arguments& args) {
             return fail(own.error());
         }
         settings = std::move(own).value();
+    }
+    // Before any view is made, as the models keep the heads they began with.
+    if (const bool heads = settings.models3D && settings.sculptedHeads;
+        catalog.value().setSculptedHeads(heads) != heads) {
+        log->warn("SculptedHeads: no usable models/resident_head.json in {}. Keeping the generated heads.",
+                  ownFiles().ui.generic_string());
     }
     // The music: the tracks of the game's Music folder, else of its Sounds
     // folder (the GOG copy's); without either, silence, and the log says where.
@@ -527,11 +579,23 @@ int play(const Arguments& args) {
         }
     }
     // The saves are the original's too: where it writes them (places.h).
-    const auto saves = sharedFolder(savesDir, canWriteInto(*gameDir), userData);
+    const auto& probe = files.bundled && std::filesystem::is_directory(savesDir, noDir) ? savesDir : *gameDir;
+    const auto saves = sharedFolder(savesDir, canWriteInto(probe), userData);
+    if (saves.under && saves.written.empty())
+        return fail(core::makeError("Cannot resolve the save folder", savesDir.generic_string()));
     if (saves.under) {
         log->info("{} cannot be written: the saves go into {}, as the original's", gameDir->generic_string(),
                   saves.written.generic_string());
     }
+#if defined(__APPLE__)
+    if (files.bundled) {
+        if (const auto old = previousSaveFolder(savesDir, saves.written, userData, rules.saves.slots)) {
+            log->warn("Possible older saves in {} are outside the current save list. They may belong to "
+                      "another installation. New saves go to {}. Back up both folders before recovery.",
+                      old->generic_string(), saves.written.generic_string());
+        }
+    }
+#endif
     // With the options of checks the game does not save itself.
     // The game with its rules: a party to make (a new game) or one to be given.
     const auto start =
@@ -641,6 +705,10 @@ int play(const Arguments& args) {
     // The window as it is when neither full screen nor maximized, kept for
     // the next start.
     DisplaySettings left = display;
+#if defined(__APPLE__)
+    IVec2 loggedPoints{0};
+    IVec2 loggedPixels{0};
+#endif
     // The frame rate in the corner (F12 on and off), and its
     // slow half seconds added to mm6r-fps.txt beside the program, with the
     // seconds since the start, for finding what slows the game.
@@ -720,9 +788,9 @@ int play(const Arguments& args) {
         if (toTitle || game.value()->takeNewGame()) {
             game.value()->finishSaves();
             maps.value().setSaved(nullptr); // the maps as the game has them
-            game = start(InGame::Opening::Fresh, rules.newGame);
-            if (!game) {
-                return fail(game.error());
+            if (auto fresh = InGame::replace(game.value(), start(InGame::Opening::Fresh, rules.newGame));
+                !fresh) {
+                return fail(fresh.error());
             }
             if (title && toTitle) {
                 game.value()->openTitle(TitleScreens::open(catalog.value(), *title, /*intro=*/false,
@@ -745,12 +813,11 @@ int play(const Arguments& args) {
         // (a save that does not read: the game goes on as it is).
         if (auto file = game.value()->takeLoad()) {
             game.value()->finishSaves();
-            auto loaded = startSaved(*file, /*asGiven=*/false);
+            auto loaded = InGame::replace(game.value(), startSaved(*file, /*asGiven=*/false));
             if (!loaded) {
                 log->error("{}: {}", loaded.error().context, loaded.error().message);
                 continue;
             }
-            game = std::move(loaded);
             if (title) {
                 game.value()->setTitleLayout(*title);
             }
@@ -807,14 +874,24 @@ int play(const Arguments& args) {
                                       static_cast<int>(std::lround(window.value()->displayScale())));
             aiming = aimNow;
         }
+        const IVec2 points = window.value()->size();
         if (!window.value()->fullscreen()) {
             left.maximized = window.value()->maximized();
             if (!left.maximized) {
-                left.window = window.value()->size();
+                left.window = points;
             }
         }
         left.fullscreen = fullscreen;
-        const GameRect drawn = fitAspect(window.value()->pixelSize());
+        const IVec2 pixels = window.value()->pixelSize();
+        const GameRect drawn = fitAspect(pixels);
+#if defined(__APPLE__)
+        if (points != loggedPoints || pixels != loggedPixels) {
+            log->info("window: {}x{} points, {}x{} pixels, scene: {}x{} pixels", points.x, points.y, pixels.x,
+                      pixels.y, drawn.size.x, drawn.size.y);
+            loggedPoints = points;
+            loggedPixels = pixels;
+        }
+#endif
         renderer.value()->setGameRect(drawn.origin, drawn.size);
         renderer.value()->beginFrame(kClearColor);
         game.value()->setDisplayScale(window.value()->displayScale());

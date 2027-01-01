@@ -98,6 +98,36 @@ struct Tube {
 
 } // namespace
 
+core::Image hudRibbon(bool gilded) {
+    constexpr u32 kSide = 96;
+    core::Image image(3 * kSide, kSide);
+    const auto unit = [](float x) { return std::clamp(x, 0.0f, 1.0f); };
+    for (u32 y = 0; y < kSide; ++y) {
+        const float v = (static_cast<float>(y) + 0.5f) / kSide;
+        const float edge = std::min(v, 1.0f - v);
+        for (u32 x = 0; x < image.width(); ++x) {
+            const auto column = std::min(x, image.width() - 1 - x);
+            const float u = std::min(1.0f, (static_cast<float>(column) + 0.5f) / kSide);
+            Vec3 colour = Vec3(9, 15, 23) + Vec3(10, 18, 21) * edge;
+            float alpha = unit((u - 0.02f) * 1.12f) * unit((edge - 0.015f) * 5.6f) * 0.77f;
+            if (gilded) {
+                // A fine brass border meeting a lozenge at each end.
+                const float distance = std::min(edge - 0.085f, u - 0.47f + edge * 0.81f);
+                const float diamond = std::abs(u - 0.40f) + std::abs(v - 0.5f);
+                float line = unit(1.34f - std::abs(distance) * 27.0f);
+                line = std::max(line, unit(1.1f - std::abs(diamond - 0.16f) * 24));
+                line = std::max(line, unit((0.092f - diamond) * 44));
+                const Vec3 brass = Vec3(243, 199, 119) * (1.0f - 0.26f * v);
+                colour += (brass - colour) * line;
+                alpha = std::max(alpha * 1.12f, line * 0.96f);
+            }
+            image.at(x, y) = {static_cast<u8>(colour.x), static_cast<u8>(colour.y), static_cast<u8>(colour.z),
+                              static_cast<u8>(alpha * 255)};
+        }
+    }
+    return image;
+}
+
 void maskOval(core::Image& image) {
     const float cx = static_cast<float>(image.width()) / 2.0f;
     const float cy = static_cast<float>(image.height()) / 2.0f;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "mm6r/assets/fire_light.h"
+#include "mm6r/core/roof.h"
 #include "mm6r/core/types.h"
 #include "mm6r/data/blv.h"
 #include "mm6r/data/dlv.h"
@@ -32,7 +34,7 @@ struct WorldVertex {
     float nx = 0.0f;
     float ny = 0.0f;
     float nz = 0.0f;
-    float sector = 0.0f;
+    float sector = 0.0f; // outdoor ground has no sectors; negative stores exposed bedrock
     // The face's texture coordinates from the least to the most: smoothed,
     // the texture is not taken past them, so that a face that ends where its
     // texture does shows no line of the texture's other edge (05-rendering.md).
@@ -90,6 +92,8 @@ struct MeshBatch {
     std::vector<u32> indices; // triangles
     std::vector<u32> lines;   // face outlines: pairs of vertex indices
     std::vector<SectorRange> sectors;
+    // First vertex of each clickable outdoor face, in ascending order.
+    std::vector<u32> clickableFaces;
 };
 
 // Frame time units per second, assumed for dtft.bin and dsft.bin alike
@@ -125,6 +129,8 @@ struct WorldMesh {
     std::vector<std::vector<EdgePoint>> edgePoints; // per face of an indoor map, drawn as its corners
     Vec3 boundsMin{0.0f};
     Vec3 boundsMax{0.0f};
+    std::vector<core::RoofChimney> chimneys;
+    std::vector<WindowOpening> windows; // glazed bays that can light the street (addArchitecture)
 };
 
 // Size in pixels of a texture of bitmaps.lod; nullopt if it does not exist.

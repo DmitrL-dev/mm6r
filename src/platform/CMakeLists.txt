@@ -1,5 +1,3 @@
-find_package(SDL3 REQUIRED CONFIG)
-
 mm6r_add_module(platform
     SOURCES
         crash.cpp

@@ -1,4 +1,6 @@
+#include "mm6r/app/clock_dial.h"
 #include "mm6r/app/in_game.h"
+#include "mm6r/app/minimap.h"
 #include "mm6r/assets/asset_catalog.h"
 #include "mm6r/game/map_source.h"
 #include "mm6r/render/renderer.h"
@@ -12,6 +14,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <format>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <numbers>
@@ -20,10 +24,13 @@
 #include <ostream>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
+#include "../../../src/app/local_weather.h"
 #include "support/data_path.h"
+#include "support/temp_dir.h"
 
 namespace mm6r::app {
 
@@ -50,6 +57,101 @@ struct InGameCheck {
 
     // Past the creation of the party, on the map.
     static void play(InGame& game) { game.m_creation.reset(); }
+
+    void checkSoundPreview(audio::Mixer& mixer) {
+        game->m_settings.soundVolume = 100;
+        game->m_settings.voiceVolume = 100;
+        game->applySettings();
+        game->m_settingsModel.open(game->m_settings);
+        game->m_settingsModel.setTab(SettingsTab::Audio);
+        game->m_settingsOpen = true;
+        game->draw({640, 480});
+        render::Renderer::endFrame();
+
+        // Use the buttons placed by the actual Audio page. The device-free
+        // mixer never advances between clicks, so a second voice cannot hide.
+        const auto click = [&](std::string_view command, float fraction, int percent) {
+            CAPTURE(command);
+            CAPTURE(fraction);
+            const auto& buttons = game->m_settingsPlaced;
+            const auto hit = std::ranges::find_if(
+                buttons, [&](const ui::Placed& button) { return button.node->command == command; });
+            REQUIRE(hit != buttons.end());
+            const auto point = hit->position + hit->size * Vec2(fraction, .5f);
+            using Type = platform::Event::Type;
+            (void)game->handleEvent({.type = Type::MouseMoved, .position = point});
+            REQUIRE(game->handleEvent(
+                {.type = Type::MouseDown, .position = point, .button = platform::MouseButton::Left}));
+            (void)game->handleEvent(
+                {.type = Type::MouseUp, .position = point, .button = platform::MouseButton::Left});
+            const bool speech = command.starts_with("settings.voice.");
+            const auto level = speech ? mixer.voiceVolume() : mixer.soundVolume();
+            CHECK(level == doctest::Approx(static_cast<float>(percent) / 100.0f));
+            CHECK(mixer.playing() == (percent == 0 ? 0u : 1u));
+            CHECK(mixer.volumeOf(-9) == doctest::Approx(static_cast<float>(percent) / 100.0f));
+        };
+        REQUIRE(mixer.playing() == 0);
+        click("settings.sound.bar", .05f, 0);
+        click("settings.sound.more", .5f, 11);
+        click("settings.sound.more", .5f, 22);
+        click("settings.sound.bar", .95f, 100);
+        click("settings.sound.bar", .15f, 11);
+        click("settings.sound.less", .5f, 0);
+        click("settings.sound.more", .5f, 11);
+        click("settings.voice.bar", .65f, 67);
+        click("settings.sound.more", .5f, 22);
+        click("settings.voice.bar", .15f, 11);
+        click("settings.voice.less", .5f, 0);
+        click("settings.voice.more", .5f, 11);
+        REQUIRE(game->handleEvent({.type = platform::Event::Type::KeyDown, .key = platform::Key::Escape}));
+        CHECK(mixer.soundVolume() == doctest::Approx(1.0f));
+        CHECK(mixer.voiceVolume() == doctest::Approx(1.0f));
+        CHECK(mixer.playing() == 0);
+    }
+
+    void portraitBlink() {
+        game->m_options.modernGraphics = true;
+        game->placeParty(world().party().position, 1.6338f);
+        REQUIRE(game->m_localWeather);
+        auto& weather = *game->m_localWeather;
+        for (auto& character : world().roster().characters) {
+            character.face = 0;
+            character.hitPoints = 100;
+        }
+        who(1).conditions.at(rules.harm.asleep) = 1;
+        who(2).conditions.at(rules.harm.dead) = 1;
+        game->m_faces[0] = {.expression = 1, .duration = 64}; // keep random idle faces out of the sample
+        game->m_faces[3] = {.expression = 34, .duration = 64};
+        const auto sample = [&](std::uint64_t tick) {
+            game->setTicks(tick);
+            game->m_skyTicks = game->m_wornTicks = game->m_drownTicks = tick;
+            REQUIRE(game->update(0).ok());
+            CHECK(weather.portrait(*game, 1, true) == "malea04");
+            CHECK(weather.portrait(*game, 2, true) == "DEAD");
+            CHECK(weather.portrait(*game, 3, true) == "malea34");
+            return weather.portrait(*game, 0, true);
+        };
+        const auto flash = [&] {
+            CHECK(sample(48'649'077) == "malea01");
+            CHECK(sample(48'649'082) == "malea01");
+            REQUIRE(game->m_options.sky.atmosphere.events.x > .98f);
+            CHECK(sample(48'649'098) == "malea13");
+            CHECK(game->facePicture(0) == "malea01");
+        };
+        flash();
+        weather.hidePortraits(); // a visit
+        CHECK(weather.portrait(*game, 0, true) == "malea01");
+        flash();
+        CHECK(weather.portrait(*game, 0, false) == "malea01"); // original display
+        CHECK(weather.portrait(*game, 0, true) == "malea01");
+        flash();
+        const auto random = game->m_faceRandom;
+        game->m_faces[0].expression = 35; // hurt takes over immediately
+        CHECK(weather.portrait(*game, 0, true) == "malea35");
+        game->m_faces[0].expression = 1;
+        CHECK(weather.portrait(*game, 0, true) == "malea01");
+        CHECK(game->m_faceRandom == random);
+    }
 
     void step(int times = 1) {
         for (int i = 0; i < times; ++i) {
@@ -396,6 +498,74 @@ struct InGameCheck {
         }
         REQUIRE(world().goneMonsters().contains(index) == gone);
     }
+    void telekinesisUnderHud(bool modern) {
+        game->m_options.modernGraphics = modern;
+        game->m_options.models3D = false; // use the same sprite target in both modes
+        game->m_combat.bodyStays = 0;     // a searched body always disappears
+        constexpr int spell = 66;         // Telekinesis
+        ready(spell, rules::Mastery::Master);
+        REQUIRE(cost > 0);
+        std::optional<std::size_t> target;
+        for (int i = 0; i < 8 && !target; ++i) {
+            const auto seen = face(false, 500.0f);
+            REQUIRE(seen);
+            leavesDead(*seen, false);
+            if (lookAtBody(*seen)) {
+                target = seen;
+            }
+        }
+        REQUIRE(target);
+        act();
+        REQUIRE(game->castSpell(spell, std::nullopt));
+        REQUIRE(game->m_pick);
+        REQUIRE(game->m_pick->far);
+        REQUIRE(game->m_minimap);
+        REQUIRE(game->m_clockDial);
+        using Type = platform::Event::Type;
+        const Vec2 point(320, 240);
+        (void)game->handleEvent({.type = Type::MouseMoved, .position = point});
+        // The same body, camera, cursor and live pick throughout. Move the
+        // real HUD over the body for a frame instead of mocking its hit test.
+        const auto click = [&](bool map, float offset) {
+            game->draw({640, 480});
+            const Vec2 centre = point + Vec2(offset, 0);
+            if (map) {
+                const auto& party = world().party();
+                game->m_minimap->draw(*game->m_canvas, world().mapFile(), party.position, party.yaw, centre,
+                                      modern ? 52.f : 56.f, 1.f);
+            } else {
+                game->m_clockDial->draw(*game->m_canvas, {.month = "Jan"}, centre, 48.f);
+            }
+            render::Renderer::endFrame();
+            REQUIRE(game->handleEvent(
+                {.type = Type::MouseDown, .position = point, .button = platform::MouseButton::Left}));
+            (void)game->handleEvent(
+                {.type = Type::MouseUp, .position = point, .button = platform::MouseButton::Left});
+        };
+        const auto stillPicking = [&] {
+            REQUIRE(game->m_pick);
+            CHECK(game->m_pick->spell == spell);
+            CHECK(game->m_pick->far);
+            CHECK_FALSE(game->m_bookOpen);
+            CHECK(who(kCaster).spellPoints == kPoints);
+            CHECK_FALSE(world().goneMonsters().contains(*target));
+        };
+        stillPicking();
+        if (modern) {
+            click(false, 0);
+            stillPicking();
+            click(true, 51.5f);
+            stillPicking();
+            click(true, 52.5f); // one pixel further, just outside the circle
+        } else {
+            click(true, 0); // Classic still accepts a target through the map
+        }
+        CHECK_FALSE(game->m_pick);
+        CHECK_FALSE(game->m_bookOpen);
+        CHECK(who(kCaster).spellPoints == kPoints - cost);
+        CHECK(world().goneMonsters().contains(*target));
+    }
+
     // The party `away` from monster `index`, on the side `yaw` turns to,
     // the pointer in the middle of the view turned `aside` off its middle;
     // a frame drawn, then the monster aimed at; nullopt in a house.
@@ -435,6 +605,7 @@ struct InGameCheck {
         game->finishSaves();
     }
     void quickLoad() { game->quickLoad(); }
+    void autosave() { game->autosave(InGame::SavePicture::Black); }
     // Whether the loading screen is up, and the map's view there yet.
     bool loadingShown() const { return game->m_loading != nullptr; }
     bool viewShown() const { return game->m_view != nullptr; }
@@ -897,6 +1068,31 @@ TEST_CASE("game: the monsters gone from a map are not shown for a moment as the 
     CHECK(check.shownMonsters().at(2) == shown.at(2)); // the dead lay from the first, too
 }
 
+TEST_CASE("game: Telekinesis waits for a target clear of the Modern HUD, Classic keeps its pick" *
+          doctest::skip(!mm6r::test::hasData())) {
+    const auto dir = *mm6r::test::dataPath();
+    const auto rules = mm6r::rules::loadRuleset(std::filesystem::path(MM6R_RULES_DIR), "mm6");
+    REQUIRE(rules.ok());
+    auto catalog = mm6r::assets::AssetCatalog::open(dir);
+    REQUIRE(catalog.ok());
+    catalog.value().setOwnImages(std::filesystem::path(MM6R_UI_DIR) / "images");
+    const auto maps = mm6r::game::LodMapSource::open(dir);
+    REQUIRE(maps.ok());
+    const auto renderer = mm6r::render::Renderer::createWithoutWindow({640, 480});
+    REQUIRE(renderer.ok());
+    const auto& r = rules.value();
+    for (bool modern : {true, false}) {
+        CAPTURE(modern);
+        auto game = InGame::start(catalog.value(), maps.value(), r, r.newGame, InGame::Opening::Create);
+        REQUIRE(game.ok());
+        game.value()->setInvulnerable(true);
+        InGameCheck::play(*game.value());
+        InGameCheck check{.rules = r, .game = std::move(game).value(), .met = {}};
+        check.telekinesisUnderHud(modern);
+        mm6r::render::Renderer::endFrame();
+    }
+}
+
 TEST_CASE("game: the attack key aims at the monster near the pointer, outlined and named; none too far" *
           doctest::skip(!mm6r::test::hasData())) {
     const auto dir = *mm6r::test::dataPath();
@@ -1036,8 +1232,8 @@ TEST_CASE("game: the quick save writes into the save the game was loaded from or
     const auto renderer = mm6r::render::Renderer::createWithoutWindow({640, 480});
     REQUIRE(renderer.ok());
     const auto& r = rules.value();
-    const auto saves = std::filesystem::temp_directory_path() / "mm6r-quick-save-test";
-    std::filesystem::remove_all(saves);
+    const mm6r::test::TempDir profile;
+    const auto saves = profile.path() / "Saves";
     std::filesystem::create_directories(saves);
     const auto first = saves / "save000.mm6";
     const auto second = saves / "save001.mm6";
@@ -1074,12 +1270,97 @@ TEST_CASE("game: the quick save writes into the save the game was loaded from or
         CHECK(written(second) == before + std::chrono::minutes(1));
         check.quickLoad();
         CHECK(check.game->takeLoad() == first);
+        // The autosave first comes from the installation. Its next write
+        // goes to VirtualStore, where F9 must find it just as Load does.
+        const auto base = saves / "AutoSave.MM6";
+        const auto overlay = profile.path() / "VirtualStore";
+        const auto shadow = overlay / "AutoSave.MM6";
+        REQUIRE(std::filesystem::copy_file(first, base));
+        const auto bytes = [](const std::filesystem::path& file) {
+            std::ifstream in(file, std::ios::binary);
+            return std::string{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        };
+        const auto original = bytes(base);
+        REQUIRE_FALSE(original.empty());
+        REQUIRE(original.size() == std::filesystem::file_size(base));
+        check.game->setSaves({.written = overlay, .under = saves}, true);
+        check.game->setPlayedFrom(base);
+        check.quickLoad();
+        CHECK(check.game->takeLoad() == base);
+        // A directory at the target forces the final rename to fail, even as root.
+        REQUIRE(std::filesystem::create_directories(shadow));
+        check.autosave();
+        REQUIRE(std::filesystem::is_directory(shadow));
+        CHECK_FALSE(std::filesystem::exists(overlay / "AutoSave.MM6.tmp"));
+        CHECK(std::ranges::equal(bytes(base), original));
+        check.quickLoad();
+        REQUIRE(check.game->takeLoad() == base);
+        REQUIRE(std::filesystem::remove(shadow));
+        check.autosave();
+        REQUIRE(std::filesystem::is_regular_file(shadow));
+        CHECK(std::ranges::equal(bytes(base), original));
+        check.quickLoad();
+        CHECK(check.game->takeLoad() == shadow);
+        const auto replay = [&](const std::filesystem::path& alias) {
+            REQUIRE(std::filesystem::equivalent(alias, base));
+            check.game->setPlayedFrom(alias);
+            check.autosave();
+            check.quickLoad();
+            CHECK(check.game->takeLoad() == shadow);
+            CHECK(std::ranges::equal(bytes(base), original));
+        };
+        const auto relative = std::filesystem::relative(base);
+        if (!relative.empty())
+            replay(relative);
+        // An autosave must never redirect a manual slot.
+        check.game->setPlayedFrom(first);
+        check.autosave();
+        check.quickLoad();
+        CHECK(check.game->takeLoad() == first);
+        // A failed Save As must not make F9 load another party's old slot.
+        const auto chosen = overlay / "save001.mm6";
+        REQUIRE(std::filesystem::copy_file(second, chosen));
+        const auto blocked = overlay / "save001.mm6.tmp";
+        REQUIRE(std::filesystem::create_directories(blocked / "busy"));
+        check.saveInto(chosen, "different");
+        check.quickLoad();
+        CHECK(check.game->takeLoad() == first);
+        CHECK(std::ranges::equal(bytes(chosen), bytes(second)));
+        REQUIRE(std::filesystem::remove(blocked / "busy"));
+        REQUIRE(std::filesystem::remove(blocked));
+        check.saveInto(chosen, "different");
+        check.quickLoad();
+        CHECK(check.game->takeLoad() == chosen);
+        // An explicit save from a different installation stays the one played.
+        const auto distinct = [&](const std::filesystem::path& file) {
+            REQUIRE(std::filesystem::copy_file(second, file));
+            const auto loaded = mm6r::game::openSave(file);
+            REQUIRE(loaded.ok());
+            REQUIRE(loaded.value().file == file);
+            check.game->setPlayedFrom(loaded.value().file);
+            check.autosave();
+            check.quickLoad();
+            CHECK(check.game->takeLoad() == file);
+            CHECK(std::ranges::equal(bytes(file), bytes(second)));
+        };
+        distinct(profile.path() / "AutoSave.MM6");
+        // On a case-sensitive volume a second spelling can be a separate save.
+        const auto lower = saves / "AutoSave.mm6";
+        if (!std::filesystem::exists(lower)) {
+            distinct(lower);
+        } else {
+            REQUIRE(std::filesystem::equivalent(lower, base));
+            const auto loaded = mm6r::game::openSave(lower);
+            REQUIRE(loaded.ok());
+            REQUIRE(loaded.value().file == lower);
+            replay(loaded.value().file);
+        }
         // Loaded from the autosave: none of its own, the Save window opens.
-        check.game->setPlayedFrom(saves / "AutoSave.MM6");
+        check.game->setPlayedFrom(shadow);
         check.quickSave();
         CHECK(check.saveOpen());
+        CHECK(std::ranges::equal(bytes(base), original));
     }
-    std::filesystem::remove_all(saves);
 }
 
 TEST_CASE("game: a shower cast at a monster far off rains on it, its stones high over it not lost for the "
@@ -1172,6 +1453,9 @@ TEST_CASE("game: a save loaded from the Load window loads behind the loading scr
                               {.game = &save.value(), .at = save.value().placement(), .behindLoading = true});
     REQUIRE(game.ok());
     InGameCheck check{.rules = r, .game = std::move(game).value(), .met = {}};
+    // Match the application's Load path, where a new game would autosave.
+    check.game->setSaves({.written = saves, .under = std::nullopt}, true);
+    check.game->setPlayedFrom(file);
     // Not shown at once: the loading screen first, then the map a share a
     // frame behind it.
     CHECK_FALSE(check.viewShown());
@@ -1188,9 +1472,119 @@ TEST_CASE("game: a save loaded from the Load window loads behind the loading scr
     CHECK_FALSE(check.loadingShown());
     CHECK(glm::length(check.world().party().position - where) < 1.0f);
     // No autosave of a new game made, nor anything else, in the saves.
+    check.game->finishSaves();
     CHECK_FALSE(std::filesystem::exists(saves / "AutoSave.MM6"));
+    check.quickLoad();
+    CHECK(check.game->takeLoad() == file);
     maps.value().setSaved(nullptr);
     std::filesystem::remove_all(saves);
+}
+
+TEST_CASE("game: Sound preview stays silent at zero and replaces a rapid click" *
+          doctest::skip(!mm6r::test::hasData())) {
+    const auto dir = *mm6r::test::dataPath();
+    const auto rules = mm6r::rules::loadRuleset(std::filesystem::path(MM6R_RULES_DIR), "mm6");
+    REQUIRE(rules.ok());
+    auto catalog = mm6r::assets::AssetCatalog::open(dir);
+    REQUIRE(catalog.ok());
+    catalog.value().setOwnImages(std::filesystem::path(MM6R_UI_DIR) / "images");
+    const auto maps = mm6r::game::LodMapSource::open(dir);
+    REQUIRE(maps.ok());
+    const auto renderer = mm6r::render::Renderer::createWithoutWindow({640, 480});
+    REQUIRE(renderer.ok());
+    auto bank = mm6r::audio::SoundBank::open(dir);
+    REQUIRE(bank.ok());
+    const auto mixer = mm6r::audio::Mixer::open(true);
+    REQUIRE(mixer);
+    const auto& r = rules.value();
+    REQUIRE(bank.value().wave(mm6r::rules::namedSound(r.sounds, "soundVolume")));
+    REQUIRE(bank.value().wave(mm6r::rules::namedSound(r.sounds, "voiceVolume")));
+    auto game = InGame::start(catalog.value(), maps.value(), r, r.newGame, InGame::Opening::Create);
+    REQUIRE(game.ok());
+    InGameCheck::play(*game.value());
+    InGameCheck check{.rules = r, .game = std::move(game).value(), .met = {}};
+    check.game->setSounds(&bank.value(), mixer.get(), r.sounds);
+    check.checkSoundPreview(*mixer);
+}
+
+TEST_CASE("game: held global shortcuts act once during party creation" *
+          doctest::skip(!mm6r::test::hasData())) {
+    const auto dir = *mm6r::test::dataPath();
+    const auto rules = mm6r::rules::loadRuleset(std::filesystem::path(MM6R_RULES_DIR), "mm6");
+    REQUIRE(rules.ok());
+    auto catalog = mm6r::assets::AssetCatalog::open(dir);
+    REQUIRE(catalog.ok());
+    catalog.value().setOwnImages(std::filesystem::path(MM6R_UI_DIR) / "images");
+    const auto maps = mm6r::game::LodMapSource::open(dir);
+    REQUIRE(maps.ok());
+    const auto renderer = mm6r::render::Renderer::createWithoutWindow({640, 480});
+    REQUIRE(renderer.ok());
+    const auto& r = rules.value();
+    auto game = InGame::start(catalog.value(), maps.value(), r, r.newGame, InGame::Opening::Create);
+    REQUIRE(game.ok());
+    using mm6r::platform::Event;
+    using mm6r::platform::Key;
+    for (bool repeat : {false, true}) {
+        CAPTURE(repeat);
+        for (auto key : {Key::F11, Key::F12, Key::F6}) {
+            REQUIRE(game.value()->handleEvent({.type = Event::Type::KeyDown, .key = key, .repeat = repeat}));
+        }
+        CHECK(game.value()->takeFullscreen() == !repeat);
+        CHECK(game.value()->takeFrameRate() == !repeat);
+        CHECK(game.value()->takeSpot().has_value() == !repeat);
+    }
+}
+
+TEST_CASE("game: the menu silences moving doors until play resumes" * doctest::skip(!mm6r::test::hasData())) {
+    const auto dir = *mm6r::test::dataPath();
+    const auto rules = mm6r::rules::loadRuleset(std::filesystem::path(MM6R_RULES_DIR), "mm6");
+    REQUIRE(rules.ok());
+    auto catalog = mm6r::assets::AssetCatalog::open(dir);
+    REQUIRE(catalog.ok());
+    catalog.value().setOwnImages(std::filesystem::path(MM6R_UI_DIR) / "images");
+    const auto maps = mm6r::game::LodMapSource::open(dir);
+    REQUIRE(maps.ok());
+    const auto renderer = mm6r::render::Renderer::createWithoutWindow({640, 480});
+    REQUIRE(renderer.ok());
+    auto bank = mm6r::audio::SoundBank::open(dir);
+    REQUIRE(bank.ok());
+    const auto mixer = mm6r::audio::Mixer::open(true);
+    REQUIRE(mixer);
+    const auto& r = rules.value();
+    auto start = r.newGame;
+    start.map = "d02.blv";
+    auto game = InGame::start(catalog.value(), maps.value(), r, start, InGame::Opening::Create);
+    REQUIRE(game.ok());
+    InGameCheck::play(*game.value());
+    InGameCheck check{.rules = r, .game = std::move(game).value(), .met = {}};
+    // Skipping creation leaves everyone at zero HP. Even update(0) would
+    // revive the party on another map before the first door could sound.
+    for (auto& character : check.world().roster().characters)
+        character.hitPoints = 1;
+    const auto loads = check.world().mapLoads();
+    check.game->setSounds(&bank.value(), mixer.get(), r.sounds);
+    check.opensDoors();
+    const auto moving = check.world().movingDoors();
+    REQUIRE_FALSE(moving.empty());
+    // Hold the doors mid-travel. Only the menu changes between frames.
+    using Type = mm6r::platform::Event::Type;
+    for (const bool paused : {false, true, true, false}) {
+        CAPTURE(paused);
+        if (paused != check.world().paused()) {
+            REQUIRE(check.game->handleEvent({.type = Type::KeyDown, .key = mm6r::platform::Key::Escape}));
+            (void)check.game->handleEvent({.type = Type::KeyUp, .key = mm6r::platform::Key::Escape});
+        }
+        REQUIRE(check.game->update(paused ? InGameCheck::kStep : 0.f).ok());
+        REQUIRE(check.world().roster().deaths == 0);
+        REQUIRE(check.world().mapLoads() == loads);
+        REQUIRE(check.world().paused() == paused);
+        REQUIRE(check.world().movingDoors().size() == moving.size());
+        for (const auto& door : moving) {
+            const int key = 1000 + static_cast<int>(door.door);
+            CAPTURE(key);
+            CHECK((mixer->volumeOf(key) > 0) == !paused);
+        }
+    }
 }
 
 TEST_CASE("game: the textures by opened doors are the same as the party comes back" *
@@ -1240,6 +1634,26 @@ TEST_CASE("game: the textures by opened doors are the same as the party comes ba
         }
         CHECK(other == 0);
     }
+}
+
+TEST_CASE("Portrait blink: the party keeps sleep, death and hurt through a real flash" *
+          doctest::skip(!mm6r::test::hasData())) {
+    const auto dir = *mm6r::test::dataPath();
+    const auto rules = mm6r::rules::loadRuleset(std::filesystem::path(MM6R_RULES_DIR), "mm6");
+    REQUIRE(rules.ok());
+    auto catalog = mm6r::assets::AssetCatalog::open(dir);
+    REQUIRE(catalog.ok());
+    catalog.value().setOwnImages(std::filesystem::path(MM6R_UI_DIR) / "images");
+    const auto maps = mm6r::game::LodMapSource::open(dir);
+    REQUIRE(maps.ok());
+    const auto renderer = mm6r::render::Renderer::createWithoutWindow({640, 480});
+    REQUIRE(renderer.ok());
+    const auto& r = rules.value();
+    auto game = InGame::start(catalog.value(), maps.value(), r, r.newGame, InGame::Opening::Create);
+    REQUIRE(game.ok());
+    InGameCheck::play(*game.value());
+    InGameCheck check{.rules = r, .game = std::move(game).value(), .met = {}};
+    check.portraitBlink();
 }
 
 TEST_CASE("game: one out of action gives the choice up, and may be chosen in a house" *

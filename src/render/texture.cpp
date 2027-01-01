@@ -108,6 +108,36 @@ Texture::Texture(std::span<const core::Image> levels, Filter filter, Wrap wrap) 
     }
 }
 
+Texture Texture::changing(IVec2 size, Filter filter) {
+    Texture out;
+    if (size.x <= 0 || size.y <= 0) {
+        return out;
+    }
+    // Made without a picture: bgfx lets no other texture be changed.
+    const bgfx::TextureHandle handle =
+        bgfx::createTexture2D(static_cast<u16>(size.x), static_cast<u16>(size.y), false, 1,
+                              bgfx::TextureFormat::RGBA8, samplerFlags(filter, Wrap::Clamp, false), nullptr);
+    if (bgfx::isValid(handle)) {
+        out.m_handle = handle.idx;
+        out.m_size = size;
+        out.m_filter = static_cast<u32>(samplerFlags(filter, Wrap::Repeat, false));
+        out.m_changing = true;
+    }
+    return out;
+}
+
+bool Texture::update(const core::Image& image) {
+    if (!valid() || !m_changing || image.empty() ||
+        IVec2(static_cast<int>(image.width()), static_cast<int>(image.height())) != m_size) {
+        return false;
+    }
+    const auto& pixels = image.pixels();
+    bgfx::updateTexture2D(bgfx::TextureHandle{m_handle}, 0, 0, 0, 0, static_cast<u16>(m_size.x),
+                          static_cast<u16>(m_size.y),
+                          bgfx::copy(pixels.data(), static_cast<u32>(pixels.size() * sizeof(core::Rgba8))));
+    return true;
+}
+
 u32 Texture::heldSampler(bool holdU, bool holdV) const noexcept {
     u32 flags = m_filter;
     if (holdU) {
@@ -125,7 +155,7 @@ Texture::~Texture() {
 
 Texture::Texture(Texture&& other) noexcept
     : m_handle(std::exchange(other.m_handle, kInvalid)), m_size(std::exchange(other.m_size, IVec2{})),
-      m_filter(std::exchange(other.m_filter, 0U)) {}
+      m_filter(std::exchange(other.m_filter, 0U)), m_changing(std::exchange(other.m_changing, false)) {}
 
 Texture& Texture::operator=(Texture&& other) noexcept {
     if (this != &other) {
@@ -133,6 +163,7 @@ Texture& Texture::operator=(Texture&& other) noexcept {
         m_handle = std::exchange(other.m_handle, kInvalid);
         m_size = std::exchange(other.m_size, IVec2{});
         m_filter = std::exchange(other.m_filter, 0U);
+        m_changing = std::exchange(other.m_changing, false);
     }
     return *this;
 }

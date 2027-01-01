@@ -163,18 +163,65 @@ std::optional<std::size_t> lastSaved(std::span<const SaveSlot> slots) {
     return last;
 }
 
-std::optional<std::size_t> slotOf(std::span<const SaveSlot> places, const std::filesystem::path& file) {
-    const auto folded = [](const std::filesystem::path& path) {
-        auto text = path.lexically_normal().generic_string();
-        std::ranges::transform(text, text.begin(), [](char c) {
-            return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
-        });
-        return text;
+namespace {
+
+bool sameSavePath(const std::filesystem::path& slot, const std::filesystem::path& file) {
+    namespace fs = std::filesystem;
+    if (slot == file)
+        return true;
+    const auto foldedName = [](const fs::path& path) {
+        auto name = path.filename().native();
+        for (auto& c : name)
+            if (c >= 'A' && c <= 'Z')
+                c = static_cast<fs::path::value_type>(c - 'A' + 'a');
+        return name;
     };
-    const auto wanted = folded(file);
+    const auto name = foldedName(slot);
+    if (name != foldedName(file))
+        return false;
+
+    // Let the filesystem resolve relative paths, symlinks and "..". A
+    // hard link in a different installation is still a different slot.
+    const auto parent = [](const fs::path& p) {
+        return p.has_parent_path() ? p.parent_path() : fs::path(".");
+    };
+    const auto folder = parent(slot);
+    std::error_code error;
+    if (!fs::equivalent(folder, parent(file), error))
+        return false;
+    if (slot.filename() == file.filename())
+        return true;
+    if (!fs::equivalent(slot, file, error))
+        return false;
+
+    // Only the case-alias path needs a directory lookup. A write replaces
+    // one entry, so two links with different spellings must stay separate.
+    bool found = false;
+    for (fs::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
+        if (foldedName(it->path()) == name) {
+            if (found)
+                return false;
+            found = true;
+        }
+    }
+    return found && !error;
+}
+
+} // namespace
+
+void rememberSavedSlot(std::optional<std::filesystem::path>& playedFrom, const SharedFolder& saves,
+                       const std::filesystem::path& written) {
+    if (written != saves.write("AutoSave.MM6") ||
+        (saves.under && playedFrom && sameSavePath(*saves.under / "AutoSave.MM6", *playedFrom))) {
+        playedFrom = written;
+    }
+}
+
+std::optional<std::size_t> slotOf(std::span<const SaveSlot> places, const std::filesystem::path& file) {
     for (std::size_t i = 0; i < places.size(); ++i) {
-        if (!places[i].autosave && (folded(places[i].file) == wanted ||
-                                    (!places[i].readFrom.empty() && folded(places[i].readFrom) == wanted))) {
+        if (!places[i].autosave &&
+            (sameSavePath(places[i].file, file) ||
+             (!places[i].readFrom.empty() && sameSavePath(places[i].readFrom, file)))) {
             return i;
         }
     }

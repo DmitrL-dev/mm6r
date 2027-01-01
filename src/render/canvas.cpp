@@ -1,9 +1,11 @@
 #include "mm6r/render/canvas.h"
 
 #include "mm6r/shaders/dome.h"
+#include "mm6r/shaders/film.h"
 #include "mm6r/shaders/gem.h"
 #include "mm6r/shaders/imgui.h"
 #include "mm6r/shaders/lacquer.h"
+#include "mm6r/shaders/portrait.h"
 #include "mm6r/shaders/tube.h"
 
 #include <bgfx/bgfx.h>
@@ -22,6 +24,8 @@ namespace mm6r::render {
 using core::Result;
 
 namespace {
+
+constexpr u16 kPortraitParameters = 9;
 
 struct Vertex {
     float x = 0.0f;
@@ -48,6 +52,8 @@ struct Canvas::State {
     bgfx::ProgramHandle tubeProgram = BGFX_INVALID_HANDLE;
     bgfx::ProgramHandle domeProgram = BGFX_INVALID_HANDLE;
     bgfx::ProgramHandle lacquerProgram = BGFX_INVALID_HANDLE;
+    bgfx::ProgramHandle portraitProgram = BGFX_INVALID_HANDLE;
+    bgfx::ProgramHandle filmProgram = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle sampler = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle sceneSampler = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle gemPlace = BGFX_INVALID_HANDLE;
@@ -64,6 +70,8 @@ struct Canvas::State {
     bgfx::UniformHandle domeShape = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle lacquerPose = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle lacquerShape = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle portraitLight = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle filmSize = BGFX_INVALID_HANDLE;
     bgfx::VertexLayout layout;
     Texture white; // 1x1, for fills
     IVec2 size{};  // of the frame this layer covers
@@ -103,7 +111,28 @@ Result<std::unique_ptr<Canvas>> Canvas::create() {
         bgfx::destroy(program.value());
         return lacquer.error();
     }
+    auto portrait = loadProgram(shaders::kShader_vs_portrait, shaders::kShader_fs_portrait);
+    if (!portrait) {
+        bgfx::destroy(lacquer.value());
+        bgfx::destroy(dome.value());
+        bgfx::destroy(tube.value());
+        bgfx::destroy(gem.value());
+        bgfx::destroy(program.value());
+        return portrait.error();
+    }
+    auto film = loadProgram(shaders::kShader_vs_film, shaders::kShader_fs_film);
+    if (!film) {
+        bgfx::destroy(portrait.value());
+        bgfx::destroy(lacquer.value());
+        bgfx::destroy(dome.value());
+        bgfx::destroy(tube.value());
+        bgfx::destroy(gem.value());
+        bgfx::destroy(program.value());
+        return film.error();
+    }
     auto state = std::make_unique<State>();
+    state->filmProgram = film.value();
+    state->portraitProgram = portrait.value();
     state->lacquerProgram = lacquer.value();
     state->domeProgram = dome.value();
     state->program = program.value();
@@ -125,6 +154,8 @@ Result<std::unique_ptr<Canvas>> Canvas::create() {
     state->domeShape = bgfx::createUniform("u_domeShape", bgfx::UniformType::Vec4);
     state->lacquerPose = bgfx::createUniform("u_lacquerPose", bgfx::UniformType::Vec4);
     state->lacquerShape = bgfx::createUniform("u_lacquerShape", bgfx::UniformType::Vec4);
+    state->portraitLight = bgfx::createUniform("u_portrait", bgfx::UniformType::Vec4, kPortraitParameters);
+    state->filmSize = bgfx::createUniform("u_film", bgfx::UniformType::Vec4);
     state->layout.begin()
         .add(bgfx::Attrib::Position, 2, bgfx::AttribType::Float)
         .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
@@ -137,6 +168,9 @@ Result<std::unique_ptr<Canvas>> Canvas::create() {
 }
 
 Canvas::~Canvas() {
+    bgfx::destroy(m_state->filmSize);
+    bgfx::destroy(m_state->filmProgram);
+    bgfx::destroy(m_state->portraitLight);
     bgfx::destroy(m_state->lacquerShape);
     bgfx::destroy(m_state->lacquerPose);
     bgfx::destroy(m_state->domeShape);
@@ -153,6 +187,7 @@ Canvas::~Canvas() {
     bgfx::destroy(m_state->gemPlace);
     bgfx::destroy(m_state->sceneSampler);
     bgfx::destroy(m_state->sampler);
+    bgfx::destroy(m_state->portraitProgram);
     bgfx::destroy(m_state->lacquerProgram);
     bgfx::destroy(m_state->domeProgram);
     bgfx::destroy(m_state->tubeProgram);
@@ -227,6 +262,55 @@ void Canvas::draw(const Texture& texture, std::span<const Quad> quads, u32 rgba)
     bgfx::setVertexBuffer(0, &vertices);
     bgfx::setIndexBuffer(&indices);
     render::submit(kCanvasView, m_state->program);
+}
+
+void Canvas::film(const Texture& texture, const Quad& quad, u32 rgba) {
+    if (!texture.valid() || quad.size.x <= 0.0f || quad.size.y <= 0.0f) {
+        return;
+    }
+    bgfx::TransientVertexBuffer vertices;
+    bgfx::TransientIndexBuffer indices;
+    if (!fillQuads(m_state->layout, std::span<const Quad>(&quad, 1), rgba, vertices, indices)) {
+        return; // out of transient memory this frame
+    }
+    const Vec2 texels(texture.size());
+    const std::array<float, 4> size{texels.x, texels.y, 1.0f / texels.x, 1.0f / texels.y};
+    bgfx::setUniform(m_state->filmSize, size.data());
+    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_MSAA |
+                   BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_SRC_ALPHA, BGFX_STATE_BLEND_INV_SRC_ALPHA));
+    bgfx::setTexture(0, m_state->sampler, bgfx::TextureHandle{texture.handle()});
+    bgfx::setVertexBuffer(0, &vertices);
+    bgfx::setIndexBuffer(&indices);
+    render::submit(kCanvasView, m_state->filmProgram);
+}
+
+void Canvas::portrait(const Texture& texture, const Quad& quad, const Portrait& light, u32 rgba) {
+    if (!texture.valid() || quad.size.x <= 0.0f || quad.size.y <= 0.0f) {
+        return;
+    }
+    bgfx::TransientVertexBuffer vertices;
+    bgfx::TransientIndexBuffer indices;
+    if (!fillQuads(m_state->layout, std::span<const Quad>(&quad, 1), rgba, vertices, indices)) {
+        return;
+    }
+    const std::array<Vec4, kPortraitParameters> uniforms{{
+        {light.ambient, light.night},
+        {light.key, light.flash},
+        {light.direction, light.cover},
+        light.weather,
+        {light.aurora, light.rainbow, light.north, light.sunset},
+        {light.seconds, light.wind, light.seed, light.stars},
+        {1.0f / Vec2(texture.size()), 1.0f / quad.size},
+        {light.temperature, light.humidity, light.damp, light.frost},
+        {light.heat, light.exposure, light.crosswind, light.condensation},
+    }};
+    bgfx::setUniform(m_state->portraitLight, uniforms.data(), kPortraitParameters);
+    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_MSAA |
+                   BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_SRC_ALPHA, BGFX_STATE_BLEND_INV_SRC_ALPHA));
+    bgfx::setTexture(0, m_state->sampler, bgfx::TextureHandle{texture.handle()});
+    bgfx::setVertexBuffer(0, &vertices);
+    bgfx::setIndexBuffer(&indices);
+    render::submit(kCanvasView, m_state->portraitProgram);
 }
 
 void Canvas::fill(Vec2 position, Vec2 size, u32 rgba) {

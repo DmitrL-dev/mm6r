@@ -54,6 +54,101 @@ TEST_CASE("fireLightAt: falls off to nothing at the radius, by how a face turns,
           doctest::Approx(0.125f));
 }
 
+TEST_CASE("windowLights: by night the lamps that burn, each at its own window, and none by day") {
+    using mm6r::assets::windowLamp;
+    using mm6r::assets::windowLights;
+    using mm6r::assets::WindowOpening;
+    constexpr float kNight = -0.3f;
+    constexpr float kNoon = 0.9f;
+    std::vector<WindowOpening> street;
+    for (int i = 0; i < 24; ++i) {
+        street.push_back({Vec3(128.0f * static_cast<float>(i), 0.0f, 160.0f), Vec3(0.0f, -1.0f, 0.0f)});
+    }
+    // People sit behind the first window. The third room is empty.
+    const float lamp = windowLamp(street[0], kNight, 0.0f);
+    CHECK(lamp > 0.3f);
+    CHECK(windowLamp(street[2], kNight, 0.0f) == 0.0f);
+    // At dusk the lamp comes up slowly, and then it only flutters a little.
+    const float dusk = windowLamp(street[0], 0.02f, 0.0f);
+    CHECK(dusk > 0.0f);
+    CHECK(dusk < lamp);
+    for (int i = 0; i < 40; ++i) {
+        const float now = windowLamp(street[0], kNight, 0.13f * static_cast<float>(i));
+        CHECK(std::abs(now - lamp) < 0.08f * lamp);
+    }
+
+    CHECK(windowLights(street, kNoon, 5.0f).empty());
+    const auto lights = windowLights(street, kNight, 5.0f);
+    REQUIRE(!lights.empty());
+    CHECK(lights.size() < street.size());
+    CHECK(lights.front().position == street.front().centre);
+    for (const auto& light : lights) {
+        CHECK(light.outward == Vec3(0.0f, -1.0f, 0.0f));
+        CHECK(light.radius == mm6r::assets::kWindowReach);
+        CHECK(light.sector == 0);
+        // The warm light of a flame, seen through old glass.
+        CHECK(light.colour.x > light.colour.y);
+        CHECK(light.colour.y > light.colour.z);
+        CHECK(light.position != street[2].centre);
+    }
+}
+
+TEST_CASE("fireLightAt: a window lights what lies in front of it and nothing of its own wall") {
+    FireLight pane;
+    pane.position = Vec3(0.0f, 0.0f, 160.0f);
+    pane.radius = mm6r::assets::kWindowReach;
+    pane.colour = Vec3(1.0f);
+    pane.outward = Vec3(0.0f, -1.0f, 0.0f);
+    const std::array window{pane};
+    const auto on = [&](Vec3 point, Vec3 normal) {
+        return mm6r::assets::fireLightAt(point, normal, window).x;
+    };
+    const Vec3 up(0.0f, 0.0f, 1.0f);
+    const Vec3 towards(0.0f, 1.0f, 0.0f);
+    // Close to the glass all of it arrives, and less with each step away.
+    float last = on(Vec3(0.0f, -5.0f, 160.0f), towards);
+    CHECK(last > 0.95f);
+    CHECK(last <= 1.0f);
+    for (const float away : {40.0f, 90.0f, 160.0f, 260.0f, 400.0f}) {
+        const float now = on(Vec3(0.0f, -away, 160.0f), towards);
+        CHECK(now > 0.0f);
+        CHECK(now < last);
+        last = now;
+    }
+    CHECK(on(Vec3(0.0f, -mm6r::assets::kWindowReach, 160.0f), towards) == 0.0f);
+    // The street in front and a passer-by are lit.
+    const float street = on(Vec3(0.0f, -100.0f, 20.0f), up);
+    CHECK(street > 0.03f);
+    CHECK(on(Vec3(0.0f, -100.0f, 80.0f), Vec3(0.0f)) > street);
+    // It falls off to the sides. A back turned to it stays dark.
+    CHECK(on(Vec3(220.0f, -100.0f, 20.0f), up) < 0.5f * street);
+    CHECK(on(Vec3(0.0f, -100.0f, 80.0f), -towards) == 0.0f);
+    // Neither the wall around the glass nor anything behind it.
+    CHECK(on(Vec3(90.0f, 0.0f, 120.0f), -towards) == 0.0f);
+    CHECK(on(Vec3(0.0f, 60.0f, 20.0f), up) == 0.0f);
+}
+
+TEST_CASE("fireLightAt: a large pane of a room carries farther than a small one of the street") {
+    using mm6r::assets::Pane;
+    const auto from = [](Pane kind, float away) {
+        FireLight pane;
+        pane.position = Vec3(0.0f, 0.0f, 191.0f);
+        pane.radius = 1200.0f;
+        pane.colour = Vec3(1.0f);
+        pane.outward = Vec3(1.0f, 0.0f, 0.0f);
+        pane.pane = kind;
+        const std::array window{pane};
+        const Vec3 point(away, 0.0f, 191.0f);
+        return mm6r::assets::fireLightAt(point, Vec3(-1.0f, 0.0f, 0.0f), window).x;
+    };
+    for (const float away : {120.0f, 300.0f, 600.0f}) {
+        CHECK(from(Pane::Room, away) > from(Pane::Street, away));
+        CHECK(from(Pane::Rose, away) > from(Pane::Street, away));
+    }
+    // Against the glass their size makes no difference.
+    CHECK(from(Pane::Room, 2.0f) == doctest::Approx(from(Pane::Street, 2.0f)).epsilon(0.05));
+}
+
 TEST_CASE("nearestFireLights takes the nearest of the flagged sectors") {
     const std::vector<FireLight> lights{{.position = Vec3(300.0f, 0.0f, 0.0f), .radius = 1.0f, .sector = 1},
                                         {.position = Vec3(100.0f, 0.0f, 0.0f), .radius = 2.0f, .sector = 2},

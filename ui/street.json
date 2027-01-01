@@ -1,0 +1,55 @@
+{
+    "door": [
+        "RHDR2", "TAVLGDR", "THLgDr", "PXSTRDR", "THSmDr", "TAVSMDR",
+        "RHDR1", "STRDR", "STRDR2", "GBDOR", "GBSMDR", "PBRDR", "PBRDR1",
+        "DKWDR", "SDKWDR", "SGSTRDR", "GSTRDR", "PLGSMDR", "WHdor", "PXdorB"
+    ],
+    "window": [
+        "RHCTRW", "THctrW2", "TAVWCTR", "PxstrwB", "T1wl4W", "THctrW1",
+        "STRWIN1", "STRWIN2", "GBWIN", "PBRWN", "DKWWN", "SDKWWN", "SGSTRWN1",
+        "GSTRWN1", "PLGCTR1W", "WHWIN"
+    ],
+    "timber": [
+        "RHCTR", "THle", "THre", "PXSTRLE", "PXSTRRE", "T1wl5REa", "T1wl5LEa", "TAVWLE", "TAVWRE",
+        "RHLE", "RHRE", "STRLE", "STRRE", "PBRLE", "PBRRE", "PLGLE1", "PLGRE1",
+        "SGSTRLE", "SGSTRRE", "GSTRLE", "GSTRRE"
+    ],
+    "masonry": [
+        "TAV128WL", "cbMxbrck", "CbRdbrck", "GBCNT", "GBLFT", "GBRT",
+        "STRCTR", "HCWALL", "WHtrim", "WHCNTR", "WHRT", "MSWALLM"
+    ],
+    "limestone": [
+        "RblBW", "CsBr128", "CsWl128", "CsWl256", "CsLE128", "CsRE128", "CsDE128", "CsDE256",
+        "TAVLE", "TAVRE", "TAVCTR", "SGSTRSBW", "GSTRSBW"
+    ],
+    "roof": [
+        "Pxshings", "Roof", "Roof1", "DkwRf", "DknkRf", "DesRf2a", "vh1roof",
+        "vh2roof2", "vh4roof", "GSTRRF", "MSRoof", "RblRf"
+    ],
+    "eaves": ["TAVRF", "PbRoof", "SdknkRf", "SwpRf", "SwprRf1", "StrRoof1"],
+    "slate": ["Plruf01", "DesRf1", "SgStrRf", "WHRF", "BCSRF", "GbRf"],
+    "plaster": ["PXSTRST", "THctr", "T1wl4ctr", "PBRST", "PLGCTR1", "SGSTRST"],
+    "beam": [
+        "Cbeam5", "Cbeam2", "BemV", "BemStarA", "BemStarT", "BemStrA1", "CedVWal1", "CedVWal2",
+        "BemStrT1", "BemVWal", "BemVWal1", "BdkSV32c", "BdkSV32b", "BdkSV16a", "BdkSV16b"
+    ],
+    "paving": ["dirttyl"],
+    "gravel": [
+        "DrSrCros", "DrSrEcap", "DrSrEW", "DrSrEW_N", "DrSrEW_S", "DrSrN_E", "DrSrN_W",
+        "DrSrNcap", "DrSrNS", "DrSrNS_E", "DrSrNS_W", "DrSrS_E", "DrSrS_W", "DrSrScap", "DrSrWcap"
+    ],
+    "verge": [
+        "crkdrte", "crkdrtn", "crkdrtne", "crkdrtnw", "crkdrts", "crkdrtse",
+        "crkdrtsw", "crkdrtw", "crkdrtxne", "crkdrtxnw", "crkdrtxse", "crkdrtxsw",
+        "grdrte", "grdrtn", "grdrtne", "grdrtnw", "grdrts", "grdrtse",
+        "grdrtsw", "grdrtw", "grdrtxne", "grdrtxnw", "grdrtxse", "grdrtxsw",
+        "sndrte", "sndrtn", "sndrtne", "sndrtnw", "sndrts", "sndrtse",
+        "sndrtsw", "sndrtw", "sndrtxne", "sndrtxnw", "sndrtxse", "sndrtxsw",
+        "snodre", "snodrn", "snodrne", "snodrnw", "snodrs", "snodrse",
+        "snodrsw", "snodrw", "snodrxne", "snodrxnw", "snodrxse", "snodrxsw",
+        "swmdre", "swmdrn", "swmdrne", "swmdrnw", "swmdrs", "swmdrse",
+        "swmdrsw", "swmdrw", "swmdrxne", "swmdrxnw", "swmdrxse", "swmdrxsw",
+        "voldrte", "voldrtn", "voldrtne", "voldrtnw", "voldrts", "voldrtse",
+        "voldrtsw", "voldrtw", "voldrtxne", "voldrtxnw", "voldrtxse", "voldrtxsw"
+    ]
+}

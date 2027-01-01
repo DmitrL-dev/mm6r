@@ -163,6 +163,8 @@ WeatherNow weatherOf(const WeatherRules& rules, std::span<const float> climates,
             continue;
         }
         const auto& climate = rules.climates[i];
+        out.arid += climate.arid ? share : 0.0f;
+        out.cold += climate.cold ? share : 0.0f;
         int sum = 0;
         std::size_t state = 0;
         for (; state + 1 < climate.chances.size(); ++state) {
@@ -199,6 +201,8 @@ WeatherNow weatherOf(const WeatherRules& rules, std::span<const float> climates,
     out.cloudSize /= total;
     out.rain /= total;
     out.fog /= total;
+    out.arid /= total;
+    out.cold /= total;
     out.windStrength = std::min(1.0f, out.windStrength + (0.3f * out.cover));
     return out;
 }
@@ -263,7 +267,9 @@ WeatherNow skyAt(const WeatherRules& rules, std::span<const float> climates, std
             .rain = mix(from.rain, to.rain) * overcast,
             .wind = from.wind + ((to.wind - from.wind) * smooth),
             .windStrength = mix(from.windStrength, to.windStrength),
-            .fog = mix(from.fog, to.fog) * rainy};
+            .fog = mix(from.fog, to.fog) * rainy,
+            .arid = from.arid,
+            .cold = from.cold};
 }
 
 // The weight of each kind of the map's fog and its chance all told, of 100.
@@ -289,7 +295,8 @@ float nightFog(const WeatherRules& rules, std::span<const float> climates, std::
     const auto draw = [&random] { return static_cast<double>(random.next()) / kWhole; };
     const double chance = draw();
     const double forms = evening + rules.forms[0] + ((rules.forms[1] - rules.forms[0]) * draw());
-    const double lifts = evening + kDay + rules.lifts[0] + ((rules.lifts[1] - rules.lifts[0]) * draw());
+    // Both windows count from the same midnight (31 means 07:00 the next day).
+    const double lifts = evening + rules.lifts[0] + ((rules.lifts[1] - rules.lifts[0]) * draw());
     const double kindDraw = draw();
     if (hours < forms || hours > lifts + rules.ramp) {
         return 0.0f;
@@ -327,6 +334,35 @@ float nightFog(const WeatherRules& rules, std::span<const float> climates, std::
 }
 
 } // namespace
+
+FogProfile fogProfile(const WeatherRules& rules, float thickness) noexcept {
+    if (rules.steps.empty() || !std::isfinite(thickness)) {
+        return {};
+    }
+    const float maximum = std::clamp(
+        static_cast<float>(rules.levels) / static_cast<float>(std::max(1, rules.levelsAll)), 0.0f, 1.0f);
+    const auto& first = rules.steps.front();
+    const auto* from = &first;
+    for (const auto& to : rules.steps) {
+        // The parser accepts equal thresholds. Use the first range at a
+        // given thickness on both sides of the join.
+        if (to.thickness <= from->thickness) {
+            continue;
+        }
+        if (thickness <= to.thickness) {
+            const float t = smoothStep((thickness - from->thickness) / (to.thickness - from->thickness));
+            return {.start = std::lerp(from->start, to.start, t),
+                    .end = std::lerp(from->end, to.end, t),
+                    .share = from == &first ? maximum * t : maximum};
+        }
+        from = &to;
+    }
+    // With only one distinct range, fade from clear air to that range.
+    const float full = first.thickness > 0.0f ? first.thickness : 1.0f;
+    return {.start = from->start,
+            .end = from->end,
+            .share = from == &first ? maximum * smoothStep(thickness / full) : maximum};
+}
 
 WeatherNow weatherAt(const WeatherRules& rules, std::span<const float> climates, std::uint64_t seed,
                      std::string_view file, double hours) {
@@ -388,7 +424,9 @@ Result<WeatherRules> parseWeatherRules(std::string_view json, std::string_view s
                                     .tileSets = climate.at("tileSets").get<std::vector<int>>(),
                                     .chances = climate.at("sky").get<std::vector<int>>(),
                                     .rain = climate.at("rain").get<int>(),
-                                    .fog = climate.at("fog").get<int>()});
+                                    .fog = climate.at("fog").get<int>(),
+                                    .arid = climate.value("arid", false),
+                                    .cold = climate.value("cold", false)});
         }
         out.changeHours = own.at("changeHours").get<double>();
         out.keep = own.at("keep").get<int>();

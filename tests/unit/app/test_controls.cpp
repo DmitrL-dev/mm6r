@@ -421,9 +421,11 @@ TEST_CASE("Controls: Page Up, Insert or the left Alt, and Home fly up, down and 
 
 TEST_CASE("commands: every one of ControlKeys, by the names the settings read") {
     const auto all = mm6r::app::commands();
-    CHECK(all.size() == 53);
+    CHECK(all.size() == 55);
     CHECK(all.front().name == "forward");
     const mm6r::app::ControlKeys keys;
+    CHECK(keys.localJournal.keyName() == "L");
+    CHECK(keys.liveWeather.keyName() == "F3");
     CHECK(&(keys.*(all.front().binding)) == &keys.forward);
     CHECK(mm6r::app::mayShareKeys("trigger", "takeAll"));
     CHECK(mm6r::app::mayShareKeys("takeGold", "jump"));

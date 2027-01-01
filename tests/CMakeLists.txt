@@ -12,6 +12,10 @@ add_executable(mm6r_tests
     unit/app/test_frame_meter.cpp
     unit/app/test_screen.cpp
     unit/app/test_settings.cpp
+    unit/app/test_settings_window.cpp
+    unit/app/test_story_text.cpp
+    unit/app/test_visits.cpp
+    unit/app/test_weather_audio.cpp
     unit/app/test_music_player.cpp
     unit/ui/test_gem_model.cpp
     unit/ui/test_layout.cpp
@@ -19,6 +23,7 @@ add_executable(mm6r_tests
     unit/ui/test_character_model.cpp
     unit/ui/test_creation_model.cpp
     unit/ui/test_party_model.cpp
+    unit/ui/test_portrait_light.cpp
     unit/ui/test_scroll_bar.cpp
     unit/ui/test_shapes.cpp
     unit/ui/test_clock_face.cpp
@@ -35,6 +40,7 @@ add_executable(mm6r_tests
     unit/assets/test_indoor_mesh.cpp
     unit/assets/test_indoor_sprites.cpp
     unit/assets/test_outdoor_lighting.cpp
+    unit/assets/test_atmosphere.cpp
     unit/assets/test_outdoor_mesh.cpp
     unit/assets/test_texture_seams.cpp
     unit/assets/test_texture_seams_corpus.cpp
@@ -45,6 +51,32 @@ add_executable(mm6r_tests
     unit/assets/test_trails.cpp
     unit/assets/test_made_images.cpp
     unit/assets/test_model.cpp
+    unit/assets/test_actor.cpp
+    unit/assets/test_actor_bat.cpp
+    unit/assets/test_actor_cobra.cpp
+    unit/assets/test_actor_costume.cpp
+    unit/assets/test_actor_drake.cpp
+    unit/assets/test_actor_eyes.cpp
+    unit/assets/test_actor_feral.cpp
+    unit/assets/test_actor_elemental.cpp
+    unit/assets/test_actor_fiend.cpp
+    unit/assets/test_actor_construct.cpp
+    unit/assets/test_actor_speech.cpp
+    unit/assets/test_actor_hydra.cpp
+    unit/assets/test_actor_lod.cpp
+    unit/assets/test_actor_motion.cpp
+    unit/assets/test_actor_rat.cpp
+    unit/assets/test_actor_spider.cpp
+    unit/assets/test_actor_tailoring.cpp
+    unit/assets/test_actor_undead.cpp
+    unit/assets/test_surface.cpp
+    unit/assets/test_entryway.cpp
+    unit/assets/test_facade.cpp
+    unit/assets/test_furnishings.cpp
+    unit/assets/test_waystation.cpp
+    unit/assets/test_sprite_volume.cpp
+    unit/assets/test_ground_cover.cpp
+    unit/assets/test_detail_map.cpp
     unit/assets/test_art_pack.cpp
     unit/assets/test_smacker_video.cpp
     unit/assets/test_texture_flow.cpp
@@ -74,6 +106,8 @@ add_executable(mm6r_tests
     unit/data/test_house_table_corpus.cpp
     unit/data/test_vid_archive.cpp
     unit/data/test_sounds.cpp
+    unit/audio/test_foley.cpp
+    unit/audio/test_scene_sounds.cpp
     unit/audio/test_mixer.cpp
     unit/data/test_npc_table.cpp
     unit/data/test_street_tables.cpp
@@ -146,6 +180,7 @@ add_executable(mm6r_tests
     unit/app/test_spell_casts.cpp
     unit/app/test_loading_screen.cpp
     unit/app/test_ending_screens.cpp
+    unit/app/test_film.cpp
     unit/app/test_title_flow.cpp
     unit/rules/test_quick_reference.cpp
     unit/rules/test_notes.cpp
@@ -176,6 +211,11 @@ add_executable(mm6r_tests
     unit/game/test_save_file.cpp
     unit/game/test_saved_maps.cpp
     unit/game/test_world.cpp
+    unit/game/test_building.cpp
+    unit/game/test_story.cpp
+    unit/game/test_story_play.cpp
+    unit/game/test_settlement.cpp
+    unit/game/test_exposure.cpp
     unit/game/test_exploration.cpp
     unit/game/test_party.cpp
     unit/platform/test_events.cpp
@@ -185,10 +225,16 @@ add_executable(mm6r_tests
     unit/render/test_fire_shadows.cpp
     unit/render/test_graphics_api.cpp
     unit/render/test_camera.cpp
+    unit/render/test_precipitation.cpp
+    unit/render/test_room_casters.cpp
+    unit/render/test_room_contact.cpp
+    unit/render/test_room_light.cpp
     unit/render/test_outdoor_background.cpp
     unit/render/test_sea_waves.cpp
     unit/render/test_shadow_cascades.cpp
     unit/render/test_sprite_billboards.cpp
+    unit/render/test_visual_scene.cpp
+    unit/render/test_world_3d.cpp
     unit/render/test_imgui_input.cpp
     unit/render/test_portal_visibility.cpp
     unit/render/test_portal_visibility_corpus.cpp
@@ -211,7 +257,6 @@ add_executable(mm6r_tests
     unit/rules/test_party_creation.cpp
     unit/rules/test_travel.cpp
 )
-find_package(SDL3 REQUIRED CONFIG)
 
 target_link_libraries(mm6r_tests PRIVATE
     mm6r::options mm6r::core mm6r::data mm6r::assets mm6r::audio mm6r::app mm6r::game mm6r::rules mm6r::platform mm6r::render mm6r::ui SDL3::SDL3 doctest::doctest)

@@ -1,0 +1,1628 @@
+{
+  "id": "thaw",
+  "title": {"en": "The Thawing Shadow", "ru": "Талая тень"},
+  "effects": [
+    {"when": ["end_cross"], "north": "safe", "south": "safe"},
+    {"when": ["end_north"], "north": "safe", "south": "lost"},
+    {"when": ["end_south"], "north": "lost", "south": "safe"},
+    {"when": ["echo", "forger"], "north": "dark", "south": "dark"},
+    {"when": ["echo"], "north": "dark", "south": "frost"},
+    {"when": ["forger"], "north": "frost", "south": "dark"},
+    {"when": ["border"], "north": "frost", "south": "frost"},
+    {"when": [], "north": "warm", "south": "warm"}
+  ],
+  "journal": [
+    {"when": ["end_cross", "exposed"], "text": {"en": "We kept both ice roads open. Everyone crossed on foot or on a litter. We left the winter stores behind. Grai is in chains because we gave his name.", "ru": "Мы удержали обе дороги. Всех вывели пешком или вынесли на носилках. Зимние запасы остались там. Мы назвали имя Грая, теперь он в цепях."}},
+    {"when": ["end_cross"], "text": {"en": "We brought both camps across. The last litter cleared the river as the handle broke. There's no coal for winter. They've started cutting Runa's boat into kindling.", "ru": "Мы переправили оба лагеря. За последними носилками сломался рычаг. Зимний уголь остался на острове. На растопку уже пустили лодку Руны."}},
+    {"when": ["end_north"], "text": {"en": "We fixed the light north. The six patients and the lock families made it out with their stores. The southern bank is still signalling. We can see the shadows move.", "ru": "Мы закрепили огонь на север. Семьи шлюзовых и шесть больных вывезли вместе с запасами. Юг всё ещё подаёт сигналы. Мы видим, как движутся тени."}},
+    {"when": ["end_south"], "text": {"en": "We held the road south until the last child crossed. The glassworkers saved their coal. We left the lock families and six patients on the far side of the light.", "ru": "Мы держали дорогу на юг до последнего ребёнка. Стекольщики спасли уголь. Семьи шлюзовых и шестеро больных остались за кромкой света."}},
+    {"when": ["notch", "!lock"], "text": {"en": "Light freed the northern key. A green heron marks the inside of the bow. Ors recognised it. Time to ask him where the key came from.", "ru": "Свет освободил северный ключ. В кольце зелёная цапля. Орс сразу узнал клеймо. Пора спросить, откуда у него этот ключ."}},
+    {"when": ["splice", "!kiln"], "text": {"en": "We covered the two flames in turn. The shadow never moved. Ivna should see the little green wedge we found under the lens.", "ru": "Мы по очереди прикрыли оба огонька. Тень не сдвинулась. Покажем Ивне зелёный клин, который нашли под линзой."}},
+    {"when": ["beat", "!echo"], "text": {"en": "Two flashes and three knocks. We heard the last one in the dark, just as the ice sank. Tell Eik before we lose the rhythm.", "ru": "Две вспышки, а удара три. Последний мы услышали в темноте, когда лёд осел. Расскажем Эйку, пока помним ритм."}},
+    {"when": ["catch", "!forger"], "text": {"en": "We turned the key inside the ice. For a moment we could see six beds inside a cart. One of the patients looked straight at us. Grai saw her too.", "ru": "Мы повернули ключ во льду. На миг увидели в телеге шесть коек. Женщина посмотрела прямо на нас. Грай тоже её видел. Пора спросить, кто она."}},
+    {"when": ["joined", "echo", "forger"], "text": {"en": "No side lights now. Six litters ready. At Nel's beacon we can hold one road for the loaded carts or test both on foot. One long dark, two quick flashes.", "ru": "Боковых огней нет. Шесть носилок готовы. У маяка Нель можем держать дорогу для телег или испытать обе для пеших. Долгая темнота, две короткие вспышки."}},
+    {"when": ["joined", "echo"], "text": {"en": "The northern lamps are out. Eik thinks two roads could carry people on foot. Before we move Nel's shutter, Grai might tell us who needs the carts.", "ru": "На севере огни погасли. По расчёту Эйка, пеших выдержат обе дороги. Прежде чем двигать заслонку Нель, можно узнать у Грая, кому нужны телеги."}},
+    {"when": ["joined", "forger"], "text": {"en": "Grai cut the straps and the south went dark. We can carry the six. Eik may know how long the ice will hold. Nel has left the choice of road to us.", "ru": "Грай срезал ремни, на юге погас свет. Шестерых можно нести. Эйк может знать, сколько продержится лёд. Нель оставила нам выбор дороги."}},
+    {"when": ["joined"], "text": {"en": "We have the shutter. One steady beam can save a single island and its carts. Before we set it, we can still ask Eik about the ice and Grai about the lamps.", "ru": "Заслонка у нас. Неподвижный луч спасёт один остров с телегами. Прежде чем закрепить его, ещё можно расспросить Эйка про лёд, а Грая про огни."}},
+    {"when": ["pilot", "lock", "kiln", "echo", "forger"], "text": {"en": "Both banks have fallen dark. We have a way to carry the patients and a rhythm to try. Time to fit the key and the lamp together with Nel at the fork.", "ru": "Темно на обоих берегах. У нас есть ритм и способ вынести больных. Осталось вместе с Нель собрать маяк на развилке."}},
+    {"when": ["pilot", "lock", "kiln"], "text": {"en": "We hold the key from one bank and the lamp from the other. Nel can fit them together at the fork. The two crews may still have things to tell us.", "ru": "Нам доверили ключ с одного берега и фонарь с другого. Нель поможет собрать маяк на развилке. У обеих команд ещё можно кое-что узнать."}},
+    {"when": ["pilot", "lock", "!kiln"], "text": {"en": "Ors gave us the key to the beacon shutter. We need Ivna’s lamp from the south. Eik knows the sound ice makes just before it cracks.", "ru": "Орс доверил нам ключ от заслонки маяка. Нужен ещё фонарь Ивны с юга. А Эйк знает, как звучит лёд перед тем, как треснуть."}},
+    {"when": ["pilot", "kiln", "!lock"], "text": {"en": "Ivna straightened the twin beams. We still need Ors's key from the north. Her apprentice Grai may be able to explain why the lamp was giving a false signal.", "ru": "Ивна выправила лучи. Ещё нужен северный ключ Орса. Возможно, подмастерье Грай объяснит, почему фонарь подавал ложный сигнал."}},
+    {"when": ["pilot", "echo", "forger"], "text": {"en": "We put out the stray light on both banks. The two outposts still have to entrust us with the beacon. Ors has the key and Ivna has the lamp.", "ru": "Мы погасили лишний свет с обеих сторон. Теперь нужно договориться с заставами. У Орса ключ, у Ивны фонарь."}},
+    {"when": ["pilot", "echo"], "text": {"en": "At Eik's station the lamps went dark. For a heartbeat the ice outlasts its shadow. To try it on the river we'll need a key and a lamp from the rival outposts.", "ru": "На посту Эйка темно. На один удар сердца лёд переживает свою тень. Чтобы проверить это на реке, понадобятся ключ и фонарь с враждующих застав."}},
+    {"when": ["pilot", "forger"], "text": {"en": "The south went dark when Grai cut the straps. We can move the six on litters. Ors and Ivna still have to let us near the fork beacon.", "ru": "На юге погас свет, когда Грай срезал ремни. Шестерых можно нести. Надо ещё уговорить Орса и Ивну пустить нас к маяку."}},
+    {"when": ["pilot"], "text": {"en": "Runa's chart shows two islands in the path of the bright shadow. We'll need the northern key and the southern lamp. Who will let us take the first risk?", "ru": "На карте Руны под светлую тень попадают два острова. Нам нужны северный ключ и южный фонарь. Что доверят раньше?"}},
+    {"when": ["lock", "kiln", "!pilot"], "text": {"en": "We have the key and the lamp. We need a pilot’s eye for the channels. Runa took her charts to the post wagon with the float by the door.", "ru": "Ключ и фонарь у нас. Нужен глаз лоцмана, чтобы разобраться в протоках. Руна увезла карты в почтовый фургон с поплавком у двери."}},
+    {"when": ["border"], "text": {"en": "A band of light is moving up the valley. Things freeze in our shadows. Runa keeps river charts in the wagon with the float. Ask her what lies ahead.", "ru": "По долине идёт полоса света. В нашей тени всё замерзает. Руна хранит речные карты в фургоне с поплавком у двери. Спросим её, что лежит на пути кромки."}},
+    {"when": [], "text": {"en": "Look for a float by the door of a post wagon. Runa, the river pilot, wants us to try her lamp. There’s something peculiar about the light it casts.", "ru": "У двери почтового фургона висит поплавок. Там лоцман Руна предлагает испытать её фонарь. Со светом у него творится что-то странное."}}
+  ],
+  "residents": [
+    {
+      "id": "pilot",
+      "map": "oute3.odm",
+      "note": {"en": "Look for the float by Runa’s door. Keep one hand behind you at the lamp.", "ru": "Фургон Руны узнаем по поплавку у двери. У фонаря держим одну руку за спиной."},
+      "name": {"en": "Runa", "ru": "Руна"},
+      "weather": {
+        "rain": {"en": "Good roof on this wagon. I can hear the wind change course in the patter.", "ru": "Крыша у фургона славная. По стуку капель слышу, куда повернул ветер."},
+        "snow": {"en": "Snow on the river shows every little back current. Wish I had time to chart them.", "ru": "Снег на реке выдаёт каждую обратную струю. Жаль, рисовать на карте некогда."},
+        "fog": {"en": "I know the banks by smell in fog. Woodsmoke on one side, willow on the other.", "ru": "В тумане я различаю два берега по запаху. От одного идёт дымком, от другого ивой."},
+        "dust": {"en": "That's the shoal they wanted off the fairway last spring, gritting between my teeth.", "ru": "На зубах скрипит мель, которую весной так просили убрать с фарватера."},
+        "thunder": {"en": "Thunder comes twice at the fork. Each channel has an echo of its own.", "ru": "Гром у развилки всегда приходит дважды. У каждого рукава своё эхо."},
+        "aurora": {"en": "Two green sails on the river tonight. One above the mast, one below the keel.", "ru": "У реки сегодня два зелёных паруса. Один над мачтой, другой под килем."},
+        "rainbow": {"en": "Bow in the blue, me still back in the red. That's how tight the bend is here.", "ru": "Нос лодки был уже в синем, а я всё ещё в красном. Вот такой у нас изгиб реки."},
+        "eclipse": {"en": "When that shadow passes over, I count my passengers twice. Even on dry land.", "ru": "Как набежит эта тень, я всех на борту по два раза пересчитываю. Даже на суше."},
+        "dawn": {"en": "At dawn I steer by colour. Where the river runs copper, that’s the main current.", "ru": "На заре фарватер по цвету ищу. Где вода медью отливает, там и течение."},
+        "nightsky": {"en": "Every star gives you two bearings on still water. One leads straight to the bottom.", "ru": "На тихой воде любая звезда даёт два курса. Второй ведёт прямо на дно."}
+      },
+      "female": true,
+      "effect": "south",
+      "type": "Boats",
+      "clue": {
+        "name": {
+          "en": "Pilot lamp",
+          "ru": "Лоцманский фонарь"
+        },
+        "prop": "lantern",
+        "appearance": [
+          {"when": ["forger"], "phase": "forger"},
+          {"when": ["border"], "phase": "border"}
+        ],
+        "nodes": [
+          {
+            "id": "home",
+            "when": [
+              "end_cross"
+            ],
+            "text": {
+              "en": "A small child warms a mitten against the lamp. When you stretch out your hand, the shadow on the wall is an ordinary dark hand.",
+              "ru": "Малышка греет у фонаря варежку. Вы протягиваете ладонь. На стене обыкновенная тёмная ладонь."
+            }
+          },
+          {
+            "id": "saved",
+            "when": [
+              "end_south"
+            ],
+            "text": {
+              "en": "The lamp glass has thawed. Four small finger marks run up the pane, as though a child stood on tiptoe to look out.",
+              "ru": "Стекло фонаря оттаяло. Четыре следа маленьких пальцев тянутся вверх, будто ребёнок привстал на цыпочки и выглянул наружу."
+            }
+          },
+          {
+            "id": "lost",
+            "when": [
+              "end_north"
+            ],
+            "text": {
+              "en": "The flame is trapped in the glass. You can still see the outline of Runa's fingers frozen around it.",
+              "ru": "Огонёк застрял в стекле. Лёд вокруг хранит отпечатки пальцев Руны."
+            }
+          },
+          {
+            "id": "off",
+            "when": [
+              "forger"
+            ],
+            "text": {
+              "en": "The holder is cold. A line on the brass points to Nel's station at the fork.",
+              "ru": "Подставка холодная. Риска на латуни указывает на пост Нель у развилки."
+            }
+          },
+          {
+            "id": "frost",
+            "when": [
+              "border"
+            ],
+            "text": {
+              "en": "The shadow of your hand shines on the wall. A bead of water under it becomes a smooth button of ice. Runa watches you.",
+              "ru": "Тень вашей ладони светится на стене. Капля воды под ней превращается в ледяную пуговицу. Руна смотрит на вас."
+            }
+          },
+          {
+            "id": "lamp",
+            "when": [],
+            "text": {
+              "en": "A little flame flickers behind the glass. The closer you hold your hand, the colder your fingers get.",
+              "ru": "За стеклом пляшет огонёк. Чем ближе к нему ладонь, тем сильнее мёрзнут пальцы."
+            },
+            "choices": [
+              {
+                "say": {
+                  "en": "Shield the flame with one hand.",
+                  "ru": "Заслонить огонь ладонью."
+                },
+                "set": [
+                  "border"
+                ],
+                "next": "palm"
+              },
+              {
+                "say": {
+                  "en": "Move the lamp by its handle.",
+                  "ru": "Сдвинуть фонарь за ручку."
+                },
+                "next": "move"
+              }
+            ]
+          },
+          {
+            "id": "move",
+            "pose": "frost_hook",
+            "foley": "hinge",
+            "look": "clue",
+            "text": {
+              "en": "Before the lamp even moves, the handle’s shadow slips up the post, a pale hook trailing frost.",
+              "ru": "Фонарь ещё не сдвинулся, а тень от ручки уже взбежала по стойке. Бледный крюк, за ним дорожка инея."
+            },
+            "choices": [
+              {
+                "say": {
+                  "en": "Catch the shadow.",
+                  "ru": "Поймать тень."
+                },
+                "set": [
+                  "border"
+                ],
+                "next": "palm"
+              }
+            ]
+          },
+          {
+            "id": "palm",
+            "foley": "thaw",
+            "look": "player",
+            "text": {
+              "en": "The flame comes away in one piece, cold and brittle. A moment later there’s water in your palm. Icicles hang from the ring on the lamp. Ask Runa why the flame froze.",
+              "ru": "Пламя отламывается целиком. Холодное, хрупкое. Мгновение спустя у вас в ладони вода. А с кольца на фонаре свисают сосульки. Спросите Руну, почему замёрз огонь."
+            }
+          }
+        ]
+      },
+      "nodes": [
+        {
+          "id": "north",
+          "look": "away",
+          "when": ["end_north"],
+          "weather": {
+            "rain": {"en": "I wipe the floor when it rains. I go round the white shapes.", "ru": "В дождь вытираю пол. Белые пятна обхожу тряпкой."},
+            "thunder": {"en": "I keep turning my chair towards the door in a storm. Thunder can sound so much like a fist.", "ru": "В грозу всё поворачиваю стул к двери. Уж очень похоже, будто кулаком стучат."}
+          },
+          "text": {"en": "Don't step on the white shapes. Those are shadows of people from my bank. Every evening they get a little longer. I put my chair here in case one of them ever reaches the door.", "ru": "На белые пятна не наступайте. Это тени людей с моего берега. К вечеру становятся чуть длиннее. Я стул тут поставила. Вдруг однажды которая-нибудь дотянется до двери."},
+          "choices": [
+            {"say": {"en": "Sit with her.", "ru": "Посидеть рядом."}, "next": "wait"}
+          ]
+        },
+        {
+          "id": "wait",
+          "text": {"en": "You wait until the last strip of white has slipped beneath the wall. Runa sets out a second chair for tomorrow.", "ru": "Вы сидите вместе, пока последняя белая полоска не уходит под стену. Руна оставляет на завтра второй стул."}
+        },
+        {
+          "id": "south",
+          "look": "clue",
+          "when": ["end_south"],
+          "weather": {
+            "fog": {"en": "Fog brings out four little prints on the lamp glass. I check if they’re higher than yesterday.", "ru": "В туман на стекле фонаря проступают четыре пальчика. Смотрю, выше ли они, чем вчера."},
+            "rain": {"en": "Rain fills the notches on my boat. I used to tell him another win would sink me.", "ru": "В зарубках на борту стоит дождевая вода. Я его пугала, что ещё одна гонка меня потопит."},
+            "thunder": {"en": "In a storm I count the notches from my window. I know where the next one ought to be.", "ru": "В грозу считаю зарубки из окна. Знаю, где должна была быть следующая."}
+          },
+          "text": {"en": "Everyone in the south made it. My old boat came out too, with the winter coal. A boy from the locks used to carve a notch in the rail every time he beat me across. I can count them all from here.", "ru": "Южане выбрались все. И лодку мою вывели с зимним углём. Паренёк со шлюзов каждый раз резал зарубку на борту, если обгонял меня на переправе. Отсюда все до одной вижу."},
+          "choices": [
+            {"say": {"en": "How many times did he win?", "ru": "Сколько раз он победил?"}, "next": "race"}
+          ]
+        },
+        {
+          "id": "race",
+          "text": {"en": "Eleven. I let him have the first. I'd have given him the last if he'd been there to ask.", "ru": "Одиннадцать. Первый раз я ему уступила. Уступила бы и в последний. Было бы кому."}
+        },
+        {
+          "id": "cross",
+          "look": "player",
+          "when": ["end_cross"],
+          "weather": {
+            "rain": {"en": "The children want to sail the wagon in this rain. I’ve sent them to find me a deep puddle.", "ru": "Дети просят спустить фургон на воду. Послала их искать лужу поглубже. Дождь-то хороший."},
+            "thunder": {"en": "One clap of thunder and my lap is full of little deckhands. From both banks.", "ru": "В грозу у меня на коленях сразу целая команда юнг. С обоих берегов."}
+          },
+          "text": {"en": "Two hundred wet people, one stove, no coal. First thing the lock folk did was pull my boat apart for firewood. One of them had the grace to ask if I wanted to keep the wheel.", "ru": "Две сотни мокрых людей, одна печь и ни кусочка угля. Шлюзовые первым делом разобрали мою лодку на дрова. Один догадался спросить, не хочу ли я оставить штурвал."},
+          "choices": [
+            {"say": {"en": "Did you keep it?", "ru": "Оставили?"}, "next": "helm"}
+          ]
+        },
+        {
+          "id": "helm",
+          "text": {"en": "Naturally. Someone has to steer this wagon. It's been taking on children through every window all morning.", "ru": "Естественно. Кто-то же должен этим фургоном править. С утра детей через все окна набираем."}
+        },
+        {
+          "id": "beacon",
+          "when": ["joined"],
+          "text": {"en": "Nel’s beacon is ready. Both islands used to shout “Us first!” before I’d even rounded the bend. Now they’re quiet. Waiting for your signal.", "ru": "Маяк у Нель готов. Я, бывало, ещё за поворотом, а с обоих островов уже кричат «Нас первых!» Сейчас молчат. Вашего сигнала ждут."}
+        },
+        {
+          "id": "remember",
+          "when": ["pilot"],
+          "text": {"en": "Two islands, two feuding crews, a single strip of ice. Nel needs my bearing, the north key from Ors and the south lamp from Ivna. Take all three to the fork. By land. No boat can get there now.", "ru": "Два острова, на них давние враги, а полоса льда одна. Нель на развилке нужны мой расчёт, северный ключ Орса и южный фонарь Ивны. Соберёте всё, идите к ней посуху. На лодке туда уже не попасть."},
+          "choices": [
+            {"say": {"en": "Mark the two outposts.", "ru": "Отметить обе заставы."}, "leads": ["lock", "kiln"]}
+          ]
+        },
+        {
+          "id": "light",
+          "look": "clue",
+          "when": ["border"],
+          "text": {"en": "I’m Runa, river pilot. Even flames freeze here now. From the river I saw an edge of light moving up the valley. In its shadow the ice holds a loaded cart. Out in the light it gives way. The edge has reached the islands.", "ru": "Я Руна, речной лоцман. У нас теперь даже пламя замерзает. Я с реки видела, как вверх по долине идёт кромка света. В её тени лёд держит гружёную телегу. На свету он проламывается. Кромка уже у островов."},
+          "choices": [
+            {"say": {"en": "Who’s still out there?", "ru": "Кто остался на островах?"}, "next": "isles"},
+            {"say": {"en": "Why can’t you take the boats?", "ru": "Почему нельзя взять лодки?"}, "next": "boat"}
+          ]
+        },
+        {
+          "id": "boat",
+          "text": {"en": "Ever had your own shadow freeze an oar in place? I got as far as the end of the pier and had to saw the handle off. I still hear it knocking against the piles.", "ru": "У вас когда-нибудь весло вмерзало в собственную тень? Дошла до конца причала, пришлось отпилить рукоять. Так и слышу, как об сваи стучит."},
+          "choices": [
+            {"say": {"en": "Who needs to cross?", "ru": "Кого надо вывезти?"}, "next": "isles"}
+          ]
+        },
+        {
+          "id": "isles",
+          "look": "away",
+          "text": {"en": "The lock families are on the north island. Glassworkers on the south. They'll never share a boat, but each has a piece of the fork beacon. Even with both pieces you’ll need my bearing to lay the shadow across the ice.", "ru": "На северном острове семьи шлюзовых. На южном стекольщики. В одну лодку их не сгонишь, а маяк на развилке у них на двоих. Соберёте маяк, а куда луч повернуть? Без моего расчёта тень поперёк протоки не положишь."},
+          "choices": [
+            {"say": {"en": "Take Runa’s bearing.", "ru": "Взять расчёт Руны."}, "set": ["pilot"], "leads": ["lock", "kiln"], "next": "course"}
+          ]
+        },
+        {
+          "id": "course",
+          "look": "player",
+          "text": {"en": "Take my bearing, Ors’s key from the north and Ivna’s lamp from the south to Nel at the fork. If you hold the beam steady, a shadow will span one channel. That road can carry one whole island, carts and all.", "ru": "Нель на развилке ждёт мой расчёт, ключ Орса с севера и фонарь Ивны с юга. Если закрепить луч, тень ляжет поперёк одного рукава. По этой дороге выведете людей с одного острова вместе с телегами."}
+        },
+        {
+          "id": "halves",
+          "look": "player",
+          "gesture": "wet_left",
+          "when": ["@neighbours.luck_half"],
+          "text": {"en": "You tell Runa how Tann split a feather. “Here's how I share out water. Equal shares, mind.” She holds out both hands. Water drips from her left palm. Her right is dry. “Which hand did I put in the fire?”", "ru": "Вы рассказываете Руне, как Танн поделил пёрышко. «А я вот как воду делю. Поровну, заметьте». Она протягивает обе ладони. С левой капает вода. Правая сухая. «Какую руку я сунула в огонь?»"},
+          "weather": {
+            "rain": {"en": "Half a roof each. Guess who gets the rain.", "ru": "Вам полкрыши, мне полкрыши. Угадайте, на чью сторону вода стекает."},
+            "thunder": {"en": "I’ll take the thunder. You get the echo. Shake on it?", "ru": "Мне гром, вам эхо. По рукам?"}
+          },
+          "choices": [
+            {"say": {"en": "The wet one.", "ru": "Мокрую."}, "next": "wet"},
+            {"say": {"en": "The dry one.", "ru": "Сухую."}, "next": "dry"},
+            {"say": {"en": "Show us the fire.", "ru": "Покажите огонь."}, "next": "lesson"}
+          ]
+        },
+        {
+          "id": "pockets",
+          "look": "player",
+          "gesture": "wet_left",
+          "when": ["@neighbours.luck_none"],
+          "text": {"en": "“So Tann put both hands in his pockets? I'd have to hang my trousers out to dry.” Runa holds out both hands. Water drips from her left palm. Her right is dry. “Which hand did I put in the fire?”", "ru": "«Танн, говорите, обе руки в карманы спрятал? Мне бы потом штаны сушить пришлось». Руна протягивает ладони. С левой капает вода. Правая сухая. «Какую руку я сунула в огонь?»"},
+          "weather": {
+            "rain": {"en": "Rain got into my charts. There’s a new channel all the way down my sleeve.", "ru": "Дождь размыл мне карты. Теперь по рукаву идёт новая протока."},
+            "thunder": {"en": "I’d rather listen to the thunder. If I cover my ears I’ll have to dry one.", "ru": "Лучше уж гром послушаю. Зажму уши — одно потом вытирать придётся."}
+          },
+          "choices": [
+            {"say": {"en": "The wet one.", "ru": "Мокрую."}, "next": "wet"},
+            {"say": {"en": "The dry one.", "ru": "Сухую."}, "next": "dry"},
+            {"say": {"en": "Show us the fire.", "ru": "Покажите огонь."}, "next": "lesson"}
+          ]
+        },
+        {
+          "id": "cold",
+          "look": "player",
+          "gesture": "wet_left",
+          "when": [],
+          "text": {"en": "Runa sets down a box of river charts and holds out both hands. Water drips from her left palm. Her right is dry. “Which hand did I put in the fire?”", "ru": "Руна ставит ящик с речными картами на пол и протягивает обе ладони. С левой капает вода. Правая сухая. «Какую руку я сунула в огонь?»"},
+          "choices": [
+            {"say": {"en": "The wet one.", "ru": "Мокрую."}, "next": "wet"},
+            {"say": {"en": "The dry one.", "ru": "Сухую."}, "next": "dry"},
+            {"say": {"en": "Show us the fire.", "ru": "Покажите огонь."}, "next": "lesson"}
+          ]
+        },
+        {
+          "id": "wet",
+          "text": {"en": "Right. A moment ago I held a flame in the palm of my hand. It melted on the way over. Go and try the pilot lamp in here. Mind where your shadow falls.", "ru": "Верно. Минуту назад у меня в ладони было пламя. Пока шла к вам, растаяло. Осмотрите здесь лоцманский фонарь. Осторожнее с тенью."}
+        },
+        {
+          "id": "dry",
+          "text": {"en": "That one’s been in the river. It came out dry as bone. Try the pilot lamp here. Slip your hand between the flame and the glass. Tell me what’s left in your palm.", "ru": "Эту опускала в реку. Вынула сухой. Осмотрите у меня лоцманский фонарь. Просуньте руку между огнём и стеклом. Расскажете, что осталось в ладони."}
+        },
+        {
+          "id": "lesson",
+          "look": "clue",
+          "text": {"en": "Use the pilot lamp in this wagon. Slide a hand between the flame and the glass. Keep the other one behind your back. Then come tell me which got wet.", "ru": "Здесь в фургоне стоит лоцманский фонарь. Просуньте ладонь между огнём и стеклом. Вторую держите за спиной. Потом скажете, какая намокла."}
+        }
+      ]
+    },
+    {
+      "id": "lock",
+      "map": "outc1.odm",
+      "note": {"en": "The key to the beacon shutter froze in Ors’s cup. A hammer won’t help.", "ru": "В кружке Орса замёрз ключ от заслонки маяка. Молотком его не достать."},
+      "name": {"en": "Ors", "ru": "Орс"},
+      "weather": {
+        "snow": {"en": "Dug the hinges clear at breakfast. By noon the gate barely opens a foot.", "ru": "С утра вырубил снег из петель. К обеду ворота опять ходят на полшага."},
+        "aurora": {"en": "A green banner over the lock. My youngest asked if I could leave it up till morning.", "ru": "Над шлюзом зелёное полотнище. Младший попросил оставить до утра."},
+        "thunder": {"en": "I lay a hand on the chain in a storm. It flinches before I do.", "ru": "При громовых раскатах кладу ладонь на цепь. Она вздрагивает раньше меня."},
+        "dawn": {"en": "First light on the top tooth of the winch. I can point to it with my eyes shut.", "ru": "Первый луч ложится на верхний зубец ворота. Могу и с закрытыми глазами показать."}
+      },
+      "female": false,
+      "effect": "north",
+      "type": "Stables",
+      "clue": {
+        "name": {
+          "en": "Cup of ice",
+          "ru": "Кружка со льдом"
+        },
+        "prop": "ice",
+        "appearance": [
+          {"when": ["end_south"], "phase": "end_south"},
+          {"when": ["lock"], "phase": "lock"},
+          {"when": ["notch"], "phase": "notch"}
+        ],
+        "nodes": [
+          {
+            "id": "gone",
+            "when": [
+              "end_south"
+            ],
+            "text": {
+              "en": "A deep keyhole in the ice. Put your ear to it and you can hear water beating against the closed gates far below.",
+              "ru": "Во льду глубокая скважина. Если приложить ухо, слышно, как далеко внизу вода бьётся о запертые ворота."
+            }
+          },
+          {
+            "id": "used",
+            "when": [
+              "lock"
+            ],
+            "text": {
+              "en": "A green outline of the key marks the ice. In the ring you can still make out a tiny heron, the mark of the southern workshops.",
+              "ru": "На льду зелёный след от ключа. В кольце ещё можно различить крошечную цаплю. Так метят работу южные мастерские."
+            }
+          },
+          {
+            "id": "read",
+            "when": [
+              "notch"
+            ],
+            "text": {
+              "en": "The key rests on the ice in a cup with a broken handle. Show Ors the green notch inside the bow.",
+              "ru": "Ключ лежит на льду в кружке с отбитой ручкой. Покажите Орсу зелёную насечку внутри кольца."
+            }
+          },
+          {
+            "id": "round",
+            "when": [],
+            "text": {
+              "en": "The key lies under an inch of ice. Someone has tried to chip it out. With every touch of your shadow the chips knit themselves back into place.",
+              "ru": "Над ключом палец льда. Кто-то пытался его сколоть. Едва ваша тень касается сколов, они срастаются."
+            },
+            "choices": [
+              {
+                "say": {
+                  "en": "Work with the light behind you.",
+                  "ru": "Встать спиной к свету."
+                },
+                "next": "more"
+              },
+              {
+                "say": {
+                  "en": "Step aside. Let the light in.",
+                  "ru": "Отойти и впустить свет."
+                },
+                "set": [
+                  "notch",
+                  "border"
+                ],
+                "next": "free"
+              }
+            ]
+          },
+          {
+            "id": "more",
+            "text": {
+              "en": "The key sinks another inch. The frozen handle of a cup grows out of the side.",
+              "ru": "Ключ уходит ещё на палец вглубь. Сбоку вырастает ледяная ручка чашки."
+            },
+            "choices": [
+              {
+                "say": {
+                  "en": "Move your shadow off the ice.",
+                  "ru": "Убрать тень со льда."
+                },
+                "set": [
+                  "notch",
+                  "border"
+                ],
+                "next": "free"
+              }
+            ]
+          },
+          {
+            "id": "free",
+            "look": "clue",
+            "text": {
+              "en": "Water runs across your fingers. Inside the key's bow is a green notch with a bird stamped in it. Ors sees the mark and puts the sleeping child down.",
+              "ru": "По пальцам течёт вода. В кольце ключа зелёная насечка с оттиском птицы. Заметив её, Орс осторожно укладывает спящего ребёнка."
+            }
+          }
+        ]
+      },
+      "nodes": [
+        {
+          "id": "won",
+          "look": "away",
+          "when": ["end_north"],
+          "weather": {
+            "rain": {"en": "Tried counting wet coats in the rain. Three children came in under one.", "ru": "В дождь решил считать по мокрым плащам. Под одним трое ребят пришли."},
+            "thunder": {"en": "Thunder used to bring me running to the gate. Now I run to see who needs a lap.", "ru": "В грозу раньше бежал к воротам шлюза. Теперь бегу смотреть, кого на руки взять."}
+          },
+          "text": {"en": "Counting them was easy on the island. One family to a room. Now they're here I can't get the same number twice. That small one keeps running back to be counted with his friends.", "ru": "На острове считать было просто. Семья на комнату. Теперь все здесь, и у меня ни разу не сошлось. Вон тот мелкий всё возвращается, чтоб его и с друзьями посчитали."},
+          "choices": [
+            {"say": {"en": "Ask him to count for you.", "ru": "Поручить ему считать."}, "next": "tally"}
+          ]
+        },
+        {
+          "id": "tally",
+          "text": {"en": "The boy counts everyone twice, once for each bank. Ors puts the chalk away.", "ru": "Мальчик считает каждого дважды. По разу за каждый берег. Орс прячет мел."}
+        },
+        {
+          "id": "lost",
+          "look": "player",
+          "when": ["end_south"],
+          "weather": {
+            "rain": {"en": "Let the rain fill the lock. I shut those gates myself. The south will stay dry.", "ru": "Пусть дождь хоть весь шлюз зальёт. Я сам затворил ворота. На юге будет сухо."},
+            "thunder": {"en": "The gates hold through a storm. I made sure of that. Made very sure.", "ru": "В грозу ворота выдержат. Я об этом позаботился. Очень уж хорошо позаботился."}
+          },
+          "text": {"en": "I’ve shut the sluice. The water won’t rise on the southern bank. Can’t do much for the ones behind me now. Would you hold the sluice key? I’ve had it in my hand so long.", "ru": "Я затворил шлюз. Вода к южанам не поднимется. Тем, кто остался за спиной, мне уже мало чем помочь. Подержите ключ от шлюза? Я его так давно держу."},
+          "choices": [
+            {"say": {"en": "Hold it until his hand opens.", "ru": "Взять и ждать, пока отпустит."}, "next": "hand"}
+          ]
+        },
+        {
+          "id": "hand",
+          "look": "away",
+          "text": {"en": "His fingers open one at a time. The last one has to be prised loose.", "ru": "Пальцы разжимаются по одному. Последний приходится отгибать."}
+        },
+        {
+          "id": "both",
+          "when": ["end_cross"],
+          "weather": {
+            "rain": {"en": "I put the boy’s cup out to catch the rain. Even full to the brim it’s got air to spare.", "ru": "Поставил стакан сына под дождь. Уже с верхом налило, а в стекле ещё полно воздуха."},
+            "thunder": {"en": "Ivna says a good glass will ring in a storm. I hold my boy’s in both hands anyway.", "ru": "Ивна говорит, хороший стакан в грозу звенит. А я всё равно держу его обеими руками."}
+          },
+          "text": {"en": "Ivna brought me a cup. The glass is full of little bubbles. My boy made it in her shop. All this time I thought he was learning to cut stones.", "ru": "Ивна принесла стакан. В стекле сплошные пузырьки. Мой парень сделал у неё в мастерской. А я всё это время думал, он у каменщика учится."},
+          "choices": [
+            {"say": {"en": "What do you think of the cup?", "ru": "Как вам стакан?"}, "next": "cup"}
+          ]
+        },
+        {
+          "id": "cup",
+          "look": "player",
+          "text": {"en": "Wouldn't pass inspection. If I hold it against the light it makes a whole river go up the wall. Watch.", "ru": "Приёмку бы не прошёл. Если против света держать, по стене целая река идёт. Глядите."}
+        },
+        {
+          "id": "repeat",
+          "when": ["lock"],
+          "weather": {
+            "snow": {"en": "Snow’s covered every track at the lock. The key left a green one on the ice in my cup.", "ru": "Снег у шлюза все следы замёл. Один остался. В кружке, на льду. Зелёный, от ключа."}
+          },
+          "text": {"en": "Nel needs my key at the fork. If you’ve time, find Eik with the listening lamp. He knows how long the ice can bear weight after the light turns.", "ru": "Мой ключ нужен Нель на развилке. Будет время, найдите Эйка со слуховым фонарём. Он знает, как долго лёд держит после поворота огня."},
+          "choices": [
+            {"say": {"en": "Mark both doors.", "ru": "Отметить обе двери."}, "leads": ["echo", "switch"]}
+          ]
+        },
+        {
+          "id": "notch",
+          "look": "clue",
+          "when": ["notch"],
+          "text": {"en": "A glassworker's notch in my key. We flooded their kilns once to save the lock. They never let us mend a thing for them again. Now someone's been cutting keys for both banks.", "ru": "Знак стекольщиков на моём ключе. Мы однажды залили их печи, спасая шлюз. С тех пор они нам и гвоздя у себя забить не дали. А теперь кто-то точит ключи на оба берега."},
+          "choices": [
+            {"say": {"en": "What does this key open?", "ru": "Что открывает этот ключ?"}, "next": "copy"},
+            {"say": {"en": "Let us take the beacon key.", "ru": "Дайте нам ключ от маяка."}, "set": ["lock"], "leads": ["echo", "switch", "pilot"], "next": "give"}
+          ]
+        },
+        {
+          "id": "copy",
+          "text": {"en": "The fork beacon. On its own my key will open the shutter. Without Ivna's lamp there's nothing behind it. The law imagines that makes us friends.", "ru": "Маяк у развилки. Мой ключ откроет заслонку. Без фонаря Ивны за ней пусто. Закон полагает, что мы от этого сдружимся."},
+          "choices": [
+            {"say": {"en": "Trust us with the key.", "ru": "Доверьте нам ключ."}, "set": ["lock"], "leads": ["echo", "switch", "pilot"], "next": "give"}
+          ]
+        },
+        {
+          "id": "give",
+          "look": "away",
+          "text": {"en": "Take it to Nel at the fork. If you're thinking of saving both islands, talk to Eik first. And if you find my son on the south side, don't waste time asking why he's there.", "ru": "Отнесите Нель на развилку. Задумаете спасать оба острова, зайдите сперва к Эйку. И если встретите сына на южной стороне, не тратьте время на расспросы, что он там делает."}
+        },
+        {
+          "id": "key",
+          "look": "player",
+          "when": [],
+          "text": {"en": "Ors has put his coat on backwards. Two little hands are asleep in the pockets against his back. “Keep it down. My key froze into that lump of ice. Try getting it out without a hammer.”", "ru": "Орс надел тулуп задом наперёд. В карманах у него на спине спят две маленькие руки. «Потише. Мой ключ вмёрз вон в ту глыбу. Попробуйте достать без молотка»."},
+          "choices": [
+            {"say": {"en": "How did it freeze?", "ru": "Как он замёрз?"}, "next": "pocket"}
+          ]
+        },
+        {
+          "id": "pocket",
+          "text": {"en": "My wife put it in a cup of water where I'd see it. That's how you leave a note for a man who can't read. Only the shadow got to it first.", "ru": "Жена положила в кружку с водой на видное место. Так оставляют записки тому, кто читать не умеет. А тень добралась раньше меня."}
+        }
+      ]
+    },
+    {
+      "id": "kiln",
+      "map": "outc3.odm",
+      "note": {"en": "Ivna needs someone to check the two beams of a glassworker's lamp.", "ru": "Ивна ищет, кто проверит, куда направлены два луча её фонаря."},
+      "name": {"en": "Ivna", "ru": "Ивна"},
+      "weather": {
+        "fog": {"en": "My breath clouds a pane. Today somebody outside is breathing on the whole valley.", "ru": "Стекло мутнеет от моего дыхания, а сегодня кто-то снаружи дышит на всю долину."},
+        "rainbow": {"en": "Third colour in, I can get with a pinch of rust. I charge more for the rest.", "ru": "Третий цвет с краю я получаю из щепотки ржавчины. За остальные беру дороже."},
+        "eclipse": {"en": "For a moment every bubble in the pane held a little black bead. Wish I could keep one.", "ru": "На миг в каждом оконном пузырьке появилось по чёрной бусине. Хорошо бы сберечь."},
+        "rain": {"en": "A whole town fits between the drops on a window. See the houses upside down?", "ru": "Между каплями на окне целый город поместится. Видите дома вверх ногами?"}
+      },
+      "female": true,
+      "effect": "south",
+      "type": "General Store",
+      "clue": {
+        "name": {
+          "en": "Twin lamp",
+          "ru": "Двойной фонарь"
+        },
+        "prop": "lantern",
+        "appearance": [
+          {"when": ["end_north"], "phase": "end_north"},
+          {"when": ["kiln"], "phase": "kiln"},
+          {"when": ["splice"], "phase": "splice"}
+        ],
+        "nodes": [
+          {
+            "id": "broken",
+            "when": [
+              "end_north"
+            ],
+            "text": {
+              "en": "The cloth has frozen to the empty ring. In the other lens you can still see the north bank, clear as day.",
+              "ru": "Тряпица примёрзла к пустому кольцу. В уцелевшей линзе по-прежнему виден северный берег. Каждое окно разглядишь."
+            }
+          },
+          {
+            "id": "empty",
+            "when": [
+              "kiln"
+            ],
+            "text": {
+              "en": "One lens remains in its brass ring. The other ring is empty. Ivna has scratched an arrow in the dust pointing towards the fork.",
+              "ru": "В одном латунном кольце осталась линза. Второе пусто. Под ним Ивна процарапала в пыли стрелку к развилке."
+            }
+          },
+          {
+            "id": "north",
+            "when": [
+              "splice"
+            ],
+            "text": {
+              "en": "Both shadows point north. There's a green wedge under the southern lens. Show it to Ivna.",
+              "ru": "Обе тени смотрят на север. Под южной линзой зелёный клин. Покажите Ивне."
+            }
+          },
+          {
+            "id": "test",
+            "when": [],
+            "text": {
+              "en": "Two wicks, two lenses. A square of dark cloth, singed at the edges. Someone has tried this before.",
+              "ru": "Два фитиля, две линзы. Лоскут тёмной ткани с опалёнными краями. Кто-то уже проделывал этот опыт."
+            },
+            "choices": [
+              {
+                "say": {
+                  "en": "Cover the south flame.",
+                  "ru": "Накрыть южный огонёк."
+                },
+                "next": "first"
+              },
+              {
+                "say": {
+                  "en": "Cover the north flame.",
+                  "ru": "Накрыть северный огонёк."
+                },
+                "next": "wrong"
+              }
+            ]
+          },
+          {
+            "id": "first",
+            "text": {
+              "en": "A single pale line points north across the floor. It cuts through an old chalk mark.",
+              "ru": "По полу на север идёт одна бледная линия. Она пересекает старую меловую отметку."
+            },
+            "choices": [
+              {
+                "say": {
+                  "en": "Now cover the north flame.",
+                  "ru": "Теперь накрыть северный."
+                },
+                "set": [
+                  "splice",
+                  "border"
+                ],
+                "next": "same"
+              }
+            ]
+          },
+          {
+            "id": "wrong",
+            "text": {
+              "en": "The south flame casts its shadow due north. A tiny piece of green glass catches your eye under the lens.",
+              "ru": "Тень южного огня падает строго на север. Под линзой блеснула крошка зелёного стекла."
+            },
+            "choices": [
+              {
+                "say": {
+                  "en": "Compare the other flame.",
+                  "ru": "Сравнить со вторым огоньком."
+                },
+                "set": [
+                  "splice",
+                  "border"
+                ],
+                "next": "same"
+              }
+            ]
+          },
+          {
+            "id": "same",
+            "look": "clue",
+            "text": {
+              "en": "The line doesn't move. Both islands have been given the same signal. A tiny heron is stamped on the green glass wedge. Ivna will recognise it.",
+              "ru": "Линия осталась на месте. Двум островам дали один и тот же сигнал. На зелёном клине крошечная цапля. Ивна узнает клеймо."
+            }
+          }
+        ]
+      },
+      "nodes": [
+        {
+          "id": "lost",
+          "look": "clue",
+          "when": ["end_north"],
+          "weather": {
+            "fog": {"en": "I’d wipe the mist off the lens if the cloth hadn’t frozen to the empty ring.", "ru": "Стереть бы туман с линзы. Да тряпка к пустому кольцу примёрзла."},
+            "rain": {"en": "Through the good lens I watch them take in the washing in the rain. On the north bank.", "ru": "Гляжу в уцелевшую линзу, как там под дождём снимают бельё. На северном берегу."},
+            "thunder": {"en": "In a storm I cup my hand over the glass the boy left. It’s still warm.", "ru": "В грозу накрываю ладонью стакан, что оставил мальчишка. Ещё тёплый."}
+          },
+          "text": {"en": "I left the furnace open when the last shadow came. A sheet of blue flame fell out and broke. Mind the edge. It's sharp enough to draw blood.", "ru": "Когда пришла последняя тень, я оставила печь открытой. Лист синего огня выпал и разбился. Осторожнее с кромкой. До крови режет."},
+          "choices": [
+            {"say": {"en": "Ask about Ors’s son.", "ru": "Спросить о сыне Орса."}, "next": "son"}
+          ]
+        },
+        {
+          "id": "son",
+          "text": {"en": "He was the last to leave the bench. Pushed a cup into my hands, said he'd be back for it. I'm keeping it warm.", "ru": "Последним отошёл от верстака. Сунул мне в руки стакан, сказал, что вернётся за ним. Грею пока."}
+        },
+        {
+          "id": "south",
+          "look": "away",
+          "when": ["end_south"],
+          "weather": {
+            "rain": {"en": "Rain finds every crack in a pane. Still no work from the north.", "ru": "Дождь любую трещинку в окне найдёт. А с севера всё нет заказов."},
+            "thunder": {"en": "At the first clap I cut three panes out of habit. The lock keeper’s boys were good for three.", "ru": "С первым громом по привычке вырезала три стекла. У шлюзовых мальчишек меньше не бывало."}
+          },
+          "text": {"en": "The furnaces can go on for a year with the coal we saved. Nobody has brought in a broken window from the north. Used to get three a week just from the lock keeper's boys.", "ru": "На спасённом угле печи продержатся год. С севера никто не принёс разбитого окна. Раньше от одних мальчишек шлюзового по три в неделю бывало."}
+        },
+        {
+          "id": "cross",
+          "look": "away",
+          "when": ["end_cross"],
+          "weather": {
+            "rain": {"en": "Ors put his coat over the firewood to keep the rain off. Guess who gets to dry Ors.", "ru": "Орс от дождя дрова своим плащом укрыл. Угадайте, кто теперь сушит Орса."},
+            "thunder": {"en": "Thunder gives Ors a chance to miss with the axe in peace. I watch him through the window.", "ru": "Под гром Орс может промахнуться топором, и никто не услышит. А я в окошко вижу."}
+          },
+          "text": {"en": "Ors is cutting firewood. I can hear him cursing my lamp every time he misses. I keep going to the door to make sure it's really him.", "ru": "Орс рубит дрова. Слышу, как клянёт мой фонарь каждый раз, когда промахнётся. Всё выхожу на порог убедиться, что это и правда он."},
+          "choices": [
+            {"say": {"en": "Offer to take the axe.", "ru": "Предложить сменить его."}, "next": "axe"}
+          ]
+        },
+        {
+          "id": "axe",
+          "look": "player",
+          "text": {"en": "Don't you dare. I've waited twelve years to see that man do something useful.", "ru": "Не вздумайте. Я двенадцать лет ждала, когда от этого человека будет хоть какая-то польза."}
+        },
+        {
+          "id": "repeat",
+          "when": ["kiln"],
+          "weather": {
+            "rainbow": {"en": "Half price for rainbows today. You took the lens, but I can still frame one in the empty ring.", "ru": "За радугу нынче беру полцены. Линзу вы унесли, а в пустом кольце она и так видна."}
+          },
+          "text": {"en": "Nel needs my lamp at the fork. Ask Grai why both beams used to point north. He works for me on odd days. I think I can guess who pays for the even ones.", "ru": "Мой фонарь нужен Нель на развилке. А почему оба луча вели на север, спросите Грая. По нечётным он работает на меня. Догадываюсь, кто платит по чётным."},
+          "choices": [
+            {"say": {"en": "Mark the two stations.", "ru": "Отметить оба поста."}, "leads": ["forger", "switch"]}
+          ]
+        },
+        {
+          "id": "split",
+          "look": "player",
+          "when": ["splice"],
+          "text": {"en": "I ordered a second light. One to point the way for each island. My apprentice has made them both point north. I can straighten it. Hold the handle steady.", "ru": "Я велела сделать второй огонь. Каждому острову свой указатель. А подмастерье направил оба на север. Сейчас выправлю. Подержите ручку ровно."},
+          "choices": [
+            {"say": {"en": "Hold it while she works.", "ru": "Держать, пока она работает."}, "set": ["kiln"], "leads": ["forger", "switch", "pilot"], "next": "give"},
+            {"say": {"en": "Why help the lock families?", "ru": "Зачем помогать шлюзовым?"}, "next": "hate"}
+          ]
+        },
+        {
+          "id": "hate",
+          "look": "away",
+          "text": {"en": "The year they flooded us, they took our children in. Gave them beds, fed them, taught them our furnaces were poison. Took me years to get mine back to the fire.", "ru": "В год затопления они взяли к себе наших детей. Уложили в постели, накормили, научили, что наши печи несут отраву. Я своих годами потом к огню приучала."},
+          "choices": [
+            {"say": {"en": "Hold the handle for her.", "ru": "Подержать ручку."}, "set": ["kiln"], "leads": ["forger", "switch", "pilot"], "next": "give"}
+          ]
+        },
+        {
+          "id": "give",
+          "look": "clue",
+          "text": {"en": "There. Two honest beams. One shutter between them at the fork. Take the lamp to Nel. Ask Grai what he was trying to smuggle out of the north. He has a key he shouldn't.", "ru": "Вот. Два честных луча. На развилке между ними одна заслонка. Отнесите фонарь Нель. Узнайте у Грая, что он собрался тайком вывезти с севера. У него чужой ключ."}
+        },
+        {
+          "id": "entry",
+          "look": "clue",
+          "when": [],
+          "text": {"en": "“You can tell a lie in glass. It's terribly expensive.” Ivna hands you a dark cloth. “Check the twin lamp here for me. Cover one flame. Tell me which way the shadow falls.”", "ru": "«Стеклом можно соврать. Очень дорого выходит». Ивна вручает вам тёмную тряпицу. «Проверьте здесь двойной фонарь. Накройте один огонёк. Скажете, куда упала тень»."}
+        }
+      ]
+    },
+    {
+      "id": "echo",
+      "attention": "sound",
+      "map": "outd1.odm",
+      "note": {"en": "Eik listens to the ice. Notice the grooves under the brass tongue.", "ru": "Эйк слушает лёд. Приглядимся к зарубкам под латунным язычком."},
+      "name": {"en": "Eik", "ru": "Эйк"},
+      "weather": {
+        "rain": {"en": "Soft rain draws me a street. I can hear every awning and every barrel.", "ru": "Мелкий дождь обрисовывает мне улицу. Слышно каждый навес и каждую бочку."},
+        "thunder": {"en": "Everyone hears the first clap. I wait for the far hill to answer.", "ru": "Первый удар все слышат. Я жду, когда отзовётся дальний холм."},
+        "snow": {"en": "Speak into fresh snow and it keeps the last letter for itself. Try it.", "ru": "Если говоришь в свежий снег, он берёт себе последнюю букву. Попробуйте."},
+        "dawn": {"en": "First door at dawn always creaks half a note higher. Swells with the night damp.", "ru": "С рассветом первая дверь в округе скрипит всегда на полтона выше. Сыреет к ночи."},
+        "eclipse": {"en": "Everyone tells me how dark it went. Did you hear the birds all settle at once?", "ru": "Все говорят, как стемнело. А вы слышали, как вдруг разом сели птицы?"}
+      },
+      "female": false,
+      "effect": "north",
+      "clue": {
+        "name": {
+          "en": "Listening lamp",
+          "ru": "Слуховой фонарь"
+        },
+        "prop": "lantern",
+        "appearance": [
+          {"when": ["echo"], "phase": "echo"},
+          {"when": ["beat"], "phase": "beat"}
+        ],
+        "nodes": [
+          {
+            "id": "still",
+            "when": [
+              "end_south"
+            ],
+            "text": {
+              "en": "The brass tongue under the lamp is buried in rime. The last knock is gone.",
+              "ru": "Латунный язычок под фонарём погребён в инее. Последний стук стих."
+            }
+          },
+          {
+            "id": "voices",
+            "when": [
+              "end_north"
+            ],
+            "text": {
+              "en": "Every footfall in the crowded house makes the brass tongue tremble.",
+              "ru": "В переполненном доме латунный язычок вздрагивает от каждого шага."
+            }
+          },
+          {
+            "id": "children",
+            "when": [
+              "end_cross"
+            ],
+            "text": {
+              "en": "A child's hand comes out from under the table and taps twice. Two little hands answer from the other side.",
+              "ru": "Из-под стола высовывается детская рука. Стучит дважды. С другой стороны отвечают две маленькие ладони."
+            }
+          },
+          {
+            "id": "quiet",
+            "when": [
+              "echo"
+            ],
+            "text": {
+              "en": "Under its hood the wick has gone cold. The northern lamps are out.",
+              "ru": "Фитиль под колпаком холодный. Северные огни погасли."
+            }
+          },
+          {
+            "id": "remember",
+            "when": [
+              "beat"
+            ],
+            "text": {
+              "en": "Three knocks for two flashes. Eik is drumming with his fingernail, one slow beat and two fast.",
+              "ru": "На две вспышки три удара. Эйк выбивает ногтем один долгий и два коротких."
+            }
+          },
+          {
+            "id": "lamp",
+            "when": [],
+            "text": {
+              "en": "A thin brass tongue runs from the shutter to an ice-filled cup. The wood below it is worn into a long groove and two short dents.",
+              "ru": "От заслонки к чашечке со льдом тянется латунный язычок. Под ним в дереве выбиты длинная борозда и две короткие вмятины."
+            },
+            "choices": [
+              {
+                "say": {
+                  "en": "Close it for a long breath.",
+                  "ru": "Закрыть на долгий вдох."
+                },
+                "next": "long"
+              },
+              {
+                "say": {
+                  "en": "Flash twice, then close it.",
+                  "ru": "Мигнуть дважды и закрыть."
+                },
+                "next": "rattle"
+              }
+            ]
+          },
+          {
+            "id": "rattle",
+            "text": {
+              "en": "A long rattle. Too much noise to count. Eik lays a finger across the tongue until it stops.",
+              "ru": "Долгое дребезжание. Удары не разобрать. Эйк кладёт палец на язычок, пока тот не затихает."
+            },
+            "choices": [
+              {
+                "say": {
+                  "en": "Start with a long blackout.",
+                  "ru": "Начать с долгой темноты."
+                },
+                "next": "long"
+              }
+            ]
+          },
+          {
+            "id": "long",
+            "text": {
+              "en": "The ice rises over the lip of the cup. A very fine crack appears under the brass.",
+              "ru": "Лёд поднимается над краем чашки. Под латунью проступает тончайшая трещина."
+            },
+            "choices": [
+              {
+                "say": {
+                  "en": "Give two quick flashes.",
+                  "ru": "Дать две короткие вспышки."
+                },
+                "set": [
+                  "beat",
+                  "border"
+                ],
+                "next": "heard"
+              }
+            ]
+          },
+          {
+            "id": "heard",
+            "look": "clue",
+            "text": {
+              "en": "Two knocks in quick succession. Then a third in the dark, just as the ice sinks. Eik goes still, one ear turned towards the cup. Tell him what you heard.",
+              "ru": "Два удара подряд. И третий в темноте, как раз когда оседает лёд. Эйк замер, склонив голову к чашке. Расскажите, что услышали."
+            }
+          }
+        ]
+      },
+      "nodes": [
+        {
+          "id": "north",
+          "look": "player",
+          "when": ["end_north"],
+          "weather": {
+            "rain": {"en": "Wet boots squeak. In this rain I could tell you who’s come home from two streets away.", "ru": "Мокрые сапоги скрипят. В такой дождь за две улицы скажу, кто из наших вернулся."},
+            "thunder": {"en": "A clap of thunder, then a roomful of voices saying “I’m here.” My favourite echo.", "ru": "После грома весь дом в один голос говорит «Я тут». Любимое моё эхо."}
+          },
+          "text": {"en": "Eik has lined up every pair of boots from the ice road. “Listen. There's a wife out there who knows her husband by the squeak of his left heel. Quickest reunion of the lot.”", "ru": "Эйк выстроил в ряд обувь с ледовой дороги. «Слушайте. Одна жена узнала мужа по скрипу левой пятки. Быстрее всех нашлись»."}
+        },
+        {
+          "id": "south",
+          "look": "away",
+          "when": ["end_south"],
+          "weather": {
+            "rain": {"en": "I can pick the chain out through the rain. I wish I couldn’t.", "ru": "Сквозь дождь всё равно различаю стук цепи. Хоть бы раз не разобрать."},
+            "thunder": {"en": "For the length of a thunderclap I can pretend that extra knock never came.", "ru": "Пока гремит, можно думать, что лишнего удара не было."}
+          },
+          "text": {"en": "That tapping is the north gate. The chain has come loose. It used to sound exactly like my brother coming home. There's an extra beat now.", "ru": "Этот стук со шлюза. Цепь сорвалась. Раньше она стучала точь-в-точь как брат, когда приходил домой. Теперь один удар лишний."},
+          "choices": [
+            {"say": {"en": "Stay for another beat.", "ru": "Подождать ещё один удар."}, "next": "extra"}
+          ]
+        },
+        {
+          "id": "extra",
+          "text": {"en": "He raises a finger for you to listen. This time there is no sound at all.", "ru": "Он поднимает палец, призывая вслушаться. На этот раз совсем тихо."}
+        },
+        {
+          "id": "both",
+          "look": "away",
+          "when": ["end_cross"],
+          "weather": {
+            "rain": {"en": "The deal under the stove is two dry socks for one wet boot. Rain’s good for trade.", "ru": "Под печкой за мокрый сапог дают два сухих носка. Дождь пошёл, торговля оживилась."},
+            "thunder": {"en": "In a storm the children whisper louder and louder. I know all the prices now.", "ru": "В грозу дети шепчут всё громче. Я уже все цены знаю."}
+          },
+          "text": {"en": "They put the two camps on opposite sides of the stove. I can hear the children passing things under it. They've already learnt to trade in whispers.", "ru": "Оба лагеря уложили по разные стороны печи. Слышу, как дети передают под ней вещи друг другу. Уже научились торговаться шёпотом."}
+        },
+        {
+          "id": "again",
+          "when": ["echo"],
+          "weather": {
+            "rain": {"en": "When it rains the hood gives the lesson. Two drops on the iron, the third down my neck.", "ru": "В дождь колпак за меня урок даёт. Две капли по железу, третья мне за ворот."}
+          },
+          "text": {"en": "One long dark, two quick flashes. That's how long the ice remembers. Tell Nel to use both hands. The shutter kicks like a mule.", "ru": "Долгая темнота, две быстрые вспышки. Столько лёд и помнит. Скажите Нель, чтобы держала обеими руками. Заслонка лягается, как мул."},
+          "choices": [
+            {"say": {"en": "Mark the fork.", "ru": "Отметить развилку."}, "leads": ["switch"]}
+          ]
+        },
+        {
+          "id": "beat",
+          "look": "clue",
+          "when": ["beat"],
+          "text": {"en": "You heard the third knock? That's the sound of ice letting go. Between the second and third there's time to freeze the other channel. Barely. People on foot could walk both roads if we kept the light moving.", "ru": "Слышали третий удар? Это ломается лёд. Между вторым и третьим можно успеть заморозить второй рукав. Впритык. Пока двигаем огонь, пешие пройдут по обеим дорогам."},
+          "choices": [
+            {"say": {"en": "How many can the road carry?", "ru": "Какой вес дорога выдержит?"}, "next": "weight"},
+            {"say": {"en": "Douse the northern outpost lamp.", "ru": "Погасить огонь северной заставы."}, "set": ["echo"], "leads": ["switch", "forger", "pilot"], "next": "dark"}
+          ]
+        },
+        {
+          "id": "weight",
+          "look": "player",
+          "text": {"en": "Two people abreast, or two carrying a third. A loaded cart would put a wheel through. Grai knows what's on those carts. Find him before somebody gives the order.", "ru": "Двое в ряд. Или двое с третьим на руках. У гружёной телеги сразу уйдёт колесо. Грай знает, что в тех телегах. Найдите его, пока не дали приказ."},
+          "choices": [
+            {"say": {"en": "Cut the stray light from here.", "ru": "Погасить здешний боковой свет."}, "set": ["echo"], "leads": ["switch", "forger", "pilot"], "next": "dark"}
+          ]
+        },
+        {
+          "id": "dark",
+          "look": "clue",
+          "text": {"en": "Eik drops the blackout hood. “No stray shadows from us now. Remember the order for Nel. One long dark, then two quick flashes. Leave the carts.”", "ru": "Эйк набрасывает колпак. «Отсюда лишних теней больше не будет. Запомните для Нель. Долгая темнота, потом две быстрые вспышки. Телеги бросьте»."}
+        },
+        {
+          "id": "entry",
+          "look": "player",
+          "when": [],
+          "text": {"en": "Eik turns an ear to your footsteps. “Spare me the colour. I’ve been blind since I was nine.” He taps the table with a fingernail. “Cover the listening lamp for a long breath. Flash it twice. How many knocks come back?”", "ru": "Эйк поворачивается на звук ваших шагов. «Только цвет не описывайте. Я с девяти лет слепой». Он стучит ногтем по столу. «Прикройте слуховой фонарь на долгий вдох. Мигните дважды. Сколько ударов вернётся?»"}
+        }
+      ]
+    },
+    {
+      "id": "forger",
+      "map": "outd2.odm",
+      "note": {"en": "Six brass spokes gleam in the ice on Grai’s bench. What turns on them?", "ru": "Во льду на верстаке Грая блестят шесть латунных спиц. Что на них вертится?"},
+      "name": {"en": "Grai", "ru": "Грай"},
+      "weather": {
+        "rain": {"en": "The puddle by the forge is full of gold sparks. For a moment I'm a rich man.", "ru": "Лужа у горна вся в золотых искрах. На миг можно принять себя за богача."},
+        "thunder": {"en": "After thunder my hammer sounds almost embarrassingly polite.", "ru": "После грома мой молот звучит до смешного вежливо."},
+        "fog": {"en": "I like it when the street can't see the forge fire. I get to work for the pleasure of it.", "ru": "Люблю, когда с улицы не видать огня в мастерской. Можно работать в своё удовольствие."},
+        "dawn": {"en": "Iron and copper look alike in the first light. I weigh them in my palm.", "ru": "Утром железо и медь на вид одного цвета. Различаю по тяжести в ладони."}
+      },
+      "female": false,
+      "effect": "south",
+      "type": "Weapon Shop",
+      "clue": {
+        "name": {
+          "en": "Wheel in the ice",
+          "ru": "Колесо во льду"
+        },
+        "prop": "ice",
+        "appearance": [
+          {"when": ["end_cross"], "phase": "end_cross"},
+          {"when": ["end_north"], "phase": "end_north"},
+          {"when": ["end_south"], "phase": "end_south"},
+          {"when": ["catch"], "phase": "catch"}
+        ],
+        "nodes": [
+          {
+            "id": "north",
+            "when": [
+              "end_north"
+            ],
+            "text": {
+              "en": "The rim has gone white. Six loops of frost have formed around the wheel, one at the end of each spoke.",
+              "ru": "Обод побелел. Вокруг колеса намерзли шесть петель из инея, по одной на каждую спицу."
+            }
+          },
+          {
+            "id": "south",
+            "when": [
+              "end_south"
+            ],
+            "text": {
+              "en": "Water from the thaw has washed a little medicine label clean. The ink is gone.",
+              "ru": "Талая вода отмыла крохотную больничную бирку. От чернил ничего не осталось."
+            }
+          },
+          {
+            "id": "cross",
+            "when": [
+              "end_cross"
+            ],
+            "text": {
+              "en": "Six little green strokes below the wheel. Grai has scratched a pair of initials by each one. A name for every patient carried to safety.",
+              "ru": "Под колесом шесть зелёных чёрточек. Возле каждой Грай нацарапал по две буквы. Инициалы тех, кого донесли."
+            }
+          },
+          {
+            "id": "got",
+            "when": [
+              "catch"
+            ],
+            "text": {
+              "en": "Six narrow beds appear in the reflection. The key turns the latch of a covered cart. Ask Grai who is travelling inside.",
+              "ru": "В отражении шесть узких коек. Ключ открывает засов крытой телеги. Спросите Грая, кого везут внутри."
+            }
+          },
+          {
+            "id": "keys",
+            "when": [],
+            "text": {
+              "en": "A key shaped like a six-spoked wheel sits in clear ice. A much larger wheel turns in its shadow, very slowly.",
+              "ru": "В прозрачном льду ключ в виде колёсика с шестью спицами. В его тени медленно поворачивается другое колесо, куда крупнее."
+            },
+            "choices": [
+              {
+                "say": {
+                  "en": "Turn the key inside its shadow.",
+                  "ru": "Повернуть ключ в его тени."
+                },
+                "set": [
+                  "catch",
+                  "border"
+                ],
+                "next": "catch"
+              },
+              {
+                "say": {
+                  "en": "Warm the ice with your palm.",
+                  "ru": "Согреть лёд ладонью."
+                },
+                "next": "wheel"
+              }
+            ]
+          },
+          {
+            "id": "wheel",
+            "text": {
+              "en": "The warmth only sharpens the image. A cart wheel. Behind it a row of faces, each looking straight up.",
+              "ru": "От тепла изображение делается резче. Колесо телеги. За ним ряд лиц. Все смотрят прямо вверх."
+            },
+            "choices": [
+              {
+                "say": {
+                  "en": "Turn the key in place.",
+                  "ru": "Повернуть ключ на месте."
+                },
+                "set": [
+                  "catch",
+                  "border"
+                ],
+                "next": "catch"
+              }
+            ]
+          },
+          {
+            "id": "catch",
+            "look": "clue",
+            "text": {
+              "en": "The shadow of a latch swings up. Six beds in a cart. A woman turns her head and looks straight at you. A green glass heron hangs above her. Show Grai.",
+              "ru": "Тень засова поднимается. В телеге шесть коек. Женщина поворачивает голову и глядит прямо на вас. Над ней зелёная стеклянная цапля. Покажите Граю."
+            }
+          }
+        ]
+      },
+      "nodes": [
+        {
+          "id": "prison",
+          "look": "away",
+          "when": ["end_cross", "exposed"],
+          "weather": {
+            "dawn": {"en": "Dawn shows up six marks under the wheel. A seventh on the floor. That’s my chain.", "ru": "На заре под колесом видно шесть чёрточек. Седьмая на полу. Это я цепью."},
+            "rain": {"en": "A little rain and my chain’s rusty. They’ve ordered a new one. From me.", "ru": "Чуть дождь, а на цепи уже ржавчина. Заказали новую. У меня."},
+            "thunder": {"en": "Thunder lets me move my foot without waking the old man.", "ru": "Под гром могу переставить ногу. Старик хоть поспит."}
+          },
+          "text": {"en": "Grai works with a chain on one ankle. An old man on a stretcher feeds him pieces of apple while he shapes a new key.", "ru": "Грай работает с цепью на щиколотке. Старик на носилках кормит его яблоком по дольке, пока он вытачивает новый ключ."},
+          "choices": [
+            {"say": {"en": "Was that your father?", "ru": "Это ваш отец?"}, "next": "old"}
+          ]
+        },
+        {
+          "id": "old",
+          "text": {"en": "Never met him. He says I owe him six months of visiting. I asked how he came by that number. He said it was how long he had.", "ru": "Впервые вижу. Говорит, теперь я должен навещать его полгода. Спросил, откуда такой срок. Говорит, столько ему осталось."}
+        },
+        {
+          "id": "spared",
+          "look": "player",
+          "when": ["end_cross"],
+          "weather": {
+            "dawn": {"en": "At dawn Mum made out her initials under the wheel. Now she’s teaching me to write them neatly.", "ru": "На заре мама прочла под колесом свои буквы. Теперь учит меня писать их красиво."},
+            "rain": {"en": "I can smell rain half a day off now. Ivna does good work.", "ru": "Теперь за полдня дождь чую. Хорошо Ивна мне нос вправила."},
+            "thunder": {"en": "In a storm Mum still makes me count to six. I’ve got a name for every number now.", "ru": "В грозу мама по старой памяти велит считать до шести. У каждой цифры теперь есть имя."}
+          },
+          "text": {"en": "You kept my name out of it. So I had to tell Ivna myself. She broke my nose. Set it, too. I start back at the bench tomorrow.", "ru": "Вы не назвали моего имени. Пришлось самому сказать Ивне. Она мне нос сломала. Сама же вправила. Завтра опять за верстак."}
+        },
+        {
+          "id": "lost",
+          "look": "away",
+          "when": ["end_north"],
+          "weather": {
+            "rain": {"en": "I go out in the rain and wave across the water. I wonder if Mum’s hands are free yet.", "ru": "Выхожу под дождь, машу через воду. Интересно, маме там уже развязали руки?"},
+            "thunder": {"en": "Mum used to cover my ears in a storm. She never had a hand free for her own.", "ru": "В грозу мама мне уши ладонями закрывала. На свои у неё рук не хватало."}
+          },
+          "text": {"en": "The six patients made it. I saw them take my mother off the last cart. I stood where I knew she'd look. The last thing I saw was her trying to wave with both arms strapped down.", "ru": "Все шестеро добрались. Видел, как с последней телеги сняли маму. Встал там, где она всегда меня ищет. Напоследок видел, как она старалась помахать. Обе руки к носилкам привязаны."}
+        },
+        {
+          "id": "won",
+          "look": "clue",
+          "when": ["end_south"],
+          "weather": {
+            "rain": {"en": "I keep tracing Mum’s name on the blank tag with a drop of rain.", "ru": "Вожу дождевой каплей по чистой бирке. Мамино имя вывожу."},
+            "thunder": {"en": "When it thundered Mum would tap a spoon against my teeth till I laughed.", "ru": "В грозу мама стучала мне ложкой по зубам, пока я не засмеюсь."}
+          },
+          "text": {"en": "Grai takes a little brass key off his tongue. “Sorry. I was trying to remember the taste of the spoon my mother used to feed me with.”", "ru": "Грай осторожно снимает с языка маленький латунный ключ. «Простите. Пытался вспомнить вкус ложки, с которой меня кормила мама»."}
+        },
+        {
+          "id": "ready",
+          "when": ["forger"],
+          "text": {"en": "Straps through the rings. Two bearers for each bed. Six beds. I counted the loops three times. Please don’t make me count them again.", "ru": "Ремни сквозь кольца. По двое носильщиков на койку. Шесть коек. Я петли трижды пересчитал. Пожалуйста, не просите опять."},
+          "choices": [
+            {"say": {"en": "Find Nel at the fork.", "ru": "Найти Нель на развилке."}, "leads": ["switch"]}
+          ]
+        },
+        {
+          "id": "secret",
+          "look": "player",
+          "when": ["catch"],
+          "text": {"en": "The lock keepers paid me to aim both lights north. Ivna paid me to keep one true. I took both fees. You thought that key was for the gate? It opens the hospital cart. My mother's strapped down in there with five others.", "ru": "Шлюзовые заплатили мне, чтобы оба огня вели на север. Ивна — чтобы один вёл на юг. Я взял деньги с обеих сторон. Думаете, ключ от ворот? От лазаретной телеги. В ней моя мать. И ещё пятеро. Все привязаны."},
+          "choices": [
+            {"say": {"en": "Take the beds off the cart.", "ru": "Снять койки с телеги."}, "next": "bed"},
+            {"say": {"en": "You would drown the south?", "ru": "Вы готовы утопить южан?"}, "next": "guilt"}
+          ]
+        },
+        {
+          "id": "guilt",
+          "look": "away",
+          "text": {"en": "I told myself everyone on this side could walk. I'm on this side. Last night I woke up holding my boots to my chest.", "ru": "Я говорил себе, на этом берегу все на ногах. Я ведь тоже на этом. Прошлой ночью проснулся, а сам сапоги к груди прижимаю."},
+          "choices": [
+            {"say": {"en": "What holds the beds in place?", "ru": "На чём держатся койки?"}, "next": "bed"}
+          ]
+        },
+        {
+          "id": "bed",
+          "text": {"en": "Rings. One at each corner. A belt through each pair and you could carry them. I've enough leather if I cut the lamp harness down. It'll put out the southern lights. What will you tell Ivna?", "ru": "Кольца по углам. Пропустить по ремню с каждой стороны и можно нести. Хватит кожи, если срезать крепёж фонаря. Погаснут все южные огни. Что скажете Ивне?"},
+          "choices": [
+            {"say": {"en": "Name him. Cut the straps.", "ru": "Назвать Грая. Срезать ремни."}, "set": ["forger", "exposed"], "leads": ["switch", "echo", "pilot"], "next": "out"},
+            {"say": {"en": "Let him tell her. Cut them.", "ru": "Пусть скажет сам. Срезать ремни."}, "set": ["forger", "spared"], "leads": ["switch", "echo", "pilot"], "next": "own"}
+          ]
+        },
+        {
+          "id": "out",
+          "look": "away",
+          "text": {"en": "He signs his name on the cut harness. The lights die. “Good. Now I can stop thinking of a better lie. Tell Nel we can carry all six if someone knows how to work the light.”", "ru": "Он выводит имя на срезанном крепеже. Огни гаснут. «Хорошо. Можно больше не придумывать, как соврать получше. Передайте Нель, мы вынесем шестерых, если кто умеет управляться со светом»."}
+        },
+        {
+          "id": "own",
+          "look": "player",
+          "text": {"en": "Grai puts a green shard in his pocket for Ivna. The lights die. “Tell Nel we'll carry the six. Find Eik. If anyone can get us all across he can.”", "ru": "Грай прячет в карман зелёный осколок для Ивны. Огни гаснут. «Скажите Нель, мы понесём шестерых. Найдите Эйка. Он, может, и знает, как переправить всех»."}
+        },
+        {
+          "id": "tool",
+          "look": "away",
+          "when": [],
+          "text": {"en": "“I make hinges. Ask somebody else about lamps.” Six brass spokes gleam in the ice on his bench. When he sees you looking, Grai puts both hands behind his back.", "ru": "«Я делаю петли. Про фонари к другому». Во льду на верстаке блестят шесть латунных спиц. Перехватив ваш взгляд, Грай прячет руки за спину."},
+          "choices": [
+            {"say": {"en": "What’s in the ice?", "ru": "Что во льду?"}, "next": "clue"}
+          ]
+        },
+        {
+          "id": "clue",
+          "text": {"en": "That little wheel is a key. Try turning it right there in the ice. You’ll see what it opens. Then hear me out.", "ru": "Это колёсико и есть ключ. Попробуйте повернуть прямо во льду. Увидите, от чего он. Потом дайте мне объяснить."}
+        }
+      ]
+    },
+    {
+      "id": "switch",
+      "map": "outc2.odm",
+      "note": {"en": "Nel tends the only beacon at the fork. Ask her before setting the beam.", "ru": "У развилки один маяк. Сначала поговорим с Нель, потом возьмёмся за рычаг."},
+      "name": {"en": "Nel", "ru": "Нель"},
+      "weather": {
+        "fog": {"en": "In fog I rest my wrist on the brass. The river taps back from underneath.", "ru": "В туман кладу запястье на латунь. С той стороны в него стучит река."},
+        "nightsky": {"en": "They call that star a third beacon at the fork. No wages and nobody to spell it.", "ru": "Вон ту звезду на развилке считают третьим маяком. И ведь ни смен, ни жалованья."},
+        "dawn": {"en": "Dawn starts at the bottom of this window. The oars turn pink first.", "ru": "Заря с этого окна начинается в самом низу. Сначала розовеют вёсла."},
+        "eclipse": {"en": "Two dark circles on the glass. One in the sky, the other left by my cup.", "ru": "На стекле темнеют два круга. Один на небе, другой у меня от чашки."}
+      },
+      "female": true,
+      "effect": "north",
+      "clue": {
+        "name": {
+          "en": "Fork beacon",
+          "ru": "Маяк на развилке"
+        },
+        "prop": "lantern",
+        "appearance": [
+          {"when": ["end_cross"], "phase": "end_cross"},
+          {"when": ["end_north"], "phase": "end_north"},
+          {"when": ["end_south"], "phase": "end_south"},
+          {"when": ["joined", "echo", "forger"], "phase": "split"},
+          {"when": ["joined"], "phase": "joined"}
+        ],
+        "nodes": [
+          {
+            "id": "after_n",
+            "when": [
+              "end_north"
+            ],
+            "text": {
+              "en": "The shutter has fused to its northern stop. On the brass are six small circles of red wax from the seals of the medicine cart.",
+              "ru": "Заслонка припаялась к северному упору. На латуни шесть красных кружочков от восковых печатей лазаретной телеги."
+            }
+          },
+          {
+            "id": "after_s",
+            "when": [
+              "end_south"
+            ],
+            "text": {
+              "en": "The shutter is frozen fast at the southern stop. The cloth by the handle still smells faintly of smoke from the glass furnaces.",
+              "ru": "Заслонка намертво примёрзла к южному упору. Лоскут у ручки до сих пор пахнет дымом стекольных печей."
+            }
+          },
+          {
+            "id": "after_b",
+            "when": [
+              "end_cross"
+            ],
+            "text": {
+              "en": "The handle has broken off flush with the brass. Two black fingerprints on the glass mark the last pair of flashes.",
+              "ru": "Ручка отломилась вровень с латунью. Два чёрных отпечатка пальцев на стекле отмечают последнюю пару вспышек."
+            }
+          },
+          {
+            "id": "bridge",
+            "when": [
+              "joined",
+              "echo",
+              "forger"
+            ],
+            "text": {
+              "en": "Two open channels. A shadow at your fingertips. You can hold one road for the carts or swing the shutter between banks. In every doorway a family watches for the signal.",
+              "ru": "Два открытых рукава. Тень на кончиках пальцев. Можно держать дорогу для телег или качать заслонку между берегами. В каждом дверном проёме ждут сигнала."
+            },
+            "choices": [
+              {
+                "say": {
+                  "en": "Test the swing of the shutter.",
+                  "ru": "Проверить ход заслонки."
+                },
+                "next": "test"
+              },
+              {
+                "say": {
+                  "en": "Aim north.",
+                  "ru": "Навести на север."
+                },
+                "next": "north"
+              },
+              {
+                "say": {
+                  "en": "Aim south.",
+                  "ru": "Навести на юг."
+                },
+                "next": "south"
+              }
+            ]
+          },
+          {
+            "id": "decision",
+            "when": [
+              "joined"
+            ],
+            "text": {
+              "en": "One channel can take all the carts. A northern light will leave the south behind. A southern light will strand the north. The middle of the shutter is still warm.",
+              "ru": "Один рукав выдержит все телеги. Северный огонь оставит за водой южан. Южный отрежет северян. Середина заслонки ещё тёплая."
+            },
+            "choices": [
+              {
+                "say": {
+                  "en": "Aim north.",
+                  "ru": "Навести на север."
+                },
+                "next": "north"
+              },
+              {
+                "say": {
+                  "en": "Aim south.",
+                  "ru": "Навести на юг."
+                },
+                "next": "south"
+              },
+              {
+                "say": {
+                  "en": "Look for a third bearing.",
+                  "ru": "Поискать третий путь."
+                },
+                "leads": [
+                  "echo",
+                  "forger"
+                ],
+                "next": "third"
+              }
+            ]
+          },
+          {
+            "id": "third",
+            "text": {
+              "en": "The handle swings freely through the middle. There's time to find Eik and Grai before you fix the beam. One understands the rhythm, the other can clear the carts.",
+              "ru": "Ручка свободно проходит через середину. Прежде чем зафиксировать луч, можно найти Эйка и Грая. Один знает ритм, второй поможет разгрузить телеги."
+            }
+          },
+          {
+            "id": "north",
+            "text": {
+              "en": "North. The six patients will reach shelter with the lock families and their winter stores. The glassworkers and Runa's people will be cut off. Once the latch drops it cannot be raised.",
+              "ru": "Север. Шестеро больных доберутся до жилья со шлюзовыми и зимними запасами. Стекольщики и люди Руны останутся отрезаны. Если сейчас опустить щеколду, поднять уже нельзя."
+            },
+            "choices": [
+              {
+                "say": {
+                  "en": "Lock north. Leave the south.",
+                  "ru": "Спасти север. Оставить юг."
+                },
+                "set": [
+                  "end_north"
+                ],
+                "next": "save_n"
+              },
+              {
+                "say": {
+                  "en": "Take your hand off the latch.",
+                  "ru": "Убрать руку со щеколды."
+                }
+              }
+            ]
+          },
+          {
+            "id": "south",
+            "text": {
+              "en": "South. The glassworkers and their winter coal will reach shelter. The lock families and the six patients will be cut off. Once the latch drops it cannot be raised.",
+              "ru": "Юг. Стекольщики успеют добраться до жилья с зимним углём. Семьи шлюзовых и шестеро больных останутся отрезаны. Если сейчас опустить щеколду, поднять уже нельзя."
+            },
+            "choices": [
+              {
+                "say": {
+                  "en": "Lock south. Leave the north.",
+                  "ru": "Спасти юг. Оставить север."
+                },
+                "set": [
+                  "end_south"
+                ],
+                "next": "save_s"
+              },
+              {
+                "say": {
+                  "en": "Take your hand off the latch.",
+                  "ru": "Убрать руку со щеколды."
+                }
+              }
+            ]
+          },
+          {
+            "id": "save_n",
+            "look": "clue",
+            "text": {
+              "en": "The shadow hardens northward. A cart wheel catches in a crack. Three men lift it free. The hospital cart passes the door. Across the water, the last southern roofs slip out of sight.",
+              "ru": "Тень твердеет к северу. Колесо телеги застревает в трещине. Трое мужчин поднимают его на руках. Мимо двери катится лазаретная телега. За водой скрываются из виду последние крыши южного острова."
+            }
+          },
+          {
+            "id": "save_s",
+            "look": "away",
+            "text": {
+              "en": "A pale road runs south. The coal carts go first so the children can follow in the ruts. The last child turns and waves to the figures on the north island until they fade from view.",
+              "ru": "На юг уходит бледная дорога. Угольные телеги пустили первыми, чтобы дети шли по колее. Последний ребёнок оборачивается и машет людям на северном острове, пока их ещё видно."
+            }
+          },
+          {
+            "id": "test",
+            "text": {
+              "en": "There’s one breath of play in the handle. Two small dents, close together, in the brass. You feel the ice answer the pressure of your thumb.",
+              "ru": "У ручки люфт на один вдох. На латуни две вмятины рядом. Вы чувствуете, как лёд отвечает на нажим пальца."
+            },
+            "choices": [
+              {
+                "say": {
+                  "en": "Flash twice, then hold it shut.",
+                  "ru": "Мигнуть дважды, потом закрыть."
+                },
+                "next": "miss"
+              },
+              {
+                "say": {
+                  "en": "Hold it shut. Flash twice.",
+                  "ru": "Сперва закрыть. Мигнуть дважды."
+                },
+                "next": "rhythm"
+              }
+            ]
+          },
+          {
+            "id": "miss",
+            "text": {
+              "en": "A long rattle. No return knock. The road breaks up at the bank and the waiting teams draw back. You can try again while the lever is loose.",
+              "ru": "Долгое дребезжание. Ответного стука нет. У берега дорога пошла трещинами, команды отступили. Пока рычаг свободен, можно попробовать ещё раз."
+            },
+            "choices": [
+              {
+                "say": {
+                  "en": "Start with one long blackout.",
+                  "ru": "Начать с долгой темноты."
+                },
+                "next": "rhythm"
+              },
+              {
+                "say": {
+                  "en": "Let go for now.",
+                  "ru": "Отпустить рычаг."
+                }
+              }
+            ]
+          },
+          {
+            "id": "rhythm",
+            "text": {
+              "en": "One long dark. Two flashes. A third knock answers. Both roads hold. The carts must stay, along with the winter coal and all the grain. You have to keep the light moving until everyone is home.",
+              "ru": "Долгая темнота. Две вспышки. В ответ третий удар. Обе дороги держат. Телеги придётся бросить. Весь зимний уголь и зерно тоже. Нужно двигать огонь, пока все не дойдут."
+            },
+            "choices": [
+              {
+                "say": {
+                  "en": "Walk both camps out. Lose stores.",
+                  "ru": "Вывести всех. Оставить запасы."
+                },
+                "set": [
+                  "end_cross"
+                ],
+                "next": "save_b"
+              },
+              {
+                "say": {
+                  "en": "Wait. Let the test ice break.",
+                  "ru": "Подождать. Дать льду треснуть."
+                }
+              }
+            ]
+          },
+          {
+            "id": "save_b",
+            "look": "player",
+            "text": {
+              "en": "On the sixth litter, a woman counts the flashes aloud. When your hands cramp, Nel puts hers over yours. The handle snaps as the woman's feet clear the river. Someone inside starts splitting wood.",
+              "ru": "На шестых носилках женщина вслух считает вспышки. Когда руки сводит, Нель накрывает их своими. Рычаг ломается, едва ноги женщины минуют воду. В доме уже колют дрова."
+            }
+          },
+          {
+            "id": "still",
+            "when": [],
+            "text": {
+              "en": "The shutter is held by a brass lock. Nel is watching you from the window. Speak to her here before using the beacon.",
+              "ru": "Заслонку держит латунный замок. Нель смотрит на вас от окна. Прежде чем трогать маяк, поговорите с ней здесь."
+            }
+          }
+        ]
+      },
+      "nodes": [
+        {
+          "id": "north",
+          "look": "away",
+          "when": ["end_north"],
+          "weather": {
+            "rain": {"en": "Rain blurs the mirror signal. I know the four words by the length of the gaps now.", "ru": "За дождём плохо видно зеркальце. Я уже по паузам узнаю все четыре слова."},
+            "thunder": {"en": "After a flash I wait to see if thunder follows. It takes longer to answer now.", "ru": "После вспышки жду, не грянет ли гром. Долго теперь у меня уходит на ответ."}
+          },
+          "text": {"en": "The last cart made it just before the edge moved on. Someone on the other bank is catching our beam in a mirror to send a message. The same four words over and over.", "ru": "Последняя телега успела за миг до того, как кромка ушла дальше. С другого берега кто-то подаёт сигнал, ловит зеркальцем наш луч. Четыре слова по кругу."},
+          "choices": [
+            {"say": {"en": "Read it aloud.", "ru": "Прочитать вслух."}, "next": "read"},
+            {"say": {"en": "Take her place for a while.", "ru": "Сменить Нель у окна."}, "next": "turn"}
+          ]
+        },
+        {
+          "id": "read",
+          "text": {"en": "WE CAN SEE YOU. Nel has copied it out until both sides of the paper are full.", "ru": "«МЫ ВСЁ ВИДИМ ОТСЮДА». Нель записывала, пока на бумаге не кончилось место с обеих сторон."}
+        },
+        {
+          "id": "turn",
+          "text": {"en": "Once you are in the chair you understand why she would not get up. Someone on the far bank is copying every movement she makes.", "ru": "Сев на стул, вы понимаете, почему она не хотела вставать. Кто-то на том берегу повторяет каждое её движение."}
+        },
+        {
+          "id": "south",
+          "look": "away",
+          "when": ["end_south"],
+          "weather": {
+            "rain": {"en": "I tipped the rain out of the little shoe. A lump of coal fell out too.", "ru": "Вытряхнула из башмака дождевую воду. Выпал ещё уголёк."},
+            "thunder": {"en": "In a storm I hold the little shoe to my chest. Such a small thing to stand in for a child.", "ru": "В грозу башмачок к груди прижимаю. До чего мало места он занимает без ребёнка."}
+          },
+          "text": {"en": "Nel holds a small shoe between her palms. “They tied the patients down so they wouldn't fall on the way out. I wonder if anyone stayed to untie them.”", "ru": "Нель держит в ладонях маленький башмак. «Больных привязали, чтоб по дороге не выпали. Интересно, там хоть кто-нибудь остался их отвязать?»"},
+          "choices": [
+            {"say": {"en": "Send one last signal.", "ru": "Передать последний сигнал."}, "next": "last"}
+          ]
+        },
+        {
+          "id": "last",
+          "text": {"en": "You flash the order to cut the straps. Once, twice. A little spark answers. It takes a long time for Nel to put the shoe down.", "ru": "Вы мигаете приказ срезать ремни. Раз, другой. В ответ маленькая искра. Нель долго не выпускает башмак из рук."}
+        },
+        {
+          "id": "both",
+          "look": "player",
+          "when": ["end_cross"],
+          "weather": {
+            "fog": {"en": "When the fog rolls in I still reach for the handle. My fingers close on air. I smile every time.", "ru": "Как сядет туман, тянусь к ручке. Хватаю воздух. И каждый раз улыбаюсь."},
+            "rain": {"en": "I wipe the rain off the glass with one finger. There are two marks I want to keep.", "ru": "В дождь протираю стекло одним пальцем. Два следа хочу оставить."},
+            "thunder": {"en": "Thunder managed to interrupt Ors. Ivna talked right through it.", "ru": "Грому удалось перебить Орса. Ивну не удалось."}
+          },
+          "text": {"en": "We saved everyone. You'd think that would be a quiet thing. That's Ors shouting about his lock wheels and Ivna about her coal. Listen a moment longer.", "ru": "Вывели всех. Я думала, после этого будет тихо. Это Орс кричит про шлюзовые колёса, а Ивна про уголь. Послушайте ещё немного."},
+          "choices": [
+            {"say": {"en": "Listen.", "ru": "Прислушаться."}, "next": "sound"}
+          ]
+        },
+        {
+          "id": "sound",
+          "text": {"en": "Under the argument, two people are teaching a child to count. One voice starts each number and the other finishes it. For the first time the child gets as far as six.", "ru": "Под крики двое учат ребёнка считать. Один голос начинает каждое число, второй заканчивает. В первый раз малыш добирается до шести."}
+        },
+        {
+          "id": "ready",
+          "look": "clue",
+          "when": ["joined", "echo", "forger"],
+          "text": {"en": "Both side lights are out. Six litters are ready. You can keep a single road solid for the carts or try walking everyone across without them. Use the fork beacon. One long dark, two quick flashes.", "ru": "Боковые огни погасли. Шесть носилок готовы. Можно держать одну дорогу для телег или провести всех пешком. Решайте у маяка на развилке. Долгая темнота, две короткие вспышки."}
+        },
+        {
+          "id": "joined",
+          "look": "player",
+          "when": ["joined"],
+          "text": {"en": "The beacon is yours. You can clear one island with the carts now. If you want another way, Eik can time the ice, and Grai knows who can't walk. I'll keep the shutter still till you return.", "ru": "Маяк ваш. Сейчас можете вывести один остров с телегами. Хотите другой путь, Эйк знает меру льда, а Грай знает, кто не может идти. Подержу заслонку, пока не вернётесь."},
+          "choices": [
+            {"say": {"en": "Mark Eik and Grai.", "ru": "Отметить Эйка и Грая."}, "leads": ["echo", "forger"]}
+          ]
+        },
+        {
+          "id": "orders",
+          "look": "player",
+          "when": ["pilot", "lock", "kiln"],
+          "text": {"en": "Ors sent his key. Ivna sent her lamp. The last time those two agreed on anything was my wedding. They were the witnesses. They both said I should run.", "ru": "Орс передал ключ. Ивна дала фонарь. Последний раз они соглашались друг с другом на моей свадьбе. Были свидетелями. Оба сказали, что мне надо бежать."},
+          "choices": [
+            {"say": {"en": "Did you?", "ru": "Побежали?"}, "next": "run"},
+            {"say": {"en": "Fit both parts to the beacon.", "ru": "Собрать маяк."}, "set": ["joined"], "leads": ["echo", "forger"], "next": "fit"}
+          ]
+        },
+        {
+          "id": "run",
+          "look": "away",
+          "text": {"en": "Yes. All the way up here. Been at this window ever since. You can see the whole valley. It's a terrible place for making up your mind.", "ru": "Да. До самого верха. С тех пор у этого окна стою. Отсюда видна вся долина. Ужасное место, чтобы что-нибудь решать."},
+          "choices": [
+            {"say": {"en": "Fit the lamp. Turn the key.", "ru": "Вставить фонарь. Повернуть ключ."}, "set": ["joined"], "leads": ["echo", "forger"], "next": "fit"}
+          ]
+        },
+        {
+          "id": "fit",
+          "look": "clue",
+          "text": {"en": "The shutter springs loose. “Try the beacon here in the room. The shadow will hold for one camp with carts. To give both a chance, make sure you've heard from Eik and Grai before you lock the beam.”", "ru": "Заслонка отскакивает. «Попробуйте маяк здесь, в комнате. По тени пройдёт один лагерь с телегами. Если хотите дать шанс обоим, сперва убедитесь, что расспросили и Эйка, и Грая»."}
+        },
+        {
+          "id": "strangers",
+          "look": "clue",
+          "when": [],
+          "text": {"en": "Don't touch that lever. Each of those dots out there is a family. Get Runa's bearing, the key from Ors in the north, and Ivna's lamp in the south. Till all three agree the shutter stays shut.", "ru": "Не трогайте рычаг. Каждая точка там внизу — чья-то семья. Нужны расчёт Руны, ключ Орса с севера и фонарь Ивны с юга. Пока все трое не согласны, заслонка закрыта."},
+          "choices": [
+            {"say": {"en": "Mark the three outposts.", "ru": "Отметить три заставы."}, "leads": ["pilot", "lock", "kiln"]}
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -25,6 +25,7 @@
 #include "draw_series.h"
 #include "shader_program.h"
 #include "views.h"
+#include "world_pass.h"
 
 namespace mm6r::render {
 
@@ -45,6 +46,7 @@ struct Scene {
     bgfx::ProgramHandle copy = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle sampler = BGFX_INVALID_HANDLE;
     bgfx::VertexLayout layout;
+    std::unique_ptr<WorldPass> effects;
 };
 
 Scene& scene() {
@@ -245,6 +247,27 @@ bgfx::TextureHandle sceneTexture() {
     return bgfx::isValid(scene().frame) ? scene().colour : bgfx::TextureHandle{bgfx::kInvalidHandle};
 }
 
+bgfx::TextureHandle surfaceDetail() {
+    return scene().effects ? scene().effects->detail() : bgfx::TextureHandle{bgfx::kInvalidHandle};
+}
+
+bool Renderer::enhanceWorld(const Camera& camera, bool outdoors) {
+    auto& s = scene();
+    if (!bgfx::isValid(s.frame)) {
+        return false;
+    }
+    if (!s.effects) {
+        s.effects = std::make_unique<WorldPass>();
+    }
+    return s.effects->begin(s.size, s.frame, camera, outdoors);
+}
+
+void Renderer::lightAir(const IndoorLighting& lighting) {
+    if (const auto& effects = scene().effects) {
+        effects->light(lighting);
+    }
+}
+
 bool sceneFromBottom() {
     return bgfx::getCaps()->originBottomLeft;
 }
@@ -342,6 +365,11 @@ Result<std::unique_ptr<Renderer>> Renderer::prepared(IVec2 size) {
 }
 
 Renderer::~Renderer() {
+    // A map load can queue buffer uploads after the last draw. Submit
+    // them while Metal can still finish its blit encoder. Once shutdown
+    // starts bgfx processes the queue without the normal frame submission.
+    if (bgfx::getRendererType() == bgfx::RendererType::Metal)
+        bgfx::frame();
     auto& s = scene();
     if (bgfx::isValid(s.frame)) {
         bgfx::destroy(s.frame);
@@ -352,8 +380,9 @@ Renderer::~Renderer() {
     if (auto& capture = sceneCapture(); bgfx::isValid(capture.copy)) {
         bgfx::destroy(capture.copy);
     }
-    sceneCapture() = SceneCapture{};
+    // A pending readTexture still holds the address of capture.bytes.
     bgfx::shutdown();
+    sceneCapture() = SceneCapture{};
 }
 
 void Renderer::setGameRect(IVec2 origin, IVec2 size) {
@@ -368,8 +397,10 @@ void Renderer::resize(IVec2 pixelSize) {
     if (pixelSize == m_size) {
         return;
     }
+#if !defined(__APPLE__) // On macOS the app reports both window points and scene pixels.
     core::logger("render")->info("window resized: {}x{} to {}x{}", m_size.x, m_size.y, pixelSize.x,
                                  pixelSize.y);
+#endif
     m_size = pixelSize;
     m_gameOrigin = IVec2(0);
     m_gameSize = pixelSize;
@@ -397,8 +428,12 @@ void Renderer::beginFrame(u32 rgba) const {
     for (std::size_t n = 0; n < bars.size(); ++n) {
         const auto view = static_cast<bgfx::ViewId>(kFirstBarView + n);
         const auto& [x, y, w, h] = bars.at(n);
-        bgfx::setViewRect(view, static_cast<u16>(x), static_cast<u16>(y), static_cast<u16>(std::max(0, w)),
-                          static_cast<u16>(std::max(0, h)));
+        // bgfx rounds an empty view up to one pixel, clearing the first row or column.
+        if (w <= 0 || h <= 0) {
+            continue;
+        }
+        bgfx::setViewRect(view, static_cast<u16>(x), static_cast<u16>(y), static_cast<u16>(w),
+                          static_cast<u16>(h));
         bgfx::setViewClear(view, BGFX_CLEAR_COLOR, 0x000000FF, 1.0f, 0);
         bgfx::touch(view);
     }
@@ -434,6 +469,9 @@ std::optional<core::Image> Renderer::takeScene() {
 void Renderer::endFrame() {
     auto& capture = sceneCapture();
     const auto& s = scene();
+    if (s.effects) {
+        s.effects->finish();
+    }
     constexpr u64 kReadable = BGFX_CAPS_TEXTURE_BLIT | BGFX_CAPS_TEXTURE_READ_BACK;
     if (std::exchange(capture.asked, false) && !capture.reading && bgfx::isValid(s.colour) &&
         (bgfx::getCaps()->supported & kReadable) == kReadable) {

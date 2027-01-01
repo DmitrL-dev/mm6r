@@ -56,6 +56,10 @@ struct Daylight {
 // of the sky.
 [[nodiscard]] Daylight daylight(Vec3 sun, Vec3 moon, float moonLit, float cover);
 
+// Modern twilight blends the two colours into the sky near equal strength.
+// Shadows change from one body to the other while the direct light is zero.
+[[nodiscard]] Daylight modernDaylight(Vec3 sun, Vec3 moon, float moonLit, float cover);
+
 // That light in a fog of `share` (0 none .. 1 whole, rules::fogShare): the
 // fog scatters the direct light into the sky's, so that what it leaves
 // casts faint shadows.

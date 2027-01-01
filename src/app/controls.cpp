@@ -109,7 +109,7 @@ std::optional<Binding> bindingNamed(const nlohmann::json& value) {
 
 namespace {
 
-constexpr std::array<Command, 53> kCommands{{
+constexpr std::array<Command, 55> kCommands{{
     {.name = "forward", .binding = &ControlKeys::forward},
     {.name = "back", .binding = &ControlKeys::back},
     {.name = "strafeLeft", .binding = &ControlKeys::strafeLeft},
@@ -140,6 +140,8 @@ constexpr std::array<Command, 53> kCommands{{
     {.name = "inventoryPage", .binding = &ControlKeys::inventoryPage},
     {.name = "awardsPage", .binding = &ControlKeys::awardsPage},
     {.name = "questBook", .binding = &ControlKeys::questBook},
+    {.name = "localJournal", .binding = &ControlKeys::localJournal},
+    {.name = "liveWeather", .binding = &ControlKeys::liveWeather},
     {.name = "notesBook", .binding = &ControlKeys::notesBook},
     {.name = "mapBook", .binding = &ControlKeys::mapBook},
     {.name = "calendarBook", .binding = &ControlKeys::calendarBook},
