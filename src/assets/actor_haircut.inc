@@ -1,10 +1,11 @@
 // Haircuts of the anatomical head. Included by actor_face.cpp inside its
 // unnamed namespace, ahead of actor_head.inc.
 //
-// A cut has an outline on the scalp, a depth above it and a set of locks. The
-// outline is a soft density. One field tints the roots on the skin, sinks the
-// edge of the hair into it and thins the hair towards the temples, so that no
-// style can end in a rim.
+// A cut has an outline on the scalp, a depth above it and the way it is combed.
+// The outline is a soft density. One field tints the roots on the skin, sinks
+// the edge of the hair into it and thins the hair towards the temples, so that
+// no style can end in a rim. A closed sheet of hair follows the comb. Separate
+// locks with gaps between their strands lie on it in the same direction.
 
 float fraction(float x) {
     return x - std::floor(x);
@@ -71,9 +72,22 @@ struct Haircut {
     struct Depth {
         float crown, brow, side, back, rough;
     };
+    // What a lock is cut from: a full one, a few loose hairs or a tuft of beard.
+    enum class Kind : u8 { Full, Wisp, Beard };
+
+    // The hair panel of the atlas, in units of a 512 texel sheet. Combed hair
+    // with ragged ends, the same hair in the shade of the mass, then a row of
+    // cells with one lock each. V runs from the free ends down to the roots.
+    static constexpr float kPanelTop = 68, kPanelHeight = 86;
+    static constexpr float kCombed = 44, kCombedWidth = 124;
+    static constexpr float kShaded = 172, kShadedWidth = 114;
+    static constexpr float kCellStart = 290, kCellWidth = 18.5f, kCellHalf = 8.3f;
+    static constexpr u32 kFullCells = 8, kCells = 12;
+
     static constexpr int kColumns = 240, kRows = 152;
     static constexpr float kFloor = 838; // height of the first row of the density
-    static constexpr int kLockRows = 9;  // of a short lock
+    static constexpr int kLockRows = 7;  // of a short lock
+    static constexpr int kSectors = 96;  // of a sheet around the whole head
 
     const Face& face;
     const SkullMap& skull;
@@ -112,7 +126,7 @@ struct Haircut {
             break;
         case Cut::Receding:
             volume = {3, 2.4f, 2.8f, 3.4f, .5f};
-            outline.temple = .94f;
+            outline.temple = .89f;
             outline.corner += 5;
             break;
         case Cut::Shaved:
@@ -166,38 +180,57 @@ struct Haircut {
         return static_cast<float>(h >> 8) / 16777216.f;
     }
 
+    // Whether the hair is drawn away from the face all round.
+    bool combedBack() const {
+        return cut == Cut::Swept || cut == Cut::Crown || cut == Cut::Knot || cut == Cut::Braid;
+    }
+
     // ---- Outline ----
 
-    // The edge of the hair around the head, by angle from the nose. It comes
-    // down the temple close behind the brow, leaves a sideburn ahead of the
-    // ear and passes over and behind it.
+    // The edge of the hair around the head, by angle from the nose. It rounds
+    // the corner of the forehead, slants forward down the temple, leaves a
+    // sideburn ahead of the ear and passes over and behind it.
     void drawBrim() {
         const float t = outline.temple, top = outline.top, burn = outline.burn;
         const float above = ear.y + earSpan.y + 1;
         const float behind = std::atan2(42.f, ear.x - earSpan.x - 1 - SkullMap::kAxis);
-        brim = {Vec2(0, top),
-                Vec2(.30f, top + .4f),
-                Vec2(.52f, top + outline.corner),
-                Vec2(t - .12f, top - 4 + .5f * outline.corner),
-                Vec2(t - .04f, 937),
-                Vec2(t + .02f, 926),
-                Vec2(t + .07f, burn + 5),
-                Vec2(t + .12f, burn),
-                Vec2(1.08f, burn + 1),
-                Vec2(1.18f, above),
+        const float peak = 2.6f * square(chance(0, 8));
+        brim = {Vec2(0, top - peak),
+                Vec2(.24f, top + .4f),
+                Vec2(.45f, top + .85f * outline.corner),
+                Vec2(t - .19f, top - 2 + .6f * outline.corner),
+                Vec2(t - .10f, 940),
+                Vec2(t - .02f, 931),
+                Vec2(t + .045f, burn + 12),
+                Vec2(.965f, burn),
+                Vec2(1.09f, burn + .6f),
+                Vec2(1.19f, above),
                 Vec2(behind - .10f, above),
                 Vec2(behind + .07f, ear.y + 2),
                 Vec2(behind + .26f, ear.y - 20),
                 Vec2(kPi, outline.nape)};
     }
 
+    // A smooth curve through the brim. It never leaves the range of the two
+    // points on either side, and is level over the nose and at the nape.
     float hairline(float turn) const {
         const float t = std::abs(turn);
         std::size_t i = 1;
         while (i + 1 < brim.size() && brim[i].x < t)
             ++i;
+        const auto steep = [&](std::size_t k) {
+            return (brim[k].y - brim[k - 1].y) / std::max(.01f, brim[k].x - brim[k - 1].x);
+        };
+        const auto slope = [&](std::size_t k) {
+            if (k == 0 || k + 1 == brim.size())
+                return 0.f;
+            const float before = steep(k), after = steep(k + 1);
+            return before * after <= 0 ? 0.f : 2 * before * after / (before + after);
+        };
         const auto a = brim[i - 1], b = brim[i];
-        return glm::mix(a.y, b.y, ramp(a.x, std::max(b.x, a.x + .01f), t));
+        const float span = std::max(.01f, b.x - a.x), f = std::clamp((t - a.x) / span, 0.f, 1.f);
+        const float bend = (1 - f) * slope(i - 1) - f * slope(i);
+        return glm::mix(a.y, b.y, ramp(0, 1, f)) + f * (1 - f) * span * bend;
     }
 
     static float columnAngle(int i) { return ((static_cast<float>(i) + .5f) / kColumns - .5f) * 2 * kPi; }
@@ -234,10 +267,9 @@ struct Haircut {
     }
 
     // How much of the scalp is covered at a point on it, from none to all.
-    float cover(Vec3 p) const {
-        const float turn = fraction(.5f + std::atan2(p.y, p.x - SkullMap::kAxis) / (2 * kPi));
-        const float u = turn * kColumns - .5f + kColumns;
-        const float v = std::clamp(p.z - kFloor, 0.f, kRows - 1.001f);
+    float cover(float turn, float z) const {
+        const float u = fraction(.5f + turn / (2 * kPi)) * kColumns - .5f + kColumns;
+        const float v = std::clamp(z - kFloor, 0.f, kRows - 1.001f);
         const int i = static_cast<int>(u), j = static_cast<int>(v);
         const auto cell = [&](int x, int y) {
             return density[static_cast<std::size_t>(y * kColumns + x % kColumns)];
@@ -247,6 +279,7 @@ struct Haircut {
         const float high = glm::mix(cell(i, j + 1), cell(i + 1, j + 1), f);
         return glm::mix(low, high, v - static_cast<float>(j));
     }
+    float cover(Vec3 p) const { return cover(std::atan2(p.y, p.x - SkullMap::kAxis), p.z); }
 
     // ---- Depth ----
 
@@ -285,12 +318,85 @@ struct Haircut {
         return thick * std::max(.5f, above);
     }
 
-    // ---- Locks ----
+    // ---- Sheets ----
+
+    static Vec2 panel(float x, float v) { return Vec2(x, kPanelTop + kPanelHeight * v) / 512.f; }
+
+    // There and back across a part of the panel, which closes without a seam.
+    static float mirrored(float u) { return 1 - std::abs(2 * fraction(u) - 1); }
 
     // Away from the head, and level below the middle of it. Long hair hangs.
     static Vec3 outwards(Vec3 p) {
         return smoothNormal({p.x - SkullMap::kAxis, p.y, std::max(0.f, p.z - SkullMap::kCentre.z)});
     }
+
+    // Neighbouring locks catch the light together. Turn what was added last
+    // to the chosen side and lean its normals towards those of the whole mass.
+    static void evenLight(Actor& actor, std::size_t begin, float weight, float side = 1) {
+        auto& mesh = actor.surface;
+        const float scale = 1000 / actor.rig.height;
+        for (auto i = begin; i < mesh.normals.size(); ++i) {
+            const Vec3 out = side * outwards(mesh.positions[i] * scale);
+            const Vec3 n = glm::dot(mesh.normals[i], out) < 0 ? -mesh.normals[i] : mesh.normals[i];
+            mesh.normals[i] = smoothNormal(glm::mix(n, out, weight));
+        }
+    }
+
+    // Directions just below the outline, where a sheet is still in the skin.
+    std::array<Vec3, kSectors + 1> rims() const {
+        std::array<Vec3, kSectors + 1> rim{};
+        for (std::size_t k = 0; k < rim.size(); ++k) {
+            const float a = (static_cast<float>(k) / kSectors - .5f) * 2 * kPi;
+            rim[k] = direction(a, elevationAt(a, hairline(a) - 3));
+        }
+        return rim;
+    }
+
+    // The top of the hair. Wherever the scalp is bare it lies inside the head.
+    Vec3 surface(Vec3 d) const {
+        const float grown = ramp(.10f, .55f, cover(skull.point(d, 0)));
+        return skull.point(d, glm::mix(-1.8f, depth(d), grown));
+    }
+
+    // The mass under separate locks. Meridians run from the outline into a
+    // whorl. It is as dark as the roots on the skin, which hides its edge.
+    void cap(Actor& actor) const {
+        const auto rim = rims();
+        shell(actor, 20, kSectors, [&](float u, float v) {
+            const Vec3 from = rim[static_cast<std::size_t>(u * kSectors + .5f)];
+            const float turn = (u - .5f) * 2 * kPi + .5f * sign * v * v;
+            const float low = std::asin(std::clamp(from.z, -1.f, 1.f));
+            const Vec3 at = surface(direction(turn, glm::mix(low, .5f * kPi, v)));
+            const Vec2 uv = panel(kShaded + kShadedWidth * mirrored(3 * u), .1f + .8f * v);
+            return Sample{at, uv, coily ? .88f : .80f, 0, 0, ActorMaterial::Hair};
+        });
+    }
+
+    // Where hair lies on its way from the outline to the place it is drawn to:
+    // over the crown from the brow, above the ear from the temple and the short
+    // way from the nape.
+    static Vec3 drawn(Vec3 from, Vec3 knot, float t) {
+        const Vec3 above(-.05f, 1.12f * from.y, .5f + .5f * ramp(-.45f, .4f, from.z));
+        const Vec3 behind = smoothNormal(from + knot) + Vec3(0, 0, .12f);
+        const Vec3 middle = glm::mix(behind, above, ramp(-.1f, .45f, from.x));
+        return smoothNormal(square(1 - t) * from + 2 * t * (1 - t) * middle + square(t) * knot);
+    }
+
+    // Hair drawn back from the face to one place. The roots are at the rim, so
+    // no ends can hang over the forehead.
+    void sweep(Actor& actor, Vec3 knot) const {
+        const auto rim = rims();
+        const auto begin = actor.surface.normals.size();
+        shell(actor, 20, kSectors, [&](float u, float v) {
+            const Vec3 from = rim[static_cast<std::size_t>(u * kSectors + .5f)];
+            const float row = .72f - .5f * v + .28f * std::max(0.f, 1 - v / .12f);
+            const Vec2 uv = panel(kCombed + kCombedWidth * mirrored(2 * u), row);
+            return Sample{surface(drawn(from, knot, v)), uv, coily ? .84f : .75f, 0, 0, ActorMaterial::Hair};
+        });
+        evenLight(actor, begin, .3f);
+    }
+
+    // ---- Locks ----
 
     template <class Curve>
     static Vec3 tangent(Curve curve, float t) {
@@ -306,36 +412,50 @@ struct Haircut {
         return z;
     }
 
-    // A flat lock along a guide, which runs from the free end to the root.
+    // One lock along a guide, which runs from the free end to the root. The
+    // panel cuts out its strands, so the strip itself hardly has to taper.
     template <class Guide>
     void lock(Actor& actor, Guide guide, float width, u32 seed, int rows = kLockRows,
-              bool beard = false) const {
-        const float column = 62 + 428 * chance(seed, 11);
-        const float sheen = .70f + .10f * chance(seed, 12);
+              Kind kind = Kind::Full) const {
+        const float pick = chance(seed, 11), flip = chance(seed, 14) < .5f ? -1.f : 1.f;
+        const bool loose = kind == Kind::Wisp;
+        const u32 first = loose ? kFullCells : 0, last = loose ? kCells : kFullCells;
+        const u32 cell = first + static_cast<u32>(pick * static_cast<float>(last - first));
+        const float column = kCellStart + (static_cast<float>(cell) + .5f) * kCellWidth;
+        const float sheen = (coily ? .80f : .70f) + .10f * chance(seed, 12);
+        // A short tuft shows the ends alone. Its roots are out of sight.
+        const float share = kind == Kind::Beard ? .42f : 1.f;
+        const auto begin = actor.surface.normals.size();
+        float row = -1;
+        Vec3 p(0), out(0), across(0);
         shell(
             actor, rows, 2,
             [&](float u, float t) {
-                const Vec3 p = guide(t), out = outwards(p);
-                const Vec3 across = smoothNormal(glm::cross(tangent(guide, t), out));
-                const float side = 2 * u - 1;
-                const float half = width * (.40f + .60f * std::sin(kPi * (.08f + .80f * t)));
-                const Vec3 at = p + across * (side * half) - out * (.18f * half * side * side);
-                const Vec2 uv = Vec2(column + 1.2f * width * side, 68 + 86 * t) / 512.f;
-                return Sample{at, uv, sheen, 0, beard ? cheekShare(at) : 0.f, ActorMaterial::Hair};
+                if (t != row) {
+                    row = t;
+                    p = guide(t);
+                    out = outwards(p);
+                    across = smoothNormal(glm::cross(tangent(guide, t), out));
+                }
+                const float side = 2 * u - 1, half = width * (.74f + .26f * std::sin(kPi * t));
+                const Vec3 at = p + across * (side * half) - out * (.22f * half * side * side);
+                const Vec2 uv = panel(column + flip * kCellHalf * side, share * t);
+                const float jaw = kind == Kind::Beard ? cheekShare(at) : 0.f;
+                return Sample{at, uv, sheen, 0, jaw, ActorMaterial::Hair};
             },
             false);
+        evenLight(actor, begin, .5f);
     }
 
     // The shortest way over the head between two directions. The free end may
     // stand away by `flick`. The root always dips into the mass below.
-    auto over(Vec3 root, Vec3 tip, float lift, float flick, float wave, u32 seed, float arch = 0) const {
+    auto over(Vec3 root, Vec3 tip, float lift, float flick, float wave, u32 seed) const {
         const Vec3 aside = smoothNormal(glm::cross(tip, root));
         const float start = 6.3f * chance(seed, 13);
         return [=, this](float t) {
-            const float bow = std::sin(kPi * t);
             const float sway = wave * std::sin(6 * t + start) * (1 - t);
-            const Vec3 d = smoothNormal(glm::mix(tip, root, t) + aside * sway + Vec3(0, 0, arch * bow));
-            const float height = lift * (.35f + .65f * bow) + flick * square(1 - t);
+            const Vec3 d = smoothNormal(glm::mix(tip, root, t) + aside * sway);
+            const float height = lift * (.35f + .65f * std::sin(kPi * t)) + flick * square(1 - t);
             return skull.point(d, depth(d) + height - 1.5f * ramp(.82f, 1, t));
         };
     }
@@ -350,26 +470,6 @@ struct Haircut {
         return smoothNormal(Vec3(level, std::sqrt(std::max(100.f, 3000 - glm::dot(level, level)))));
     }
 
-    // The mass under the locks. Meridians run from below the outline into a
-    // whorl. Wherever the scalp is bare the surface lies inside the head.
-    void cap(Actor& actor) const {
-        constexpr int sectors = 120;
-        std::array<float, sectors + 1> rim{};
-        for (std::size_t k = 0; k < rim.size(); ++k) {
-            const float a = (static_cast<float>(k) / sectors - .5f) * 2 * kPi;
-            rim[k] = elevationAt(a, hairline(a) - 3);
-        }
-        shell(actor, 22, sectors, [&](float u, float v) {
-            const auto k = static_cast<std::size_t>(u * sectors + .5f);
-            const float turn = (u - .5f) * 2 * kPi + .5f * sign * v * v;
-            const Vec3 d = direction(turn, glm::mix(rim[k], .5f * kPi, v));
-            const float grown = ramp(.10f, .55f, cover(skull.point(d, 0)));
-            const Vec3 at = skull.point(d, glm::mix(-1.8f, depth(d), grown));
-            const Vec2 uv = Vec2(46 + 461 * u, 68 + 74 * v) / 512.f;
-            return Sample{at, uv, .77f - .05f * v, 0, 0, ActorMaterial::Hair};
-        });
-    }
-
     // How one short lock is combed.
     struct Stroke {
         Vec3 towards;
@@ -381,15 +481,17 @@ struct Haircut {
         const Vec3 stray(chance(seed, 1) - .5f, chance(seed, 2) - .5f, chance(seed, 3) - .5f);
         if (cut == Cut::Swept) {
             const Vec3 back(-1, .10f * sign, glm::mix(-.30f, .12f, high));
-            return {back, glm::mix(.55f, .80f, high), .5f + .9f * loose, .5f, 3.9f, .02f};
+            return {back + .25f * stray, glm::mix(.50f, .72f, high), .4f + .8f * loose, .4f, 3.1f, .02f};
         }
         if (cut == Cut::Tousled && coily)
-            return {forward + 3.f * stray, .15f, 1 + .9f * loose, 1.3f, 3.1f, .07f};
-        if (cut == Cut::Tousled)
-            return {forward + 1.7f * stray, .30f + .18f * loose, 1 + .9f * loose, 1.6f + loose, 4.1f, .05f};
+            return {forward + 3.f * stray, .16f, .9f + .9f * loose, 1.2f, 3.2f, .06f};
+        if (cut == Cut::Tousled) {
+            const float length = .32f + .20f * loose;
+            return {forward + 1.3f * stray, length, .9f + .8f * loose, 1.3f + .9f * loose, 3.5f, .05f};
+        }
         if (cut == Cut::Receding)
-            return {Vec3(-.7f, 0, -.8f), .30f, .5f, .3f, 3.5f, .02f};
-        return {forward, glm::mix(.16f, .42f, high), .5f, .9f * high * loose, 3.4f, .02f};
+            return {Vec3(-.7f, 0, -.8f) + .3f * stray, .28f, .5f, .3f, 2.8f, .02f};
+        return {forward + .35f * stray, glm::mix(.17f, .38f, high), .5f, .8f * high * loose, 2.8f, .02f};
     }
 
     // Short hair: many locks spread evenly, each combed from its own root.
@@ -422,90 +524,152 @@ struct Haircut {
             float share = 1;
             for (int pass = 0; pass < 8 && lowestPoint(combed(share)) < bottom; ++pass)
                 share *= .7f;
-            lock(actor, combed(share), s.width, seed);
+            lock(actor, combed(share), s.width, seed, kLockRows, j % 9 == 4 ? Kind::Wisp : Kind::Full);
         }
     }
 
-    // Hair brushed back stands up from the brow before it lies down.
+    // The first hair over the brow. Brushed back it stands up before it lies
+    // down. Long hair turns aside from the parting and joins the rest.
     void quiff(Actor& actor) const {
+        const bool back = cut == Cut::Swept;
         for (int j = 0; j < 30; ++j) {
             const auto seed = static_cast<u32>(j) + 300;
             const float a = 1.9f * ((static_cast<float>(j) + chance(seed, 0)) / 30 - .5f);
-            const Vec3 root = direction(a, elevationAt(a, hairline(a) + 3 + 3 * chance(seed, 1)));
-            const Vec3 tip = comb(root, {-1, .2f * sign, .35f}, .75f);
-            lock(actor, over(root, tip, 1.2f + 1.3f * chance(seed, 2), .3f, .02f, seed), 3.6f, seed, 10);
+            const Vec3 root = direction(a, elevationAt(a, hairline(a) + 2 + 4 * chance(seed, 1)));
+            const float side = 57 * a > part ? 1.f : -1.f;
+            const Vec3 towards = back ? Vec3(-1, .2f * sign, .35f) : Vec3(-.6f, side, .1f);
+            const Vec3 tip = comb(root, towards, back ? .75f : .45f);
+            const float lift = (back ? 1.1f : .7f) + 1.2f * chance(seed, 2);
+            lock(actor, over(root, tip, lift, .3f, .02f, seed), 3, seed, 9);
         }
     }
 
-    // Long hair: each lock crosses the head from the parting, then hangs.
-    void drape(Actor& actor, float half, int count) const {
+    // A strand of long hair, which crosses the head from the parting and then
+    // hangs from the place where it comes to rest.
+    struct Fall {
+        Vec3 root{0}, edge{0}, rest{0}, out{0}, beside{0};
+        float lift = 0, drop = 0, split = 0, clear = 0, close = 0, swing = 0, start = 0;
+    };
+    // `s` runs from the face round to the nape. `high` is the elevation of the
+    // place of rest, `ragged` what the strand lacks in length.
+    Fall falling(float half, float s, float lift, float high, float ragged) const {
         const bool bob = cut == Cut::Bob, mane = cut == Cut::Mane;
+        Fall f;
+        f.lift = lift;
+        f.root = onCrown({glm::mix(43.f, -36.f, s), part * ramp(1, .55f, s) + 1.4f * half});
         // A man's hair goes behind the ears, a woman's falls ahead of them.
-        const float first = mane ? 1.92f : .97f;
+        const float around = glm::mix(mane ? 1.92f : .97f, kPi - .03f, std::pow(s, .85f)), a = half * around;
+        f.edge = direction(a, mane ? .05f : high);
+        f.rest = skull.point(f.edge, depth(f.edge) + lift);
+        const float behind = ramp(1.9f, 2.8f, around), lower = bob ? 6.f : mane ? -4.f : -10.f;
+        f.drop = std::max(10.f, f.rest.z - hem - lower * behind - ragged);
+        const float arc = 54 * std::acos(std::clamp(glm::dot(f.root, f.edge), -1.f, 1.f));
+        f.split = f.drop / (f.drop + arc);
+        f.out = Vec3(std::cos(a), std::sin(a), 0);
+        f.beside = Vec3(-f.out.y, f.out.x, 0);
+        // Hair over an ear clears it. The rest settles on the nape.
+        const float reach = glm::length(Vec2(f.rest.x - SkullMap::kAxis, f.rest.y));
+        const float overEar = ramp(.85f, 1.1f, around) * ramp(2.3f, 2, around);
+        f.clear = mane ? 0.f : std::max(0.f, 57 - reach) * overEar;
+        f.close = (mane ? 7.f : bob ? 3.f : 2.f) * behind;
+        return f;
+    }
+    Vec3 hang(const Fall& f, float t) const {
+        if (t >= f.split) {
+            const float back = (t - f.split) / (1 - f.split);
+            const Vec3 d = smoothNormal(glm::mix(f.edge, f.root, back));
+            return skull.point(d, depth(d) + f.lift - 1.8f * ramp(.84f, 1, back));
+        }
+        const float down = 1 - t / f.split;
+        const float curl = cut == Cut::Bob ? -6.5f * ramp(.6f, 1, down) : 3 * down * down * std::sin(f.start);
+        const float away = f.clear * ramp(0, .13f, down) - f.close * ramp(.1f, .8f, down) + curl;
+        const float aside = f.swing * down * std::sin(6.5f * down + f.start);
+        return f.rest + f.out * away + f.beside * aside - Vec3(0, 0, f.drop * down);
+    }
+
+    // Long hair on one side of the parting: a closed sheet, a darker one inside
+    // it and separate locks over both, which break up its edges.
+    void drape(Actor& actor, float half, int count) const {
+        constexpr int sides = 32;
+        const bool bob = cut == Cut::Bob;
+        const float uneven = bob ? 3.f : 7.f, sway = bob ? .7f : 1.9f;
+        std::array<Fall, sides + 1> falls{};
+        for (std::size_t i = 0; i < falls.size(); ++i) {
+            const float s = static_cast<float>(i) / sides;
+            const float wave = .5f + .3f * std::sin(11 * s + phase) + .2f * std::sin(23 * s - phase);
+            falls[i] = falling(half, s, .3f + .9f * wave, .17f, uneven * wave);
+            falls[i].swing = .7f * sway;
+            falls[i].start = phase + 7 * s;
+        }
+        const auto strand = [&](float u) { return falls[static_cast<std::size_t>(u * sides + .5f)]; };
+        auto begin = actor.surface.normals.size();
+        shell(
+            actor, 24, sides,
+            [&](float u, float t) {
+                // Cut the ends of a bob almost level.
+                const float v = bob ? .08f + .92f * t : t;
+                const Vec2 uv = panel(kCombed + kCombedWidth * mirrored(u), v);
+                return Sample{hang(strand(u), t), uv, .74f, 0, 0, ActorMaterial::Hair};
+            },
+            false);
+        evenLight(actor, begin, .35f);
+        begin = actor.surface.normals.size();
+        shell(
+            actor, 9, sides,
+            [&](float u, float v) {
+                const auto f = strand(u);
+                const float t = glm::mix((bob ? .10f : .17f) + .03f * std::sin(40 * u), f.split + .1f, v);
+                const Vec2 uv = panel(kShaded + kShadedWidth * mirrored(u), .1f + .8f * v);
+                return Sample{hang(f, t) - 2.4f * f.out, uv, .84f, 0, 0, ActorMaterial::Hair};
+            },
+            false);
+        evenLight(actor, begin, .35f, -1);
         for (int j = 0; j < count; ++j) {
             const u32 seed = 500 + 2 * static_cast<u32>(j) + (half > 0 ? 1u : 0u);
             const float s = (static_cast<float>(j) + chance(seed, 0)) / static_cast<float>(count);
-            const Vec3 root = onCrown({glm::mix(43.f, -36.f, s), part * ramp(1, .55f, s) + 1.4f * half});
-            const float around = glm::mix(first, kPi - .03f, std::pow(s, .85f)), a = half * around;
-            const Vec3 edge = direction(a, mane ? .05f : .13f + .08f * chance(seed, 1));
-            const float lift = .5f + 1.7f * chance(seed, 2);
-            const Vec3 fall = skull.point(edge, depth(edge) + lift);
-            const float behind = ramp(1.9f, 2.8f, around);
-            const float lower = bob ? 6.f : mane ? -4.f : -10.f, ragged = bob ? 3.f : 7.f;
-            const float drop = std::max(10.f, fall.z - hem - lower * behind - ragged * chance(seed, 3));
-            const float arc = 54 * std::acos(std::clamp(glm::dot(root, edge), -1.f, 1.f));
-            const float split = drop / (drop + arc);
-            const Vec3 out(std::cos(a), std::sin(a), 0), beside(-out.y, out.x, 0);
-            // Hair over an ear clears it. The rest settles on the nape.
-            const float reach = glm::length(Vec2(fall.x - SkullMap::kAxis, fall.y));
-            const float overEar = ramp(.85f, 1.1f, around) * ramp(2.3f, 2, around);
-            const float clear = mane ? 0.f : std::max(0.f, 57 - reach) * overEar;
-            const float settle = (mane ? 7.f : bob ? 3.f : 2.f) * behind;
-            const float swing = (bob ? .7f : 1.9f) * (chance(seed, 4) + .4f);
-            const float start = 6.3f * chance(seed, 5);
-            const auto guide = [&](float t) {
-                if (t >= split) {
-                    const float back = (t - split) / (1 - split);
-                    const Vec3 d = smoothNormal(glm::mix(edge, root, back));
-                    return skull.point(d, depth(d) + lift - 1.8f * ramp(.84f, 1, back));
-                }
-                const float down = 1 - t / split;
-                const float curl = bob ? -6.5f * ramp(.60f, 1, down) : 3 * down * down * std::sin(start);
-                const float away = clear * ramp(0, .13f, down) - settle * ramp(.1f, .8f, down) + curl;
-                const float aside = swing * down * std::sin(6.5f * down + start);
-                return fall + out * away + beside * aside - Vec3(0, 0, drop * down);
-            };
-            lock(actor, guide, bob ? 5.2f : 4.8f, seed, 15);
+            const float high = .13f + .08f * chance(seed, 1), lift = .9f + 1.8f * chance(seed, 2);
+            auto f = falling(half, s, lift, high, uneven * chance(seed, 3));
+            f.swing = sway * (chance(seed, 4) + .4f);
+            f.start = 6.3f * chance(seed, 5);
+            lock(actor, [&](float t) { return hang(f, t); }, bob ? 4.4f : 4.f, seed, 13);
         }
     }
 
     // A fringe over the forehead, stopping above the brows.
     void fringe(Actor& actor) const {
-        for (int j = 0; j < 18; ++j) {
+        for (int j = 0; j < 22; ++j) {
             const auto seed = static_cast<u32>(j) + 700;
-            const float a = 1.24f * ((static_cast<float>(j) + .5f) / 18 - .5f);
+            const float a = 1.24f * ((static_cast<float>(j) + .5f) / 22 - .5f);
             const Vec3 root = direction(.7f * a, 1.02f + .12f * chance(seed, 0));
             const Vec3 tip = direction(a, elevationAt(a, 929 + 4 * chance(seed, 1) + 5 * square(a)));
-            lock(actor, over(root, tip, .9f + .8f * chance(seed, 2), 1.5f, .02f, seed), 4.2f, seed, 10);
+            lock(actor, over(root, tip, .9f + .8f * chance(seed, 2), 1.5f, .02f, seed), 3.8f, seed, 9);
         }
     }
 
-    // Hair drawn back from the face to one place.
+    // Locks over a sweep, along the same way to the same place. A few short
+    // hairs at the brow escape the comb.
     void gather(Actor& actor, Vec3 knot) const {
-        for (int j = 0; j < 108; ++j) {
+        for (int j = 0; j < 64; ++j) {
             const auto seed = static_cast<u32>(j) + 900;
-            const float s = fraction(.7549f * (static_cast<float>(j) + .5f)), half = j % 2 ? 1.f : -1.f;
-            float arch = 0;
-            Vec3 root = onCrown({glm::mix(41.f, -16.f, s), part + 1.3f * half});
-            if (j % 3 != 0) {
-                const float around = glm::mix(.03f, 3.05f, s), a = half * around;
-                root = direction(a, elevationAt(a, hairline(a) + 2 + 6 * chance(seed, 0)));
-                // Pass over the ear rather than through it.
-                arch = .13f * ramp(.5f, .95f, around) * ramp(2.1f, 1.5f, around);
-            }
-            const Vec3 stray(0, chance(seed, 1) - .5f, chance(seed, 2) - .5f);
-            const Vec3 tip = smoothNormal(knot + .14f * stray);
-            lock(actor, over(root, tip, .4f + .9f * chance(seed, 3), 0, .015f, seed, arch), 4.6f, seed, 11);
+            const float a = 2 * kPi * (fraction(.7549f * (static_cast<float>(j) + .5f)) - .5f);
+            const Vec3 from = direction(a, elevationAt(a, hairline(a) + 1 + 3 * chance(seed, 0)));
+            // Half of them start at the outline, the others farther up.
+            const float root = j % 2 ? .45f * chance(seed, 1) : 0.f;
+            const float tip = std::min(.97f, root + .36f + .22f * chance(seed, 2));
+            const float lift = .4f + .9f * chance(seed, 3);
+            const auto guide = [&](float t) {
+                const Vec3 d = drawn(from, knot, glm::mix(tip, root, t));
+                const float height = lift * (.2f + .8f * std::sin(kPi * t));
+                return skull.point(d, depth(d) + height - 1.5f * ramp(.82f, 1, t));
+            };
+            lock(actor, guide, 3.3f, seed, 9);
+        }
+        for (int j = 0; j < 16; ++j) {
+            const auto seed = static_cast<u32>(j) + 1000;
+            const float a = 1.7f * ((static_cast<float>(j) + chance(seed, 0)) / 16 - .5f);
+            const Vec3 root = direction(a, elevationAt(a, hairline(a) + 3));
+            const Vec3 tip = comb(root, {-.5f, std::copysign(1.f, a), .5f - chance(seed, 1)}, .16f);
+            lock(actor, over(root, tip, .6f, .5f, .05f, seed), 1.8f, seed, 5, Kind::Wisp);
         }
     }
 
@@ -519,9 +683,9 @@ struct Haircut {
             const auto guide = [&](float t) {
                 const float turn = a + .045f * half * std::sin(8 * (1 - t) + start) * (1 - t);
                 const Vec3 d = direction(turn, elevationAt(turn, glm::mix(low, high, t)));
-                return skull.point(d, depth(d) + 1.3f + 3 * t * (1 - t) - 2.6f * ramp(.84f, 1, t));
+                return skull.point(d, depth(d) + 1.1f + 2.4f * t * (1 - t) - 2.4f * ramp(.84f, 1, t));
             };
-            lock(actor, guide, 1.7f, seed, 12);
+            lock(actor, guide, 1.9f, seed, 11, Kind::Wisp);
         }
     }
 
@@ -534,7 +698,7 @@ struct Haircut {
             const float r = size * std::sin(turn) * (1 + .065f * std::sin(7 * a - 6 * turn));
             const float high = size * (.66f * std::cos(turn) - .30f * soft(v / .16f, 0));
             const Vec3 at = centre + knot * high + r * (b1 * std::cos(a) + b2 * std::sin(a));
-            const Vec2 uv = Vec2(52 + 440 * u, 90 + 46 * v) / 512.f;
+            const Vec2 uv = panel(kCombed + kCombedWidth * mirrored(2 * u), .2f + .62f * v);
             return Sample{at, uv, .71f, 0, 0, ActorMaterial::Hair};
         });
     }
@@ -545,7 +709,7 @@ struct Haircut {
     template <class Path>
     void plait(Actor& actor, Path path, float size, float turns, int rows) const {
         for (int k = 0; k < 3; ++k) {
-            const float shift = static_cast<float>(k) / 3, column = 90 + 130 * static_cast<float>(k);
+            const float shift = static_cast<float>(k) / 3, column = kCombed + 4 + 41 * static_cast<float>(k);
             const auto strand = [&](float t) {
                 const float around = 2 * kPi * (turns * t + shift), wide = size * taper(t);
                 const Vec3 p = path(t), out = outwards(p);
@@ -558,7 +722,7 @@ struct Haircut {
                 const Vec3 out = glm::cross(across, along);
                 const float a = 2 * kPi * u, r = .50f * size * taper(t);
                 const Vec3 at = p + r * (std::cos(a) * across - std::sin(a) * out);
-                const Vec2 uv = Vec2(column + 30 * (1 - std::abs(2 * u - 1)), 86 + 54 * t) / 512.f;
+                const Vec2 uv = panel(column + 32 * mirrored(u), .22f + .46f * t);
                 return Sample{at, uv, .72f, 0, 0, ActorMaterial::Hair};
             });
         }
@@ -591,7 +755,7 @@ struct Haircut {
             const auto guide = [&](float t) {
                 return stops[0] + Vec3(spread * (1 - t), 0, 3 * t - length * (1 - t));
             };
-            lock(actor, guide, 1.9f, seed, 5);
+            lock(actor, guide, 2.4f, seed, 5);
         }
     }
 
@@ -605,64 +769,86 @@ struct Haircut {
         plait(actor, path, 6.6f, 9, 84);
     }
 
+    // The fringe of a full beard, whose mass is painted on the skin. The tufts
+    // hang from their roots and never follow the skin down: below the jaw it
+    // turns in towards the neck, and a strand led along it became a spike.
     void whiskers(Actor& actor, float length) const {
-        for (int j = 0; j < 76; ++j) {
+        for (int j = 0; j < 132; ++j) {
             const auto seed = static_cast<u32>(j) + 1300;
             const float place = static_cast<float>(j) + .5f;
             const float a = 2.1f * (fraction(.7549f * place) - .5f), around = std::abs(a);
-            const float high = glm::mix(863.f, 892.f, ramp(.30f, .95f, around));
-            const float low = glm::mix(851.f, 868.f, ramp(.35f, 1, around));
-            const Vec3 root = direction(a, elevationAt(a, glm::mix(low, high, fraction(.5698f * place))));
-            const Vec3 tip = comb(root, {.25f, 0, -1}, .10f + .02f * length);
-            const float flick = length * glm::mix(.30f, 1.f, ramp(.85f, .15f, around));
-            lock(actor, over(root, tip, .5f, flick, .02f, seed), 3.3f, seed, 6, true);
+            const float front = ramp(.90f, .20f, around);
+            const float high = glm::mix(864.f, 888.f, ramp(.30f, .95f, around));
+            const float low = glm::mix(853.f, 868.f, ramp(.35f, 1, around));
+            const float z = glm::mix(low, high, fraction(.5698f * place));
+            const Vec3 root = skull.point(direction(a, elevationAt(a, z)), 0), out = outwards(root);
+            // The ends stay within a short distance of the lowest roots.
+            const float grown = (3.2f + .9f * length * front) * (.75f + .5f * chance(seed, 0));
+            const float reach = std::min(grown, z - low + 3 + length * front);
+            const Vec3 beside(-out.y, out.x, 0);
+            const Vec3 down =
+                Vec3(0, 0, -1) + glm::mix(.14f, .34f, front) * out + .5f * (chance(seed, 1) - .5f) * beside;
+            const auto guide = [&](float t) {
+                return root + down * (reach * (1 - t)) + out * (.7f * std::sin(kPi * t) - .7f * t);
+            };
+            lock(actor, guide, 2.1f, seed, 3, Kind::Beard);
         }
     }
 
     void build(Actor& actor, float beard) const {
         const Vec3 low = smoothNormal({-1, 0, -.15f}), high = smoothNormal({-.72f, 0, .56f});
-        if (cut != Cut::Shaved)
-            cap(actor);
+        const Vec3 behind = smoothNormal({-1, .18f * sign, -.28f});
         if (beard > 0 && cut != Cut::Covered)
             whiskers(actor, beard);
         switch (cut) {
         case Cut::Covered:
+            cap(actor);
+            break;
         case Cut::Shaved:
             break;
         case Cut::Tousled:
-            scatter(actor, coily ? 210 : 165);
+            cap(actor);
+            scatter(actor, coily ? 230 : 200);
             break;
         case Cut::Swept:
-            scatter(actor, 150);
+            sweep(actor, smoothNormal({-.93f, .06f * sign, -.34f}));
+            scatter(actor, 130);
             quiff(actor);
             break;
         case Cut::Cropped:
-            scatter(actor, 130);
+            cap(actor);
+            scatter(actor, 230);
             break;
         case Cut::Receding:
-            scatter(actor, 96);
+            cap(actor);
+            scatter(actor, 150);
             break;
         case Cut::Mane:
         case Cut::Bob:
         case Cut::Loose:
+            cap(actor);
             for (const float half : {-1.f, 1.f})
-                drape(actor, half, cut == Cut::Mane ? 26 : cut == Cut::Bob ? 32 : 38);
+                drape(actor, half, cut == Cut::Mane ? 16 : cut == Cut::Bob ? 18 : 20);
+            quiff(actor);
             if (cut != Cut::Mane && chance(0, 7) > (cut == Cut::Bob ? .4f : .7f))
                 fringe(actor);
             break;
         case Cut::Knot:
+            sweep(actor, low);
             gather(actor, low);
             coil(actor, low, 16);
             for (const float half : {-1.f, 1.f})
                 tendrils(actor, half);
             break;
         case Cut::Braid:
-            gather(actor, smoothNormal({-1, .18f * sign, -.28f}));
+            sweep(actor, behind);
+            gather(actor, behind);
             sidePlait(actor);
             for (const float half : {-1.f, 1.f})
                 tendrils(actor, half);
             break;
         case Cut::Crown:
+            sweep(actor, high);
             gather(actor, high);
             coil(actor, high, 12);
             ringPlait(actor);

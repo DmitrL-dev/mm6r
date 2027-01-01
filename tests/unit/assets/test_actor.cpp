@@ -232,6 +232,48 @@ TEST_CASE("Resident head: a full beard stands out from the skin and follows the 
     REQUIRE(valid(bearded));
     CHECK(beard(stubbled) == 0);
     CHECK(beard(bearded) > 500);
+    // The tufts end just below the jaw, whatever the skin does behind it.
+    float lowest = 1000, side = 1000;
+    for (std::size_t i = 0; i < bearded.skin.size(); ++i) {
+        const auto& b = bearded.skin[i];
+        if (b.material != ActorMaterial::Hair || b.first != Neck)
+            continue;
+        const auto p = bearded.surface.positions[i] * (1000 / bearded.rig.height);
+        lowest = std::min(lowest, p.z);
+        if (std::abs(p.y) > 38)
+            side = std::min(side, p.z);
+    }
+    CHECK(lowest > 842);
+    CHECK(side > 851);
+}
+
+TEST_CASE("Resident head: the teeth stand apart and the white of the eye is in shade") {
+    const auto art = fittedArt();
+    SpriteViews views;
+    views[0] = block(40, 120);
+    const auto actor = bindActor(views, Body::Human, 0, &art);
+    const auto& sheet = actor.surface.picture;
+    REQUIRE(sheet.width() == 1024);
+    const auto light = [&](u32 x, u32 y) {
+        const auto p = sheet.at(2 * x, 2 * y);
+        return (static_cast<int>(p.r) + p.g + p.b) / 3;
+    };
+    // The gap between the incisors, then the middle of one of them.
+    const int gap = light(168, 482), tooth = light(168, 487);
+    CHECK(tooth > 70);
+    CHECK(tooth < 170);
+    CHECK(10 * gap < 7 * tooth);
+    // Beside the iris, level with the pupil, and then under the upper lid.
+    const int white = light(464, 482);
+    CHECK(white > 55);
+    CHECK(white < 175);
+    CHECK(light(464, 496) < white);
+    // Every vertex of the teeth lies in their own strip.
+    const auto enamel = std::ranges::count_if(actor.surface.uvs, [](Vec2 uv) {
+        const auto at = uv * 512.f;
+        return at.x > 164.5f && at.x < 181 && at.y > 454 && at.y < 510;
+    });
+    CHECK(enamel == 2 * 3 * 73);
 }
 
 TEST_CASE("Resident head: a smaller painting leaves the geometry alone") {
@@ -251,17 +293,20 @@ TEST_CASE("Resident head: a smaller painting leaves the geometry alone") {
         for (const auto* part : {&std::as_const(full).surface, &std::as_const(half).surface}) {
             const auto& sheet = part->picture;
             const u32 unit = sheet.width() / 512;
-            // Only the strands of hair have gaps between them.
-            bool solid = true, gaps = false;
+            // Only the strands of hair have gaps between them. Above its
+            // ragged ends the combed mass beneath them is closed.
+            bool solid = true, closed = true, gaps = false;
             for (u32 y = 0; y < sheet.height(); ++y) {
                 for (u32 x = 0; x < sheet.width(); ++x) {
                     const bool strands = y >= 64 * unit && y < 160 * unit && x >= 42 * unit;
                     const auto alpha = sheet.at(x, y).a;
                     solid = solid && (strands || alpha == 255);
+                    closed = closed && (x >= 290 * unit || y < 88 * unit || alpha == 255);
                     gaps = gaps || alpha == 0;
                 }
             }
             CHECK(solid);
+            CHECK(closed);
             CHECK(gaps);
         }
         reduceActor(half, ActorDetail::Middle);

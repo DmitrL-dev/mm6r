@@ -461,7 +461,7 @@ struct AnatomicalHead {
         const float fissure = std::max(0.f, 1 - square(e / 9)) * ramp(46, 50, p.x);
         const float fold = ramp(-.55f, 1.6f, h) * ramp(9.f, 4.f, h);
         const float sill = ramp(.25f, -1.7f, h) * ramp(-7, -3.5f, h);
-        d.z += fissure * ((.8f * lid - .52f) * fold + (.20f - .48f * lid) * sill);
+        d.z += fissure * ((.8f * lid - .60f) * fold + (.20f - .48f * lid) * sill);
         d.z += face.slant * e * ramp(12, 7, std::abs(e)) * ramp(9, 4, std::abs(h)) * ramp(42, 50, p.x);
 
         d.y +=
@@ -686,8 +686,13 @@ struct AnatomicalHead {
         for (const auto& q : source.quads) {
             if (std::ranges::any_of(q, [&](u16 i) { return tissue[i] != Tissue::Skin; }))
                 continue;
-            for (int k = 0; k < 25; ++k) {
-                const float s = static_cast<float>(k % 5) / 4, t = static_cast<float>(k / 5) / 4;
+            // Sample more closely than the cells. The face has the smallest quads.
+            const float across = glm::distance(points[q[0]], points[q[2]]);
+            const float size = std::max(across, glm::distance(points[q[1]], points[q[3]]));
+            const int steps = std::clamp(static_cast<int>(size / 1.8f) + 1, 2, 5);
+            for (int k = 0; k < steps * steps; ++k) {
+                const float s = static_cast<float>(k % steps) / static_cast<float>(steps - 1);
+                const float t = static_cast<float>(k / steps) / static_cast<float>(steps - 1);
                 const auto p = glm::mix(glm::mix(points[q[0]], points[q[1]], s),
                                         glm::mix(points[q[3]], points[q[2]], s), t);
                 if (earReach(p) < 1.05f)
@@ -709,7 +714,7 @@ struct AnatomicalHead {
         for (int i = 0; i < kTurns * kTiers; ++i)
             if (cells[static_cast<std::size_t>(i)] == 0)
                 holes.push_back(i);
-        for (int pass = 0; pass < 120; ++pass) {
+        for (int pass = 0; pass < 64; ++pass) {
             for (const int i : holes) {
                 const int x = i % kTurns, y = i / kTurns;
                 float sum = 0, n = 0;
@@ -834,8 +839,9 @@ struct AnatomicalHead {
             }
         iris /= 18.f;
         const float light = std::max(8.f, (iris.x + iris.y + iris.z) / 3);
-        tones.iris = glm::clamp((iris - .28f * light) * 1.7f, Vec3(18), Vec3(190));
-        tones.iris *= std::max(1.f, 50 / light);
+        tones.iris = glm::clamp((iris - .28f * light) * 1.6f, Vec3(16), Vec3(150));
+        // Few eyes are vivid. A saturated iris seems to glow in its socket.
+        tones.iris = glm::mix(Vec3(luma(tones.iris)), tones.iris, .74f) * std::max(1.f, 42 / light);
         for (std::size_t kind = 0; kind < 2; ++kind) {
             Vec3 sum(0);
             for (int k = 0; k < 64; ++k)
@@ -876,40 +882,53 @@ struct AnatomicalHead {
         return ramp(top + 3, top - 4, p.z) * ramp(bottom - 6, bottom + 3, p.z) * ramp(1.20f, 1.06f, around);
     }
 
+    // The distance from the nearest even number, to fold a picture on itself.
+    static float foldOver(float x) { return std::abs(x - 2 * std::floor(.5f * x + .5f)); }
+
     // Skin outside the photograph. Its pores, freckles and stubble come from
     // two clean areas of the same face, folded so they never show an edge.
-    Vec3 extension(Vec3 p, float turn, float grain, float growth) const {
+    Vec3 extension(Vec3 p, float turn, float grain, float growth, float under) const {
         const float a = std::abs(p.y), s = 46 * turn;
         auto c = glm::mix(tones.bare, sideTone(p), std::min(1.f, 2 * growth) * ramp(-2, 24, p.x));
         c = glm::mix(c, tones.chin, ramp(869, 862, p.z) * ramp(22, 8, a) * ramp(24, 40, p.x));
         c = glm::mix(c, tones.brow, ramp(902, 919, p.z));
-        const float throat = std::max(ramp(857, 846, p.z), ramp(34, 14, p.x) * ramp(882, 866, p.z));
+        const float throat = std::max({ramp(857, 846, p.z), ramp(34, 14, p.x) * ramp(882, 866, p.z), under});
         c = glm::mix(c, tones.bare * .95f, .88f * throat * (1 - growth));
-        // Blood shows through unevenly.
+        // Blood shows through unevenly, and no two pores are alike.
         const float mottle = cloud(s / 6, p.z / 5) + .6f * cloud(s / 2.3f + 90, p.z / 2.1f);
-        c *= Vec3(1) + mottle * Vec3(.012f, .024f, .028f);
-        c *= 1 - .05f * ramp(30, 45, a) + .06f * grain;
-        if (elder) {
-            // Folds of the forehead fade out towards the temples.
+        c *= Vec3(1) + mottle * Vec3(.015f, .029f, .034f);
+        c *= 1 - .05f * ramp(30, 45, a) + .06f * grain + .028f * cloud(1.3f * s + 11, 1.3f * p.z);
+        const float high = ramp(918, 930, p.z);
+        if (high > 0 && p.x > 20 && a < 34) {
+            // Every forehead has a few folds. They come and go along their
+            // length, catch light below the crease and end before the temples.
             float folds = 0;
-            for (const float z : {929.f, 934.f, 939.5f})
-                folds += line(p.z - z - .9f * ripple(s / 9 + z) + 1.5f * square(a / 30), .8f);
-            c *= 1 - .13f * folds * ramp(34, 16, a) * ramp(20, 40, p.x);
+            for (const float z : {929.f, 934.f, 939.5f}) {
+                const float off = p.z - z - 1.3f * ripple(s / 11 + z) + 1.5f * square(a / 30);
+                const float crease = line(off, 1.5f) - .5f * line(off + 1.9f, 1.6f);
+                folds += crease * (.55f + .45f * ripple(s / 8 + 3 * z));
+            }
+            const float worn = elder ? .11f : face.gown ? .016f : .032f;
+            c *= 1 - worn * folds * ramp(34, 16, a) * ramp(20, 40, p.x);
         }
         if (sheet) {
             // Two folds of different sizes hide the repeats of either.
+            const float bendZ = .17f * std::sin(.29f * p.z), bendS = .16f * std::sin(.23f * s);
             const auto fold = [&](float size) {
-                return Vec2(std::abs(std::remainder(s / size + .17f * std::sin(.29f * p.z), 2.f)),
-                            std::abs(std::remainder(.93f * p.z / size + .16f * std::sin(.23f * s), 2.f)));
+                return Vec2(foldOver(s / size + bendZ), foldOver(.93f * p.z / size + bendS));
             };
             const std::size_t kind = growth > .2f ? 1 : 0;
             const auto detail = photo(patchAt(kind, fold(9.7f))) + photo(patchAt(kind, fold(13.3f)));
-            c *= glm::mix(Vec3(1), glm::clamp(.5f * detail / tones.patch[kind], Vec3(.7f), Vec3(1.3f)), .42f);
+            const auto relative = glm::clamp(.5f * detail / tones.patch[kind], Vec3(.7f), Vec3(1.3f));
+            c *= glm::mix(Vec3(1), relative, .42f + .22f * high);
         }
         if (growth > 0) {
-            // Carry the stubble on in the colour of the hair.
+            // Carry the stubble on in the colour of the hair. A full beard
+            // hides the skin, and only its fringe has locks of its own.
             const float hairs = .5f + .5f * cloud(3.1f * s + .8f * p.z, .55f * p.z);
-            c = glm::mix(c, dye * (.78f + .2f * grain), growth * (.12f + .62f * hairs * hairs));
+            const float stubble = .12f + .62f * hairs * hairs, full = .58f + .36f * hairs;
+            const float dense = glm::mix(stubble, full, ramp(.8f, 1, beard));
+            c = glm::mix(c, dye * (.70f + .14f * hairs + .2f * grain), growth * dense);
         }
         return c;
     }
@@ -949,11 +968,16 @@ struct AnatomicalHead {
             return throatTone(p.z, std::cos(turn), grain);
         const float reach = earReach(p);
         const float stands = reach < 1.1f ? glm::distance(p, kCentre) - skull.at(p - kCentre) : 0;
-        // Roots thin out towards the outline in single strokes. On a shaved
-        // head the skin shows between them everywhere.
-        const float stroke = ripple(78 * turn + 1.3f * std::sin(.21f * p.z));
-        const float grown = p.z < 862 ? 0 : hair->cover(p) * ramp(1.6f, .5f, stands);
-        float roots = ramp(.28f, .80f, grown + .27f * stroke);
+        // Roots thin out towards the outline in single strokes, which lie as
+        // the hair is combed. On a shaved head the skin shows between them
+        // everywhere.
+        const float around = std::abs(turn);
+        const float level = hair->combedBack() ? ramp(.5f, .95f, around) * ramp(2.4f, 1.9f, around) : 0;
+        float stroke = ripple(78 * turn + 1.3f * std::sin(.21f * p.z));
+        if (level > 0)
+            stroke = glm::mix(stroke, ripple(1.5f * p.z + 5 * turn), level);
+        const float grown = p.z < 862 ? 0 : hair->cover(turn, p.z) * ramp(1.6f, .5f, stands);
+        float roots = ramp(.20f, .90f, grown + .30f * stroke * ramp(1, .7f, grown));
         if (hair->cut == Haircut::Cut::Shaved)
             roots *= .60f + .55f * grain;
         const auto scalp = dye * (.60f + .09f * stroke + .16f * grain);
@@ -974,12 +998,19 @@ struct AnatomicalHead {
         }
         const float facing = std::max(ramp(.10f, .38f, n.x), ramp(17, 12, a) * ramp(44, 50, p.x));
         const float growth = beard > 0 ? beard * bearded(p, turn) : 0;
+        // The chart has one texel for each bearing and height. Where the jaw
+        // overhangs, the neck behind shows the texels of the jaw up to its edge.
+        // Turn the underside to the tone of the throat, so that the edge does
+        // not cross the neck as a hard contour.
+        const float under =
+            ramp(-.20f, -.72f, n.z) * ramp(884, 874, p.z) * std::max(ramp(15, 25, a), ramp(862, 856, p.z));
         float cover = 0;
         Vec3 colour(0);
         if (sheet) {
             const auto uv = project(p.y, height);
             const float off = std::abs(uv.x - .5f);
             cover = facing * ramp(.488f, .400f, off) * ramp(0, .05f, uv.y) * ramp(.996f, .93f, uv.y);
+            cover *= 1 - under;
             if (cover > 0)
                 colour = evenBrows(photo(uv), p);
             // The pictures darken towards their sides. Even out the skin, but
@@ -990,26 +1021,31 @@ struct AnatomicalHead {
                 colour *= glm::mix(Vec3(1), even, weight);
             }
         } else {
-            cover = facing * ramp(38, 27, a) * ramp(936, 924, p.z) * ramp(850, 858, p.z);
+            cover = facing * ramp(38, 27, a) * ramp(936, 924, p.z) * ramp(850, 858, p.z) * (1 - under);
             if (cover > 0)
                 colour = face.paint(p.y, height, grain);
         }
         if (cover < 1)
-            colour = glm::mix(extension(p, turn, grain, growth), colour, cover);
+            colour = glm::mix(extension(p, turn, grain, growth, under), colour, cover);
         if (throat > 0)
             colour = glm::mix(colour, throatTone(p.z, std::cos(turn), grain), throat);
         const float flush = soft((a - 26) / 18, (p.z - 893) / 18) + .6f * soft(a / 9, (p.z - noseTip) / 9);
         colour *= glm::mix(Vec3(1), Vec3(1.03f, .93f, .92f), face.flush * flush);
         colour = redden(colour, p);
         // The hair shades the skin beside it.
-        colour *= 1 - .14f * ramp(.02f, .5f, grown);
+        colour *= 1 - .17f * ramp(.01f, .5f, grown);
+        // So does the brow the fold of the lid.
+        if (lids && above) {
+            const float fold = ramp(4.6f, 2, edge) * ramp(6.5f, 4, std::abs(e));
+            colour *= glm::mix(Vec3(1), Vec3(.90f, .85f, .84f), fold);
+        }
         if (lids && edge < 2) {
             colour = glm::mix(colour, tones.lid, .5f * ramp(1.6f, .2f, edge));
             const float along = ramp(upper.front().x + 1, upper.front().x + 5, e) *
                                 ramp(upper.back().x + 1, upper.back().x - 1, e);
+            const float lashes = along * line(edge - .15f, .92f + .25f * grain);
             if (above)
-                colour = glm::mix(colour, face.skin * .17f,
-                                  (face.gown ? .78f : .58f) * along * line(edge - .15f, .75f + .2f * grain));
+                colour = glm::mix(colour, face.skin * .15f, (face.gown ? .86f : .70f) * lashes);
             else
                 colour = glm::mix(colour, tones.bare * Vec3(1.02f, .82f, .79f), .4f * line(edge - .1f, .7f));
         }
@@ -1034,11 +1070,12 @@ struct AnatomicalHead {
         // A quad over the crown can pass far beyond the nape. Hold it at the
         // edge of the sheet, where the whole scalp is the colour of the roots.
         const float across = std::min(171.5f, 2.644f * degrees - 2.444f * climb(24, 84, degrees));
-        const float height = 1.1f * (std::max(z, 834.f) - 840) + .8f * std::max(0.f, 849 - z) +
+        // Keep enough rows on the neck for its pores to stay round.
+        const float height = 1.1f * (std::max(z, 834.f) - 840) + .35f * std::max(0.f, 849 - z) +
                              1.714f * (climb(852, 866, z) - climb(926, 946, z));
         // A high vault has to end within the panel as well.
-        const float excess = std::max(0.f, 1.1f - 38.5f / (crown - 946));
-        return {338 + std::copysign(across, turn), 163 + height - excess * std::max(0.f, z - 946)};
+        const float excess = std::max(0.f, 1.1f - 32.5f / (crown - 946));
+        return {338 + std::copysign(across, turn), 169 + height - excess * std::max(0.f, z - 946)};
     }
 
     Vec2 sideUv(Vec3 p) const {
@@ -1162,23 +1199,54 @@ struct AnatomicalHead {
         const float fibres =
             std::sin(41 * angle + 1.3f * wave - .8f * r) + .6f * std::sin(67 * angle + 1.7f * r);
         const float collarette = ramp(1.35f, 2.35f, r + .11f * wave);
-        Vec3 iris = glm::mix(tones.iris * Vec3(1.30f, 1.06f, .80f), tones.iris, collarette);
+        Vec3 iris = glm::mix(tones.iris * Vec3(1.18f, 1.03f, .86f), tones.iris, collarette);
         // Light enters from above and gathers in the lower half.
-        iris *= 1.38f - .11f * h + .15f * fibres * ramp(1.2f, 1.9f, r) + .12f * grain;
-        iris *= 1 - .52f * ramp(2.55f, 3.3f, r + .05f * wave);
-        iris = glm::mix(Vec3(9, 8, 10), iris, ramp(1.25f, 1.50f, r));
-        auto white = glm::mix(Vec3(212, 205, 194), Vec3(168, 138, 131), ramp(3.3f, 8.2f, std::abs(e)));
+        iris *= 1.08f - .12f * h + .13f * fibres * ramp(1.3f, 2, r) + .10f * grain;
+        iris *= 1 - .60f * ramp(2.35f, 3.3f, r + .05f * wave);
+        iris = glm::mix(Vec3(9, 8, 10), iris, ramp(1.38f, 1.66f, r));
+        // The white of an eye is no lighter than the skin of a fair face. A
+        // bright one shows all round the iris and turns every look to a stare.
+        const float aside = std::abs(e);
+        auto white = glm::mix(Vec3(177, 167, 157), Vec3(137, 108, 101), ramp(2.9f, 7.8f, aside));
         const float vein = std::abs(std::sin(1.9f * h + 1.4f * std::sin(.9f * e + side) + 2 * side));
-        white = glm::mix(white, Vec3(184, 104, 94), .26f * ramp(.9f, 1, vein) * ramp(4.6f, 8, std::abs(e)));
-        white = glm::mix(white, Vec3(168, 92, 84), ramp(upper.front().x + 2.4f, upper.front().x + .4f, e));
-        // Both lids shade the globe, the upper one far more.
+        white = glm::mix(white, Vec3(150, 84, 76), .28f * ramp(.9f, 1, vein) * ramp(4.4f, 8, aside));
+        white = glm::mix(white, Vec3(146, 80, 73), ramp(upper.front().x + 2.4f, upper.front().x + .4f, e));
+        // Both lids shade the globe, the upper one with its lashes far more.
         const float top = margin(upper, e) - kEyeHeight, bottom = margin(lower, e) - kEyeHeight;
-        const float light = .96f - .40f * ramp(2.4f, -.4f, top - h) - .13f * ramp(1.2f, -.2f, h - bottom);
-        return glm::mix(iris, white, ramp(3.12f, 3.62f, r + .04f * wave)) * light;
+        const float light = .97f - .52f * ramp(2.9f, -.3f, top - h) - .17f * ramp(1.5f, -.2f, h - bottom);
+        return glm::mix(iris, white, ramp(3.02f, 3.66f, r + .04f * wave)) * light;
+    }
+
+    // How far a point of a dental arch is from the nearest gap, by its distance
+    // from the midline.
+    static float toothGap(float y, bool below) {
+        constexpr std::array<float, 5> high{0, 4.7f, 8.3f, 12.3f, 16.4f};
+        constexpr std::array<float, 5> low{0, 3, 6.3f, 10.1f, 14.1f};
+        float nearest = 10;
+        for (const float gap : below ? low : high)
+            nearest = std::min(nearest, std::abs(std::abs(y) - gap));
+        return nearest;
+    }
+
+    // One row of teeth. `h` runs from the biting edge into the gum.
+    Vec3 toothTone(float y, float h, bool below, float grain) const {
+        const float a = std::abs(y), gap = toothGap(y, below);
+        // Enamel is thin and grey at the edge, warmer towards the gum and on
+        // the canines. It curves back into the dark between two teeth.
+        auto c = glm::mix(Vec3(146, 141, 131), Vec3(178, 165, 142), ramp(0, .2f, h));
+        c *= glm::mix(Vec3(1), Vec3(.94f, .89f, .78f), .6f * ramp(.3f, .75f, h) + .4f * ramp(7.5f, 10, a));
+        c *= (1 - .16f * ramp(1.5f, .3f, gap)) * (1 - .62f * ramp(.38f, .06f, gap)) * (1 + .05f * grain);
+        const float gum = glm::mix(.60f, .78f, ramp(0, 1.5f, gap));
+        c = glm::mix(c, Vec3(140, 74, 68) * (1 + .08f * grain), ramp(gum - .04f, gum + .05f, h));
+        // The lips shade both rows, the cheeks their sides.
+        const float front = glm::mix(.80f, .24f, ramp(2.5f, 11.5f, a));
+        return c * front * (below ? .80f : 1 - .30f * ramp(.35f, .9f, h));
     }
 
     // Corneas on either side. Between them, one narrow column for each kind
-    // of cavity, darkening inwards, and a little enamel and tongue.
+    // of cavity, darkening inwards, and the tongue. Both rows of teeth stand
+    // on end in the free strip at the left.
+    static constexpr float kTeeth = 165, kTeethApart = 8.4f, kToothLength = 6.8f;
     void paintEyes() const {
         auto& image = actor.surface.picture;
         const float texel = 1 / static_cast<float>(zoom);
@@ -1190,29 +1258,35 @@ struct AnatomicalHead {
                 random = random * 1664525u + 1013904223u;
                 const float grain = static_cast<float>(random >> 8) / 16777216.f - .5f;
                 Vec3 c;
-                if (std::abs(column) >= 12) {
+                if (x < 181 * zoom) {
+                    const float from = column + 338 - kTeeth;
+                    const bool below = from > kTeethApart - .5f * (kTeethApart - kToothLength);
+                    const float h = std::clamp((from - (below ? kTeethApart : 0)) / kToothLength, 0.f, 1.f);
+                    c = toothTone((row - 482) / 2.2f, h, below, grain);
+                } else if (std::abs(column) >= 12) {
                     const float side = column < 0 ? -1.f : 1.f;
                     c = eyeTone(side, (std::abs(column) - 87) / 7.4f, (row - 482) / 5.2f, grain);
                 } else if (column >= 4) {
                     c = glm::mix(Vec3(174, 101, 91), Vec3(66, 28, 26), ramp(456, 505, row));
                 } else if (column >= -4) {
                     c = glm::mix(tones.bare * Vec3(.55f, .37f, .33f), Vec3(22, 9, 8), ramp(456, 488, row));
-                } else if (row < 491) {
-                    c = glm::mix(tones.lips * .66f, Vec3(33, 11, 14), ramp(457, 477, row));
+                } else if (row < 499) {
+                    c = glm::mix(tones.lips * .60f, Vec3(27, 9, 11), ramp(457, 474, row));
                 } else {
-                    c = row < 501 ? Vec3(197, 184, 161) * (1 + .05f * grain)
-                                  : Vec3(151, 76, 72) * (1 + .12f * grain);
+                    c = Vec3(124, 60, 57) * (1 + .12f * grain);
                 }
                 image.at(x, y) = pixel(c);
             }
         }
     }
 
-    // V runs from the free ends of a lock to its roots. Every fibre has its
-    // own dye and its own length, and tapers to a point at both ends. U counts
-    // half units of the sheet. The fourth lane is the cover.
-    Vec4 strandTone(float u, float v) const {
-        const float wave = 2.8f * std::sin(.043f * u + 4 * v) + .9f * std::sin(.058f * u - 9 * v);
+    // Combed hair, or the same hair in the shade of the mass. V runs from the
+    // free ends to the roots. Every fibre has its own dye and its own length.
+    // U counts half units of the sheet. The fourth lane is the cover.
+    Vec4 strandTone(float u, float v, bool shaded) const {
+        float wave = 2.8f * std::sin(.043f * u + 4 * v) + .9f * std::sin(.058f * u - 9 * v);
+        if (hair->coily)
+            wave += 1.9f * std::sin(140 * v + 5 * ripple(u / 17)) + 1.1f * std::sin(83 * v + .23f * u);
         const float strand = (u + wave) / 1.78f;
         const auto i = static_cast<std::size_t>(strand);
         const float across = std::abs(fraction(strand) - .5f);
@@ -1223,31 +1297,91 @@ struct AnatomicalHead {
         const float broad = .07f * ripple(u / 29 + 200);
         const float tone = .84f + .13f * fibre + .085f * group - .19f * across + streak + broad;
         const float bleached = .44f * std::max(0.f, fibre + .3f * group);
-        // The sun reaches the ends. The roots lie in the shade of the mass.
-        const float light = 1.03f - .05f * ramp(0, .3f, v) - .28f * ramp(.52f, .97f, v);
-        const float tip = v - .005f - .15f * square(length);
-        const float root = .99f - .04f * length - v;
-        const float width = .62f * std::min(ramp(0, .05f, tip), ramp(0, .05f, root));
+        const auto colour = dye * tone + Vec3(24, 20, 15) * bleached;
+        // Both the shade and the roots come close to the tone of the scalp,
+        // so a sheet fades into the skin at the outline.
+        if (shaded)
+            return Vec4(.70f * colour, 255);
+        const float light = 1.03f - .05f * ramp(0, .3f, v) - .33f * ramp(.70f, 1, v);
+        const float width = .8f * ramp(0, .05f, v - .005f - .15f * square(length));
         const float solid = std::clamp(.5f + 2.3f * (width - across - .02f), 0.f, 1.f);
-        return Vec4((dye * tone + Vec3(24, 20, 15) * bleached) * light, 255 * solid);
+        return Vec4(colour * light, 255 * solid);
+    }
+
+    // One lock to a cell. Its strands start close together at the roots, gather
+    // again towards the ends, and leave gaps of every width between them.
+    void paintLock(u32 cell) const {
+        auto& image = actor.surface.picture;
+        const auto unit = static_cast<float>(zoom);
+        const float start = Haircut::kCellStart + Haircut::kCellWidth * static_cast<float>(cell);
+        const auto left = static_cast<u32>(unit * start);
+        const auto right = std::min(512 * zoom, static_cast<u32>(unit * (start + Haircut::kCellWidth)));
+        for (u32 y = 64 * zoom; y < 160 * zoom; ++y)
+            for (u32 x = left; x < right; ++x)
+                image.at(x, y) = pixel(.62f * dye, 0);
+
+        const bool loose = cell >= Haircut::kFullCells;
+        const u32 count = loose ? 5 : 15;
+        for (u32 k = 0; k < count; ++k) {
+            const u32 seed = 97 * cell + 13 * k;
+            const auto pick = [&](u32 kind) { return .5f + .5f * noise[(seed + 41 * kind) % 512]; };
+            // Paint from the back of the lock to the front, in mixed order.
+            const float order = static_cast<float>(7 * k % count) + .2f + .6f * pick(0);
+            const float place = 2 * order / static_cast<float>(count) - 1;
+            const float back = glm::mix(.70f, 1.f, static_cast<float>(k) / static_cast<float>(count - 1));
+            const float ending = .02f + .28f * square(pick(1)) + .08f * std::abs(place);
+            const float root = 1 - .09f * pick(2), half = (loose ? .42f : .62f) + .30f * pick(3);
+            const float gathered = .38f + .42f * pick(4);
+            const float bend = 1.8f * (pick(5) - .5f), turn = 6.3f * pick(6);
+            const float bleached = .44f * std::max(0.f, 2 * pick(8) - 1);
+            const auto tint = (dye * (.80f + .26f * pick(7)) + Vec3(24, 20, 15) * bleached) * back;
+            for (u32 y = 64 * zoom; y < 160 * zoom; ++y) {
+                const float row = (static_cast<float>(y) + .5f) / unit;
+                const float v = (row - Haircut::kPanelTop) / Haircut::kPanelHeight;
+                const float taper = std::min(ramp(0, .17f, v - ending), ramp(0, .08f, root - v));
+                if (taper <= 0)
+                    continue;
+                const float spread = glm::mix(gathered, 1.f, ramp(0, .6f, v)) * (1 - .2f * ramp(.75f, 1, v));
+                float off = 7.1f * place * spread + bend * std::sin(2.6f * v + turn);
+                if (hair->coily)
+                    off += .9f * std::sin(88 * v + turn);
+                off = std::clamp(off, half - Haircut::kCellHalf, Haircut::kCellHalf - half);
+                const float middle = unit * (start + .5f * Haircut::kCellWidth + off);
+                const float wide = unit * half * taper;
+                const auto shade = tint * (1.04f - .33f * ramp(.62f, 1, v));
+                const auto from = std::max(left, static_cast<u32>(middle - wide - .5f));
+                for (u32 x = from; x < right; ++x) {
+                    const float away = static_cast<float>(x) + .5f - middle;
+                    if (away > wide + .5f)
+                        break;
+                    const float cover = std::clamp(wide + .5f - std::abs(away), 0.f, 1.f);
+                    auto& texel = image.at(x, y);
+                    const float side = 1 - .20f * std::min(1.f, square(away / std::max(.5f, wide)));
+                    const auto mixed = glm::mix(Vec3(texel.r, texel.g, texel.b), shade * side, cover);
+                    texel = pixel(mixed, std::max(static_cast<float>(texel.a), 255 * cover));
+                }
+            }
+        }
     }
 
     void paintHair() const {
         auto& image = actor.surface.picture;
         // Fibres are two texels wide on the full sheet. Average them on half.
         const u32 step = 2 / zoom;
+        const auto cells = static_cast<u32>(Haircut::kCellStart) * zoom;
         for (u32 y = 64 * zoom; y < 160 * zoom; ++y) {
-            for (u32 x = 42 * zoom; x < 512 * zoom; ++x) {
+            const float row = (static_cast<float>(y) + .5f) / static_cast<float>(zoom);
+            const float v = (row - Haircut::kPanelTop) / Haircut::kPanelHeight;
+            for (u32 x = 42 * zoom; x < cells; ++x) {
                 Vec4 sum(0);
-                for (u32 k = 0; k < step * step; ++k) {
-                    const auto u = static_cast<float>(x * step + k % step);
-                    const auto row = static_cast<float>(y * step + k / step);
-                    sum += strandTone(u, (row + .5f - 136) / 172);
-                }
-                sum /= static_cast<float>(step * step);
+                for (u32 k = 0; k < step; ++k)
+                    sum += strandTone(static_cast<float>(x * step + k), v, x >= 170 * zoom);
+                sum /= static_cast<float>(step);
                 image.at(x, y) = pixel(Vec3(sum), sum.w);
             }
         }
+        for (u32 cell = 0; cell < Haircut::kCells; ++cell)
+            paintLock(cell);
     }
 
     // The two UV charts sample the same pigment on their shared edge.
@@ -1405,7 +1539,9 @@ struct AnatomicalHead {
                 const float rim = std::sin(tilt), off = globe * rim;
                 const Vec3 d(std::cos(tilt), rim * std::cos(turn), rim * std::sin(turn));
                 const auto p = centre + d * globeAt(off);
-                const float e = side * (p.y - centre.y), h = std::clamp(p.z - kEyeHeight, -5.3f, 5.3f);
+                // The rim lies deep in the socket. Keep it out of the teeth.
+                const float e = std::clamp(side * (p.y - centre.y), -9.2f, 9.2f);
+                const float h = std::clamp(p.z - kEyeHeight, -5.3f, 5.3f);
                 // The same joint shuts the lid. Limit how far it rolls the
                 // globe, so that the iris stays behind the lower margin.
                 const float room = std::min(p.z, kEyeHeight) - margin(lower, 0) + 2.3f;
@@ -1429,14 +1565,14 @@ struct AnatomicalHead {
             shell(
                 actor, 2, 72,
                 [&](float u, float v) {
-                    const float y = 12.2f * (2 * u - 1);
-                    const float gap = std::pow(1 - std::abs(std::sin(kPi * y / 4.5f)), 6.f);
+                    const float y = 12.2f * (2 * u - 1), gap = ramp(.5f, .05f, toothGap(y, below));
                     // The upper row overlaps the lower one and shows in speech.
-                    const float edge = below ? 872.5f - .5f * gap : 871.6f + .8f * gap;
+                    const float edge = below ? 872.5f - .4f * gap : 871.6f + .6f * gap;
                     const float z = below ? glm::mix(865.5f, edge, v) : glm::mix(edge, 880.f, v);
-                    const float x = lipDepth - (below ? 6.6f : 5.4f) - .052f * y * y - .45f * gap;
-                    const Vec2 uv((330 + .1f * y) / 512, 496.f / 512);
-                    return Sample{{x, y, z}, uv, .36f, 0, below ? 1.f : 0.f};
+                    const float x = lipDepth - (below ? 7.2f : 6.f) - .058f * y * y - .4f * gap;
+                    const float across = below ? kTeethApart + kToothLength * (1 - v) : kToothLength * v;
+                    const Vec2 uv = Vec2(kTeeth + across, 482 + 2.2f * y) / 512.f;
+                    return Sample{{x, y, z}, uv, .30f, 0, below ? 1.f : 0.f};
                 },
                 false);
         }
