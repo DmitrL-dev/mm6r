@@ -147,7 +147,9 @@ jobs:
         run: cmake --preset ci
       - name: Build
         if: env.FULL == 'true'
-        run: cmake --build --preset ci
+        # Let Ninja report independent compiler errors in one run. It still
+        # exits nonzero on any error, and the matrix remains fail-fast.
+        run: cmake --build --preset ci -- -k 0
       - name: Test
         if: env.FULL == 'true'
         run: ctest --preset ci
