@@ -7,12 +7,15 @@
 #include <chrono>
 #include <cstddef>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
 #include "support/data_path.h"
+#include "support/temp_dir.h"
 
 using mm6r::app::LoadList;
 
@@ -160,6 +163,70 @@ TEST_CASE("the Save window: a save keeps its name, the word for none too, and is
     CHECK(check.window.typing());
 }
 
+TEST_CASE("a quick save or load follows the same slot across path spellings, never a separate file") {
+    namespace fs = std::filesystem;
+    using mm6r::app::rememberSavedSlot;
+    const mm6r::test::TempDir folder;
+    folder.write("Saves/save000.mm6", "manual");
+    folder.write("Saves/AutoSave.MM6", "automatic");
+    folder.write("Other/save000.mm6", "another game");
+    folder.write("Other/AutoSave.MM6", "another autosave");
+    folder.write("VirtualStore/AutoSave.MM6", "new autosave");
+    const auto root = fs::canonical(folder.path());
+    const auto saves = root / "Saves";
+    const auto manual = saves / "save000.mm6";
+    const auto automatic = saves / "AutoSave.MM6";
+    const mm6r::app::SharedFolder store{.written = root / "VirtualStore", .under = saves};
+    const auto target = store.write(manual.filename());
+    const auto shadow = store.write(automatic.filename());
+    const auto afterAutosave = [&](std::optional<fs::path> played) {
+        rememberSavedSlot(played, store, shadow);
+        return played;
+    };
+    const std::vector<mm6r::app::SaveSlot> slots{{.file = target, .readFrom = manual}};
+    CHECK(mm6r::app::slotOf(slots, saves / "." / "save000.mm6") == 0);
+    CHECK_FALSE(mm6r::app::slotOf(slots, root / "Other" / manual.filename()).has_value());
+    CHECK_FALSE(afterAutosave(std::nullopt).has_value());
+    CHECK(afterAutosave(manual) == manual);
+    const auto other = root / "Other" / automatic.filename();
+    CHECK(afterAutosave(other) == other);
+    CHECK(afterAutosave(saves / "." / automatic.filename()) == shadow);
+    std::optional<fs::path> played = automatic;
+    rememberSavedSlot(played, store, target);
+    CHECK(played == target);
+    CHECK(afterAutosave(played) == target);
+    // On Windows the build and temporary directory can be on different drives.
+    const auto relative = saves.lexically_relative(fs::current_path());
+    if (!relative.empty()) {
+        CHECK(afterAutosave(relative / automatic.filename()) == shadow);
+        CHECK(mm6r::app::slotOf(slots, relative / manual.filename()) == 0);
+    }
+    const auto upper = saves / "." / "SAVE000.MM6";
+    if (fs::exists(upper)) {
+        REQUIRE(fs::equivalent(upper, manual));
+        CHECK(mm6r::app::slotOf(slots, upper) == 0);
+        CHECK(afterAutosave(saves / "autosave.mm6") == shadow);
+    } else {
+        folder.write("Saves/SAVE000.MM6", "distinct");
+        REQUIRE_FALSE(fs::equivalent(upper, manual));
+        CHECK_FALSE(mm6r::app::slotOf(slots, upper).has_value());
+        std::error_code error;
+        const auto link = saves / "autosave.mm6";
+        fs::create_hard_link(automatic, link, error);
+        if (!error)
+            CHECK(afterAutosave(link) == link);
+    }
+#if !defined(_WIN32)
+    // The OS resolves '..' after following the link. A lexical comparison
+    // would overwrite the local party when playing from Other.
+    fs::create_directory(root / "Other" / "child");
+    fs::create_directory_symlink(root / "Other" / "child", saves / "link");
+    const auto remote = saves / "link" / ".." / manual.filename();
+    REQUIRE(fs::equivalent(remote, root / "Other" / manual.filename()));
+    CHECK_FALSE(mm6r::app::slotOf(slots, remote).has_value());
+#endif
+}
+
 TEST_CASE("the saves' windows open with the last save made picked and in the rows") {
     using Time = std::filesystem::file_time_type;
     using std::chrono::seconds;
@@ -183,7 +250,6 @@ TEST_CASE("the saves' windows open with the last save made picked and in the row
                                          saved("saves/save001.mm6", 30),
                                          {.file = "saves/save002.mm6", .vacant = true, .name = "Nothing"}};
     CHECK(mm6r::app::slotOf(own, "saves/save000.mm6") == 1);
-    CHECK(mm6r::app::slotOf(own, "saves/./SAVE000.MM6") == 1);
     CHECK(mm6r::app::slotOf(own, "saves/save002.mm6") == 3);
     CHECK_FALSE(mm6r::app::slotOf(own, "saves/AutoSave.MM6").has_value());
     CHECK_FALSE(mm6r::app::slotOf(own, "elsewhere/save000.mm6").has_value());

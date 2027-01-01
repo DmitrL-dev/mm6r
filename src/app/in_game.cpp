@@ -4178,12 +4178,7 @@ void InGame::storeSaves(const core::Image& picture) {
         const auto bytes = game::packSave(std::move(save.files), picture);
         const auto stored = bytes ? game::storeSave(save.file, bytes.value()) : bytes.error();
         if (stored) {
-            // Only a successful manual save changes the slot played. An
-            // autosave can move that same slot from the installation to VirtualStore.
-            if (save.file != m_saves.write("AutoSave.MM6") ||
-                (m_saves.under && m_playedFrom == *m_saves.under / "AutoSave.MM6")) {
-                m_playedFrom = save.file;
-            }
+            rememberSavedSlot(m_playedFrom, m_saves, save.file);
             m_world.logStored(save.file, save.logged, save.logHash); // the log there now, not kept
         }
         if (!stored) {

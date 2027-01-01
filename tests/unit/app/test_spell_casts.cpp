@@ -1301,6 +1301,17 @@ TEST_CASE("game: the quick save writes into the save the game was loaded from or
         CHECK(std::ranges::equal(bytes(base), original));
         check.quickLoad();
         CHECK(check.game->takeLoad() == shadow);
+        const auto replay = [&](const std::filesystem::path& alias) {
+            REQUIRE(std::filesystem::equivalent(alias, base));
+            check.game->setPlayedFrom(alias);
+            check.autosave();
+            check.quickLoad();
+            CHECK(check.game->takeLoad() == shadow);
+            CHECK(std::ranges::equal(bytes(base), original));
+        };
+        const auto relative = std::filesystem::relative(base);
+        if (!relative.empty())
+            replay(relative);
         // An autosave must never redirect a manual slot.
         check.game->setPlayedFrom(first);
         check.autosave();
@@ -1341,7 +1352,8 @@ TEST_CASE("game: the quick save writes into the save the game was loaded from or
             REQUIRE(std::filesystem::equivalent(lower, base));
             const auto loaded = mm6r::game::openSave(lower);
             REQUIRE(loaded.ok());
-            CHECK(loaded.value().file == lower);
+            REQUIRE(loaded.value().file == lower);
+            replay(loaded.value().file);
         }
         // Loaded from the autosave: none of its own, the Save window opens.
         check.game->setPlayedFrom(shadow);
