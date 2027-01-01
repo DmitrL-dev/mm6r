@@ -840,6 +840,20 @@ void IndoorScene::drawShadows(const ShadowMap& shadows,
     }
 }
 
+void IndoorScene::drawRoomShadows(const ShadowMap& shadows, double seconds) const {
+    for (const auto& batch : m_state->batches) {
+        if (batch.water || batch.modernOnly || batch.roomSurface == LightingUniforms::kRoomGlass)
+            continue;
+        const auto& frame = batch.frameAt(seconds);
+        bgfx::setVertexBuffer(0, batch.vertices);
+        bgfx::setIndexBuffer(batch.indices);
+        if (frame.opaqueShadow)
+            shadows.submitOpaque(0, frame.picture().handle());
+        else
+            shadows.submit(0, frame.picture().handle());
+    }
+}
+
 void IndoorScene::drawFireShadows(const FireShadows& shadows, double seconds,
                                   std::span<const std::vector<bool>> near, bool modern) const {
     for (const auto& batch : m_state->batches) {

@@ -223,8 +223,19 @@ public:
         bgfx::setUniform(m_reach, reach.data());
         const std::array<float, 4> wave{lighting.reachSeconds, 0.0f, 0.0f, 0.0f};
         bgfx::setUniform(m_reachWave, wave.data());
+        // In the same visit the vectors of the sky and the clouds carry the
+        // light of the room instead (fs_world.sc names them).
+        if (window) {
+            const auto& inside = room.daylight;
+            const Vec4 beam(inside.towards, inside.half), strength(inside.beam, inside.tier);
+            const Vec4 fill(inside.fill, inside.hostShare);
+            bgfx::setUniform(m_sun, &beam.x);
+            bgfx::setUniform(m_moon, &strength.x);
+            bgfx::setUniform(m_moonLight, &fill.x);
+            bgfx::setUniform(m_cloudPlane, &inside.rose.x);
+        }
         const auto& shadows = lighting.shadows;
-        const bool shaded = shadows.on && sun.on;
+        const bool shaded = shadows.on && (sun.on || window);
         const bool clouded = sun.on && lighting.cloudPlane.x > 0.0f;
         const std::array<float, 4> shadow{shaded ? 1.0f : 0.0f, shadows.texelShare, clouded ? 1.0f : 0.0f,
                                           shadows.fade};

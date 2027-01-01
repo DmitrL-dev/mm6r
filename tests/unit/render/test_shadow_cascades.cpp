@@ -123,6 +123,24 @@ TEST_CASE("shadowCascades: a light straight above does not break the view") {
     CHECK(inside(cascades[0], Vec3(10.0f, 600.0f, 0.0f), false));
 }
 
+TEST_CASE("boxCascade: one square takes in a whole room from any side") {
+    const Vec3 low(-384.0f, 0.0f, 0.0f), high(384.0f, 872.0f, 704.0f);
+    for (const bool homogeneous : {false, true}) {
+        for (const Vec3 light : {Vec3(0, 0, 1), Vec3(1, 0, .05f), Vec3(-.4f, .7f, .5f), Vec3(0, -1, .3f)}) {
+            const auto square = mm6r::render::boxCascade(light, low, high, kResolution, homogeneous);
+            for (int i = 0; i < 8; ++i) {
+                const Vec3 corner(i & 1 ? high.x : low.x, i & 2 ? high.y : low.y, i & 4 ? high.z : low.z);
+                CHECK(inside(square, corner, homogeneous));
+            }
+            const Vec3 middle = (low + high) * 0.5f;
+            CHECK(clip(square, middle + light * 100.0f).z < clip(square, middle).z);
+            // Fine enough for the bar of a window, 6 wide.
+            CHECK(square.texel < 1.0f);
+            CHECK(square.texel > 0.0f);
+        }
+    }
+}
+
 TEST_CASE("shadowCoverage: casters in the core of a square need only that depth map") {
     for (const bool homogeneous : {false, true}) {
         for (const auto light : {Vec3(0, 0, 1), glm::normalize(Vec3(1, 0, 0.07f))}) {

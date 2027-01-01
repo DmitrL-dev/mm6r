@@ -20,10 +20,15 @@ namespace mm6r::assets {
 // more: the warm of a wood fire.
 inline constexpr Vec3 kFireColour{1.25f, 0.68f, 0.3f};
 
+// The glass a light shines through: a window seen from the street, one seen
+// from inside a furnished room, or the round window of a chapel.
+enum class Pane { Street, Room, Rose };
+
 // A fire's light for a frame: where it stands, how far it reaches, its
 // colour as strong as it flickers now, its sector (0: none) and which fire
-// of the map's it is, from 1 (0: none). A lit window shines only one way:
-// `outward`, level and of length 1 (0: a flame, all round).
+// of the map's it is, from 1 (0: none). A window shines only one way:
+// `outward`, level and of length 1 (0: a flame, all round), as large as its
+// `pane`.
 struct FireLight {
     Vec3 position{0.0f};
     float radius = 0.0f;
@@ -31,6 +36,7 @@ struct FireLight {
     std::size_t sector = 0;
     std::size_t id = 0;
     Vec3 outward{0.0f};
+    Pane pane = Pane::Street;
 };
 
 // The opening of a glazed bay in an outdoor wall: its middle and the way it

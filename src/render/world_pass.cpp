@@ -6,6 +6,7 @@
 #include "mm6r/shaders/finish.h"
 
 #include <glm/common.hpp>
+#include <glm/exponential.hpp>
 #include <glm/geometric.hpp>
 
 #include <algorithm>
@@ -161,7 +162,7 @@ bool WorldPass::begin(IVec2 size, bgfx::FrameBufferHandle destination, const Cam
 void WorldPass::light(const IndoorLighting& lighting) {
     const auto& sun = lighting.daylight;
     const auto& shadows = lighting.shadows;
-    if (!m_frame || !m_frame->outdoors || !bgfx::isValid(m_shafts) || !sun.on || !shadows.on) {
+    if (!m_frame || !bgfx::isValid(m_shafts) || !shadows.on) {
         return;
     }
     const auto& camera = m_frame->camera;
@@ -170,6 +171,28 @@ void WorldPass::light(const IndoorLighting& lighting) {
     const Vec3 forward = camera.forward(), right = camera.right();
     // The rows of the depth picture run from the top but in OpenGL.
     const Vec3 up = glm::cross(right, forward) * (sceneFromBottom() ? high : -high);
+    if (!m_frame->outdoors) {
+        const auto& room = lighting.room.daylight;
+        if (!lighting.hasRoomWindow() || room.half <= 0.0f) {
+            return;
+        }
+        // Dust and the smoke of the hearth, thicker than any air outside.
+        constexpr float kDust = 0.0011f;
+        Air air;
+        air.view = {Vec4(lighting.eye, kDust), Vec4(forward, 0.0f), Vec4(right * wide, room.half),
+                    Vec4(up, lighting.room.window.bounds.x)};
+        air.light = Vec4(room.towards, 0.0f);
+        air.tint = Vec4(glm::sqrt(room.beam) * 0.42f, 1.0f);
+        for (std::size_t i = 0; i < kShaftSquares; ++i) {
+            air.squares[i] = shadows.lookup[i];
+            air.depths[i] = shadows.textures[i];
+        }
+        m_air = air;
+        return;
+    }
+    if (!sun.on) {
+        return;
+    }
     // Low sun lies along the morning and evening damp. Rain leaves more.
     const float low = 1.0f - glm::smoothstep(0.10f, 0.50f, sun.direction.z);
     const float mist = std::clamp(lighting.mist.a, 0.0f, 1.0f);

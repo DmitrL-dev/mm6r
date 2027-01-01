@@ -20,6 +20,7 @@ mm6r_add_module(render
         frame_data.cpp
         graphics_api.cpp
         renderer.cpp
+        room_light.cpp
         outdoor_background.cpp
         precipitation.cpp
         precipitation_pass.cpp

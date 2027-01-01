@@ -95,9 +95,10 @@ public:
     // After beginFrame and before drawing the map. Returns false if the
     // device cannot render to the additional colour and depth targets.
     [[nodiscard]] static bool enhanceWorld(const Camera& camera, bool outdoors);
-    // After enhanceWorld for an outdoor map: lets the sun or the moon of
-    // `lighting` stand in the air, with the shafts its shadows and clouds cut
-    // into it. Nothing without shadows, or where the device cannot draw them.
+    // After enhanceWorld: lets the sun or the moon of `lighting` stand in the
+    // air, with the shafts its shadows and clouds cut into it, or in a
+    // furnished room the beams of its side windows. Nothing without shadows,
+    // or where the device cannot draw them.
     static void lightAir(const IndoorLighting& lighting);
     // Submits the frame.
     static void endFrame();

@@ -15,6 +15,7 @@
 #include "mm6r/data/odm.h"
 #include "mm6r/render/portal_visibility.h"
 #include "mm6r/render/renderer.h"
+#include "mm6r/render/room_light.h"
 #include "mm6r/render/shadow_cascades.h"
 
 #include <glm/common.hpp>
@@ -925,21 +926,17 @@ std::unique_ptr<MapViewLoad> MapViewLoad::indoor(const assets::AssetCatalog& cat
                 if (sprite.kind == assets::SpritePlacement::Kind::Monster && sprite.monster == 0)
                     sprite.courtier = true;
         }
-        for (const auto& flame : assets::furnishingFires(*room)) {
-            const bool hearth = flame.height > 20;
-            view->m_fireFeet.push_back(flame.base);
-            view->m_fires.push_back({.base = flame.base,
-                                     .head = hearth ? 24.0f : 2.2f,
-                                     .flame = flame.height,
-                                     .sector = 1,
-                                     .seed = static_cast<float>(view->m_fires.size()) * 7.31f,
-                                     .pileDepth = hearth ? 6.0f : 0.0f,
-                                     .pileWidth = hearth ? 61.0f : 0.0f,
-                                     .mouth = hearth ? 40.0f : 2.4f,
-                                     .pace = hearth ? 0.91f : 0.62f,
-                                     .light = hearth ? 540.0f : 214.0f,
-                                     .rag = hearth});
-        }
+        // The shell names none of the original's decorations, so these are
+        // all the fires it has.
+        view->m_shell = roomShell(geometry, room->size);
+        view->m_fires = roomFires(*room);
+        for (const auto& fire : view->m_fires)
+            view->m_fireFeet.push_back(fire.base);
+        load->m_work.add(1, [view] {
+            if (auto shadows = ShadowMap::create(1))
+                view->m_shadows = std::move(shadows).value();
+            return core::Result<void>{};
+        });
     }
     view->m_drawList = view->m_sprites;
     const auto decorationLights = assets::spriteLights(view->m_sprites);
@@ -1188,28 +1185,21 @@ void MapView::draw(const Camera& current, IVec2 viewport, double seconds, float 
     }
     IndoorLighting light = lighting(hour, options);
     light.modern = modern;
+    light.sky = options.sky;
+    light.room = options.room;
     // Our fires' lights for the frame, the nearest of the sectors seen.
     m_fireLights.clear();
-    for (std::size_t index = 0; index < m_fires.size(); ++index) {
-        const auto& fire = m_fires[index];
-        if (fire.light > 0.0f) {
-            const float flicker = assets::fireFlicker(seconds, fire.seed);
-            // From a third of the flame's height, rising and sinking with
-            // it as it flickers and swaying a little aside, so that the
-            // shadows flicker, lengthen and shorten with the flame.
-            constexpr float kHeight = 0.3f;
-            constexpr float kRise = 0.6f;  // of the flame's height a whole flicker's range
-            constexpr float kSway = 0.06f; // of the flame's height aside
-            const float tall = fire.flame * fire.pixel;
-            const float sway = kSway * tall;
-            const Vec3 moved((assets::fireFlicker(seconds, fire.seed + 31.0f) - 0.935f) * 2.0f * sway,
-                             (assets::fireFlicker(seconds, fire.seed + 57.0f) - 0.935f) * 2.0f * sway,
-                             (flicker - 1.0f) * kRise * tall);
-            m_fireLights.push_back({.position = fire.base + Vec3(0.0f, 0.0f, kHeight * tall) + moved,
-                                    .radius = fire.light * (0.9f + (0.1f * flicker)),
-                                    .colour = assets::kFireColour * flicker,
-                                    .sector = fire.sector,
-                                    .id = index + 1});
+    RoomLight furnished;
+    if (modern && m_shell) {
+        const bool signedDepth = ShadowMap::homogeneousDepth();
+        furnished = lightRoom(*m_shell, m_fires, camera, seconds, light.room, signedDepth);
+        m_fireLights = std::move(furnished.flames);
+    } else {
+        for (std::size_t index = 0; index < m_fires.size(); ++index) {
+            if (m_fires[index].light > 0.0f) {
+                m_fireLights.push_back(flameLight(m_fires[index], seconds));
+                m_fireLights.back().id = index + 1;
+            }
         }
     }
     // The objects that burn (a fireball flying, bursting) light as fires do.
@@ -1269,6 +1259,8 @@ void MapView::draw(const Camera& current, IVec2 viewport, double seconds, float 
         std::ranges::copy(assets::nearestFireLights(lamps, {}, camera.position, places),
                           std::back_inserter(m_fireLights));
     }
+    // A furnished room's windows follow its fires in the same way.
+    std::ranges::copy(furnished.panes, std::back_inserter(m_fireLights));
     light.fires = m_fireLights;
     // Outdoors the fires cast shadows only in the dark (the user's wish): by
     // day they would not show, and a fire's shadow dimming the rest of the
@@ -1315,8 +1307,6 @@ void MapView::draw(const Camera& current, IVec2 viewport, double seconds, float 
         }
         light.fireShadows = m_fireShadows->look();
     }
-    light.sky = options.sky;
-    light.room = options.room;
     if (modern && (!m_streetMarks.empty() || !m_stations.empty()) && options.sky.atmosphere.active) {
         const auto& air = options.sky.atmosphere;
         light.room.active = true;
@@ -1409,8 +1399,13 @@ void MapView::draw(const Camera& current, IVec2 viewport, double seconds, float 
         }
         light.shadows = m_shadows->look();
         light.shadows.fade = 1.0f - strength;
+    } else if (m_shadows && furnished.beam && options.shadows) {
+        // Nobody stands where the beam falls: the host keeps to the recess.
+        m_shadows->begin(std::span(&*furnished.beam, 1));
+        m_scene->drawRoomShadows(*m_shadows, seconds);
+        light.shadows = m_shadows->look();
     }
-    if (modern && outdoor()) {
+    if (modern) {
         Renderer::lightAir(light);
     }
     // The world mirrored under the water, at half the size, for the water

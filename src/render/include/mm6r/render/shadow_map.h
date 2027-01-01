@@ -9,6 +9,7 @@
 #include <array>
 #include <cstddef>
 #include <memory>
+#include <span>
 
 namespace mm6r::render {
 
@@ -32,15 +33,17 @@ class ShadowMap {
 public:
     static constexpr int kResolution = 2048;
 
-    static core::Result<std::unique_ptr<ShadowMap>> create();
+    // With `squares` depth textures of 16 MB each: all of them outdoors, one
+    // for a furnished room, which the first square holds whole.
+    static core::Result<std::unique_ptr<ShadowMap>> create(std::size_t squares = kShadowCascades);
     ~ShadowMap();
 
     ShadowMap(const ShadowMap&) = delete;
     ShadowMap& operator=(const ShadowMap&) = delete;
 
     // Between Renderer::beginFrame and the world: clears the squares and
-    // sets the light's view of each.
-    void begin(const std::array<ShadowCascade, kShadowCascades>& cascades);
+    // sets the light's view of each, as many as were created.
+    void begin(std::span<const ShadowCascade> cascades);
     // Draws the vertex and index buffers set (positions and texture
     // coordinates as assets::WorldVertex) into square `cascade`: their depth
     // where `texture` shows.
@@ -52,7 +55,8 @@ public:
     // `place` and `air` are its u_uvOffset and u_water. Only where bendsCover().
     void submitCover(std::size_t cascade, u16 texture, Vec4 place, Vec4 air) const;
     [[nodiscard]] bool bendsCover() const;
-    // The squares of the last begin, for the world shader.
+    // The squares of the last begin, for the world shader. The first stands
+    // in for those not created.
     [[nodiscard]] ShadowLook look() const;
     // Whether the depth runs -1..1 (OpenGL), for shadowCascades.
     [[nodiscard]] static bool homogeneousDepth();

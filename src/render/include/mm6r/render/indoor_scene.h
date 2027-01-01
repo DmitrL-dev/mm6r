@@ -14,6 +14,7 @@
 #include "mm6r/render/outdoor_background.h"
 #include "mm6r/render/shadow_map.h"
 
+#include <glm/common.hpp>
 #include <glm/geometric.hpp>
 
 #include <array>
@@ -45,6 +46,21 @@ struct RoomWindow {
     Vec3 bounds{0};
 };
 
+// The light of a generated room under the sky, linear and in the room's own
+// coordinates. RoomWeather::admit sets what comes from outside, lightRoom
+// (room_light.h) the rest.
+struct RoomDaylight {
+    bool on = false;
+    Vec3 towards{0};     // the way to the sun or the moon
+    Vec3 beam{0};        // its light behind the glass
+    Vec3 sky{0};         // what the sky sends through a pane
+    Vec3 fill{0};        // all of it and the fires' light returned by the walls
+    float hostShare = 0; // how much of that the host takes (1: no window of their own)
+    float half = 0;      // half the room's width, 0 where no beam comes in
+    float tier = 0;      // how far above the lower windows the upper row stands, 0: none
+    Vec4 rose{0};        // the round window: its plane y, middle z, radius (0: none), the way it faces
+};
+
 // What reaches a clue on a door frame, inside the room or behind its windows.
 struct RoomWeather {
     Vec4 clue{0};    // water, frost, draught, impact
@@ -54,6 +70,7 @@ struct RoomWeather {
     bool active = false;
     RoomWindow window{};
     Vec3 incident{0}; // linear light entering through the window
+    RoomDaylight daylight{};
 
     // The door's side vector is the room's +X in the outdoor map. The
     // sky already includes twilight, fog and eclipses. Only the direct
@@ -61,19 +78,33 @@ struct RoomWeather {
     void admit(RoomWindow opening, Vec2 side, const assets::Daylight& sky, const assets::Atmosphere& air) {
         window = {};
         incident = Vec3(0);
-        if (!sky.on || !air.active || opening.centre.x == 0)
+        daylight = {};
+        if (!sky.on || !air.active)
             return;
-        window = opening;
-        const Vec2 facing = opening.centre.x < 0 ? -side : side;
         auto light = sky;
         light.direct *= 1.f - .92f * air.cover;
+        const float clear = 1.f - (.23f * air.weather.x + .12f * air.weather.y + .26f * glass.y);
+        const Vec3 dome = Vec3(4.1f, 5.0f, 6.2f) * light.ambient * light.ambient;
+        const Vec3 strike(1.3f, 1.7f, 2.3f);
+        daylight.on = true;
+        daylight.towards = {glm::dot(Vec2(sky.direction), side),
+                            glm::dot(Vec2(sky.direction), Vec2(-side.y, side.x)), sky.direction.z};
+        daylight.sky = (dome + strike * air.events.x) * clear;
+        // Seen from a dim room even the moon leaves its mark on the floor.
+        // Near the horizon the street's other houses stand in the way.
+        const Vec3 direct = light.direct * Vec3(1.24f, 1.15f, 1.035f);
+        const Vec3 through = direct * direct * glm::smoothstep(.03f, .16f, sky.direction.z) * clear;
+        daylight.beam = through * glm::mix(4.2f, 1.9f, glm::smoothstep(0.f, .3f, through.g));
+        // Without a window the counter sees, the others still light the room.
+        window.bounds = opening.bounds;
+        if (opening.centre.x == 0)
+            return;
+        window.centre = opening.centre;
+        const Vec2 facing = opening.centre.x < 0 ? -side : side;
         const auto beam = assets::daylit(light, Vec3(facing, 0)) - light.ambient;
         const Vec2 bolt(std::cos(air.events.y), std::sin(air.events.y));
         const float flash = air.events.x * (1.f + .42f * glm::dot(facing, bolt));
-        const float glassLoss = .23f * air.weather.x + .12f * air.weather.y + .26f * glass.y;
-        incident = (Vec3(4.1f, 5.0f, 6.2f) * light.ambient * light.ambient + beam * beam +
-                    Vec3(1.3f, 1.7f, 2.3f) * flash) *
-                   (1.f - glassLoss);
+        incident = (dome + beam * beam + strike * flash) * clear;
     }
 };
 
@@ -108,8 +139,8 @@ struct IndoorLighting {
     // Outdoors: our own light of the sun or the moon and of the sky, in
     // place of `uniformDarkness` while on (the lights near still add theirs).
     assets::Daylight daylight{};
-    // Outdoors under it: the shadows of the frame (ShadowMap::look); what
-    // lies in one takes no direct light.
+    // Outdoors under it, or in a furnished room under the sky: the shadows of
+    // the frame (ShadowMap::look); what lies in one takes no direct light.
     ShadowLook shadows{};
     // A sprite: with w 1, the one point whose shadow it takes (xyz), and its
     // tint there in the shadow (`shade`, rgb) in place of the tint it is
@@ -223,6 +254,9 @@ public:
     // trim casts shadows only with modern lighting.
     void drawShadows(const ShadowMap& shadows, const std::array<ShadowCascade, kShadowCascades>& cascades,
                      double seconds, bool modern = false) const;
+    // A furnished room into the first square of `shadows` (after begin): the
+    // whole of it but the glass, which lets the light in.
+    void drawRoomShadows(const ShadowMap& shadows, double seconds) const;
     // The depth of its faces round each fire of `shadows` (after
     // FireShadows::begin), into every side of it: those of the sectors
     // flagged in `near` for that fire (see visibleSectors' flags).

@@ -149,6 +149,22 @@ void plume(std::vector<Particle>& particles, const Fire& fire, Vec3 seat, double
 
 } // namespace
 
+assets::FireLight flameLight(const Fire& fire, double seconds) {
+    constexpr float kHeight = 0.3f; // of the flame's
+    constexpr float kRise = 0.6f;   // of the flame's height a whole flicker's range
+    constexpr float kSway = 0.06f;  // of the flame's height aside
+    const float flicker = assets::fireFlicker(seconds, fire.seed);
+    const float tall = fire.flame * fire.pixel;
+    const float sway = kSway * tall;
+    const Vec3 moved((assets::fireFlicker(seconds, fire.seed + 31.0f) - 0.935f) * 2.0f * sway,
+                     (assets::fireFlicker(seconds, fire.seed + 57.0f) - 0.935f) * 2.0f * sway,
+                     (flicker - 1.0f) * kRise * tall);
+    return {.position = fire.base + Vec3(0.0f, 0.0f, kHeight * tall) + moved,
+            .radius = fire.light * (0.9f + (0.1f * flicker)),
+            .colour = assets::kFireColour * flicker,
+            .sector = fire.sector};
+}
+
 struct FireEffects::State {
     bgfx::ProgramHandle program = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle base = BGFX_INVALID_HANDLE;

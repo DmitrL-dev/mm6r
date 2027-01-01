@@ -6,7 +6,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
+#include <initializer_list>
 #include <set>
+#include <string>
 
 namespace {
 using namespace mm6r;
@@ -95,30 +98,78 @@ TEST_CASE("Room finishes: the same BLV layout carries plaster, long grain and cr
     for (auto key : {"#room-board", "#room-end"})
         CHECK(roomTexture(key, art).pixels() == beam.pixels());
 
-    std::size_t bytes = 0;
-    for (auto key : {"#room-service", "#room-wall", "#room-oak", "#room-beam", "#room-board", "#room-end"}) {
-        CAPTURE(key);
-        const auto finish = roomFinish(key);
-        REQUIRE(finish);
-        auto maps = roomMaps(*finish, art);
-        REQUIRE(maps.colour.width() >= 256);
-        REQUIRE(maps.colour.width() == maps.colour.height());
-        REQUIRE(maps.material.width() == maps.colour.width());
-        REQUIRE(maps.material.height() == maps.colour.height());
-        CHECK(std::ranges::all_of(maps.colour.pixels(), [](auto p) { return p.a == 255; }));
-        CHECK(std::ranges::any_of(maps.material.pixels(), [](auto p) { return p.r != 128 || p.g != 128; }));
-        CHECK(std::ranges::all_of(maps.material.pixels(), [](auto p) { return p.b > 110 && p.a == 1; }));
-        while (maps.material.width() > 1) {
-            bytes += 2 * maps.material.pixels().size() * sizeof(core::Rgba8);
-            maps.material = core::downsample(maps.material);
+    const auto tilted = [](core::Rgba8 p) { return p.r != 128 || p.g != 128; };
+    const auto dull = [](core::Rgba8 p) { return p.b > 110 && p.a == 1; };
+    const auto measure = [&](std::initializer_list<const char*> names) {
+        std::size_t bytes = 0;
+        for (const auto* name : names) {
+            CAPTURE(name);
+            const auto finish = roomFinish(std::string("#room-") + name);
+            REQUIRE(finish);
+            auto maps = roomMaps(*finish, art);
+            REQUIRE(maps.colour.width() >= 256);
+            REQUIRE(maps.colour.width() == maps.colour.height());
+            REQUIRE(maps.material.width() == maps.colour.width());
+            REQUIRE(maps.material.height() == maps.colour.height());
+            CHECK(std::ranges::all_of(maps.colour.pixels(), [](auto p) { return p.a == 255; }));
+            CHECK(std::ranges::any_of(maps.material.pixels(), tilted));
+            CHECK(std::ranges::all_of(maps.material.pixels(), dull));
+            while (maps.material.width() > 1) {
+                bytes += 2 * maps.material.pixels().size() * sizeof(core::Rgba8);
+                maps.material = core::downsample(maps.material);
+            }
+            bytes += 2 * sizeof(core::Rgba8);
+            CHECK(maps.material.at(0, 0).a == 1);
         }
-        bytes += 2 * sizeof(core::Rgba8);
-        CHECK(maps.material.at(0, 0).a == 1);
-    }
+        return bytes;
+    };
+    auto joinery = measure({"service", "wall", "oak", "beam", "board", "end"});
     // The extra classic textures for the shelf sides and ends have separate GPU handles.
     for (u32 side = beam.width(); side; side /= 2)
-        bytes += 2 * side * side * sizeof(core::Rgba8);
-    CHECK(bytes < 19 * 1024 * 1024);
+        joinery += 2 * side * side * sizeof(core::Rgba8);
+    CHECK(joinery < 19 * 1024 * 1024);
+    // No house has both kinds of floor, but the maps stay for the next visit.
+    const auto shell = measure({"floor", "ceiling", "stone", "vault", "flags", "court"});
+    CHECK(shell < 21 * 1024 * 1024);
+}
+
+TEST_CASE("Room finishes: joints fall on the courses and the pattern closes at the repeat") {
+    ArchitectureArt art;
+    art.quarry = core::Image(65, 65);
+    std::ranges::fill(art.quarry.pixels(), core::Rgba8{166, 159, 148, 255});
+    const auto luma = [](core::Rgba8 p) { return p.r + p.g + p.b; };
+    // Even stock leaves only the joints, the nails and the wear.
+    const auto floor = roomMaps(RoomFinish::Floor, art).colour;
+    const u32 board = floor.height() / 8;
+    for (u32 course = 0; course < 8; ++course) {
+        CAPTURE(course);
+        int seam = 0, middle = 0, ends = 0;
+        for (u32 x = 0; x < floor.width(); ++x) {
+            seam += luma(floor.at(x, course * board));
+            middle += luma(floor.at(x, course * board + board / 2));
+            ends += luma(floor.at(x, course * board + board / 2)) < luma(floor.at(x, course * board)) + 20;
+        }
+        CHECK(seam * 10 < middle * 7);
+        // A course has one or two ends, each a gap of a few texels.
+        CHECK(ends > 0);
+        CHECK(ends < 20);
+    }
+    const auto stone = roomMaps(RoomFinish::Stone, art).colour;
+    const u32 row = stone.height() / 8, block = stone.width() / 4;
+    for (u32 k = 0; k < 4; ++k) {
+        // Half bond: a joint of one course stands over the middle of the next.
+        const auto y = 2 * k * row + row / 2;
+        CHECK(luma(stone.at(k * block, y)) + 60 < luma(stone.at(k * block + block / 2, y)));
+        CHECK(luma(stone.at(k * block + block / 2, y + row)) + 60 < luma(stone.at(k * block, y + row)));
+    }
+    for (auto finish : {RoomFinish::Ceiling, RoomFinish::Stone, RoomFinish::Vault, RoomFinish::Floor}) {
+        const auto maps = roomMaps(finish, art);
+        const auto last = maps.colour.width() - 1;
+        int across = 0;
+        for (u32 y = 0; y <= last; ++y)
+            across += std::abs(luma(maps.colour.at(0, y)) - luma(maps.colour.at(last, y)));
+        CHECK(across < static_cast<int>(40 * last));
+    }
 }
 
 TEST_CASE("Street joinery sits on the exterior, with finite bounds, ranges and face normals") {

@@ -1,9 +1,14 @@
+#include "mm6r/assets/atmosphere.h"
+#include "mm6r/assets/furnishings.h"
 #include "mm6r/assets/made_images.h"
 #include "mm6r/assets/outdoor_lighting.h"
 #include "mm6r/core/png.h"
 #include "mm6r/render/canvas.h"
+#include "mm6r/render/fire_effects.h"
+#include "mm6r/render/fire_shadows.h"
 #include "mm6r/render/outdoor_background.h"
 #include "mm6r/render/renderer.h"
+#include "mm6r/render/room_light.h"
 #include "mm6r/render/shadow_map.h"
 #include "mm6r/render/sprite_billboards.h"
 #include "mm6r/rules/sky.h"
@@ -31,6 +36,7 @@
 #include "support/object_tables.h"
 #include "visual_house.h"
 #include "visual_meadow.h"
+#include "visual_room.h"
 #include "visual_street.h"
 
 namespace {
@@ -267,6 +273,28 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
 
     // Draw once per view. Advance empty frames while waiting for the
     // asynchronous readback, so neither the clock nor the camera can drift.
+    const auto develop = [&](const std::string& name, const SpriteBillboards* actors) {
+        CAPTURE(name);
+        Renderer::endFrame();
+        auto image = Renderer::takeScene();
+        Cost cost;
+        for (int i = 0; i < 12 && (!image || i < 4); ++i) {
+            renderer.value()->clearFrame(0x000000ff);
+            cost.add(*bgfx::getStats());
+            if (!image)
+                image = Renderer::takeScene();
+        }
+        reportCost(name, cost, actors);
+        REQUIRE(image.has_value());
+        REQUIRE(image->width() == 960);
+        REQUIRE(image->height() == 540);
+        // Other names only measure.
+        if (name.ends_with(".png"))
+            saveSample(output / name, *image);
+        const auto red = std::ranges::minmax_element(image->pixels(), {}, &core::Rgba8::r);
+        CHECK(static_cast<int>(red.max->r) - red.min->r > 40);
+        return std::move(*image);
+    };
     const auto sample = [&](const std::string& name, const render::Camera& camera, float hour,
                             std::span<const SpritePlacement> sprites, const Setting& setting = {}) {
         CAPTURE(name);
@@ -326,25 +354,7 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
                 std::ranges::count(sprites, SpritePlacement::Kind::Monster, &SpritePlacement::kind);
             CHECK(actors.drawnActors() == static_cast<std::size_t>(count));
         }
-        Renderer::endFrame();
-        auto image = Renderer::takeScene();
-        Cost cost;
-        for (int i = 0; i < 12 && (!image || i < 4); ++i) {
-            renderer.value()->clearFrame(0x000000ff);
-            cost.add(*bgfx::getStats());
-            if (!image)
-                image = Renderer::takeScene();
-        }
-        reportCost(name, cost, sprites.empty() ? nullptr : setting.actors);
-        REQUIRE(image.has_value());
-        REQUIRE(image->width() == 960);
-        REQUIRE(image->height() == 540);
-        // Other names only measure.
-        if (name.ends_with(".png"))
-            saveSample(output / name, *image);
-        const auto red = std::ranges::minmax_element(image->pixels(), {}, &core::Rgba8::r);
-        CHECK(static_cast<int>(red.max->r) - red.min->r > 40);
-        return std::move(*image);
+        return develop(name, sprites.empty() ? nullptr : setting.actors);
     };
 
     constexpr float west = std::numbers::pi_v<float>;
@@ -642,6 +652,109 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
     // The dressed corner of the hall with its gable, and the slates at hand.
     prospect({"house-corner.png", {60, 470, 300}, {302, 740, 290}, 15.5f, .9f});
     prospect({"house-roof.png", {520, -330, 560}, {150, -100, 470}, 10.5f, .5f});
+
+    // Behind the doors: a cottage by day and by night, its hearth, an inn at
+    // dusk and a chapel in the morning, lit as in a visit (Visits::paintScene).
+    test::RoomPictures pictures;
+    const auto furnished = [&](const assets::FurnishingRoom& decor) {
+        auto room = test::visualRoom(pictures, decor);
+        if (!room)
+            FAIL(room.error().message << " " << room.error().context);
+        std::cout << "Room of type " << decor.type << " furniture triangles " << room.value().furniture
+                  << " flames " << room.value().fires.size() << '\n';
+        return std::move(room).value();
+    };
+    auto flames = render::FireEffects::create();
+    auto around = render::FireShadows::create();
+    auto beams = render::ShadowMap::create(1);
+    REQUIRE(flames.ok());
+    REQUIRE(around.ok());
+    REQUIRE(beams.ok());
+    // The house stands so that its light comes from `bearing` in the room:
+    // 0 from behind the right-hand wall, a quarter turn from behind the far one.
+    struct Inside {
+        const char* name;
+        Vec3 eye, target;
+        float hour, bearing;
+        float fieldOfView = render::Camera{}.fieldOfView;
+        float cover = 0;
+    };
+    const auto inside = [&](const test::VisualRoom& room, const Inside& view) {
+        constexpr double seconds = 37.0;
+        const Vec3 way = view.target - view.eye;
+        const render::Camera camera{.position = view.eye,
+                                    .yaw = std::atan2(way.y, way.x),
+                                    .pitch = std::atan2(way.z, std::hypot(way.x, way.y)),
+                                    .fieldOfView = view.fieldOfView,
+                                    .nearPlane = 4};
+        assets::Atmosphere air;
+        air.active = true;
+        air.exposure = 0;
+        air.cover = view.cover;
+        air.sun = rules::sunDirection(skyRules, view.hour);
+        air.moon = air.sun.z > 0 ? -air.sun : glm::normalize(Vec3(.58f, -.55f, .6f));
+        const auto outdoors = assets::modernDaylight(air.sun, air.moon, .9f, view.cover);
+        const auto source = outdoors.direction;
+        const float east = std::atan2(source.y, source.x) - view.bearing;
+
+        render::IndoorLighting light;
+        light.modern = true;
+        light.eye = camera.position;
+        light.waterSeconds = render::waterSeconds(seconds);
+        light.lights = room.lamps;
+        light.room.active = true;
+        light.room.outside.w = air.sun.z;
+        light.room.admit({}, {std::cos(east), std::sin(east)}, outdoors, air);
+        const bool signedDepth = render::ShadowMap::homogeneousDepth();
+        const auto lit = render::lightRoom(room.shell, room.fires, camera, seconds, light.room, signedDepth);
+        CHECK(lit.flames.size() <= render::kRoomFlames);
+        auto lights = lit.flames;
+        lights.insert(lights.end(), lit.panes.begin(), lit.panes.end());
+        light.fires = lights;
+
+        Renderer::captureScene();
+        renderer.value()->beginFrame(0x000000ff);
+        REQUIRE(Renderer::enhanceWorld(camera, false));
+        around.value()->begin(lit.flames);
+        const std::vector<std::vector<bool>> reached(around.value()->count(), std::vector<bool>(2, true));
+        room.scene->drawFireShadows(*around.value(), seconds, reached, true);
+        light.fireShadows = around.value()->look();
+        if (lit.beam) {
+            beams.value()->begin(std::span(&*lit.beam, 1));
+            room.scene->drawRoomShadows(*beams.value(), seconds);
+            light.shadows = beams.value()->look();
+        }
+        Renderer::lightAir(light);
+        room.scene->draw(camera, viewport, {.seconds = seconds, .lighting = light});
+        flames.value()->draw(camera, room.fires, seconds, {});
+        return develop(view.name, nullptr);
+    };
+    const auto cottage = furnished({.size = {832, 1024}, .type = "House R1"});
+    Inside morning{"room-day.png", {-170, 110, 165}, {90, 700, 118}, 8.2f, .35f};
+    const auto sunny = inside(cottage, morning);
+    morning.name = "room under clouds";
+    morning.cover = 1;
+    const auto dull = inside(cottage, morning);
+    const auto moonlight = inside(cottage, {"room-night.png", morning.eye, morning.target, 22.4f, .35f});
+    std::size_t sunlit = 0, glowing = 0, day = 0, dark = 0;
+    for (std::size_t i = 0; i < sunny.pixels().size(); ++i) {
+        const auto a = sunny.pixels()[i], b = dull.pixels()[i], c = moonlight.pixels()[i];
+        sunlit += a.r > b.r + 40;
+        glowing += c.r > c.b + 20;
+        day += a.g;
+        dark += c.g;
+    }
+    std::cout << "Sun in the room on " << sunlit << " and firelight on " << glowing << " of "
+              << sunny.pixels().size() << " pixels\n";
+    CHECK(sunlit > sunny.pixels().size() / 400);
+    CHECK(glowing > sunny.pixels().size() / 20);
+    CHECK(day > dark);
+    inside(cottage, {"room-hearth.png", {-120, 700, 140}, {-262, 950, 140}, 22.4f, .35f, .8f});
+    const auto tavern = furnished({.size = {960, 1216}, .type = "Tavern", .host = true});
+    inside(tavern, {"room-inn.png", {110, 70, 168}, {-330, 430, 135}, 20.4f, west});
+    constexpr auto vault = assets::InteriorStyle::Vault;
+    const auto chapel = furnished({.size = {832, 1216}, .type = "Temple", .style = vault});
+    inside(chapel, {"room-chapel.png", {-50, 120, 172}, {10, 1216, 225}, 8.6f, 1.15f});
     checkFilmFrame();
 }
 } // namespace

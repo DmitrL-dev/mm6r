@@ -94,7 +94,13 @@ uniform vec4 u_mistRange;                   // x: where it begins, y: where it i
 // Only in a windowed visit (ambient.w = -1, daylight.w = 0), the three
 // xyz vectors below carry the opening centre, incident linear light and
 // room limits (recess y, partition y or negative arch half-span, deck z).
-uniform vec4 u_daylight;                    // xyz: towards the sun or the moon, w: 1 for our own light
+// The vectors of the sky and the clouds, free without either, carry the rest
+// of the room's light, linear (RoomDaylight in indoor_scene.h):
+#define ROOM_BEAM_WAY u_sun    // xyz: towards the sun or the moon, w: half the room's width, 0 without a beam
+#define ROOM_BEAM u_moon       // rgb: its light behind the glass, w: from the lower windows up to the upper row
+#define ROOM_FILL u_moonLight  // rgb: what the walls return, w: the host's share of it
+#define ROOM_ROSE u_skyPlane   // the round window: its plane y, middle z, radius (0: none), the way it faces
+uniform vec4 u_daylight;                   // xyz: towards the sun or the moon, w: 1 for our own light
 uniform vec4 u_direct;                      // rgb: its light on a face turned to it, w: modern rendering
 uniform vec4 u_ambient;                     // rgb: the sky's light, w: terrain
 uniform vec4 u_reach;                       // xyz: a sphere's centre, w: its radius (0: none)
@@ -391,32 +397,61 @@ vec3 roomLight(vec3 world, Brdf m, vec3 n, float roughness, float metalness,
 
 	// Local lamps and bounce stay warm after sunset. Fire occlusion can
 	// dim the warm bounce but cannot switch off the independent window.
+	// Out in the room the walls return what its own windows and fires give.
+	// There every pane is a light of its own (fireLight), and this one alone
+	// is left to the recess behind the counter.
 	float above = 0.5 + 0.5 * n.z;
 	float recess = smoothstep(0.0, 136.0, world.y - u_ambient.x);
-	float bounce = (host ? 0.32 : 0.25) * (0.78 + 0.38 * above) * (1.0 - 0.32 * recess);
-	vec3 warm = indirect * bounce + local * (host ? 0.78 : 0.58);
-	warm *= vec3(1.22, 0.96, 0.71) * (1.0 - 0.32 * shadow);
-	return warm + incident * (response + indirect * 0.13);
+	float within = smoothstep(u_ambient.x - 140.0, u_ambient.x + 10.0, world.y);
+	vec3 amber = vec3(1.22, 0.96, 0.71);
+	vec3 bounce = host ? amber * 0.32 + ROOM_FILL.rgb * ROOM_FILL.w : mix(ROOM_FILL.rgb, amber * 0.25, within);
+	float lamps = host ? 0.78 : mix(0.30, 0.58, within);
+	vec3 returned = indirect * bounce * ((0.78 + 0.38 * above) * (1.0 - 0.32 * recess)) + local * amber * lamps;
+	return returned * (1.0 - 0.32 * shadow) + incident * within * (response + indirect * 0.13);
 }
 
-// The light of a lit window, which faces along `bearing`, at the point
+// What of a pane's light finds its way past the deck between the storeys,
+// through the opening of a partition and up to the recess of the counter.
+float paneOpen(vec3 world, vec3 pane)
+{
+	float open = 1.0 - smoothstep(u_ambient.x - 140.0, u_ambient.x + 10.0, world.y);
+	float deck = u_ambient.z - 10.0;
+	if (ROOM_BEAM.w > 300.0 && (world.z - deck) * (pane.z - deck) < 0.0)
+	{
+		return 0.12 * open;
+	}
+	float wall = u_ambient.y - 10.0;
+	if (u_ambient.y > 0.0 && world.z < deck && (world.y - wall) * (pane.y - wall) < 0.0)
+	{
+		vec3 at = mix(world, pane, (wall - world.y) / (pane.y - world.y));
+		open *= (1.0 - smoothstep(152.0, 190.0, abs(at.x))) * (1.0 - smoothstep(270.0, 308.0, at.z));
+	}
+	return open;
+}
+
+// The light of a lit window, which faces along a bearing, at the point
 // `towards` short of its middle. xyz: the way to the part of the pane that
 // counts most there, w: the share of its light that arrives on a face turned
 // that way. Nothing behind its wall (assets/fire_light.cpp, paneShare).
-vec4 windowGlow(vec3 towards, float bearing, float reach)
+// `mark` holds the bearing and the kind of its glass (frame_data.sh).
+vec4 windowGlow(vec3 towards, float mark, float reach)
 {
+	float kind = floor(mark / 8.0);
+	float bearing = mark - 4.0 - 8.0 * kind;
+	vec2 size = kind < 0.5 ? vec2(40.0, 50.0) : (kind < 1.5 ? vec2(72.0, 67.0) : vec2(69.0, 69.0));
+	float area = 4.0 * size.x * size.y;
 	vec3 outward = vec3(cos(bearing), sin(bearing), 0.0);
 	vec3 right = vec3(-outward.y, outward.x, 0.0);
 	if (dot(towards, outward) >= 0.0)
 	{
 		return vec4(0.0, 0.0, 1.0, 0.0);
 	}
-	vec3 beside = right * clamp(-dot(towards, right), -40.0, 40.0) + vec3(0.0, 0.0, clamp(-towards.z, -50.0, 50.0));
+	vec3 beside = right * clamp(-dot(towards, right), -size.x, size.x) + vec3(0.0, 0.0, clamp(-towards.z, -size.y, size.y));
 	vec3 way = towards + 0.5 * beside;
 	float distance2 = dot(way, way);
 	way *= inversesqrt(max(distance2, 0.0001));
 	float rim = 1.0 - dot(towards, towards) / (reach * reach);
-	return vec4(way, rim * rim * max(-dot(way, outward), 0.0) * 8000.0 / (3.14159 * distance2 + 8000.0));
+	return vec4(way, rim * rim * max(-dot(way, outward), 0.0) * area / (3.14159 * distance2 + area));
 }
 
 // Our fires' light on `world` of a face `normal` (zero: a sprite, by half),
@@ -448,9 +483,13 @@ vec4 fireLight(vec3 world, vec3 face, vec3 normal, float reach, Brdf material)
 			vec4 emission = frameFireColour(i);
 			if (emission.w > 0.5)
 			{
-				vec4 glow = windowGlow(towards, emission.w - 4.0, fire.w);
+				vec4 glow = windowGlow(towards, emission.w, fire.w);
 				lightDir = glow.xyz;
 				arriving = glow.w;
+				if (u_ambient.w < -0.5)
+				{
+					arriving *= paneOpen(world, fire.xyz);
+				}
 			}
 			// Surface grain can tilt the shading normal past the horizon.
 			// Keep the shadow test and its bias on the geometric face or a
@@ -595,6 +634,82 @@ float sunlit(vec3 world, vec3 normal)
 	}
 	// Past the last square nothing is known to stand in the light.
 	return lit + left;
+}
+
+// How much of the beam through a room's side windows reaches `world` on a
+// face `face`. The depth map has the frames, the walls and the furniture. The
+// beam must have come by a row of panes too (124 to 258 up), or it would
+// shine in at every seam of the walls.
+float sideBeam(vec3 world, vec3 face)
+{
+	vec3 towards = ROOM_BEAM_WAY.xyz;
+	if (u_shadow.x < 0.5 || abs(towards.x) < 0.02)
+	{
+		return 0.0;
+	}
+	float wall = towards.x > 0.0 ? ROOM_BEAM_WAY.w : -ROOM_BEAM_WAY.w;
+	vec3 entry = world + towards * ((wall - world.x) / towards.x);
+	float off = min(abs(entry.z - 191.0), abs(entry.z - 191.0 - ROOM_BEAM.w));
+	float row = (1.0 - smoothstep(70.0, 78.0, off)) * step(20.0, entry.y) * step(entry.y, u_ambient.x - 20.0);
+	if (row <= 0.0)
+	{
+		return 0.0;
+	}
+	vec3 lift = (normalize(face) + towards) * (1.5 * u_shadowTexel.x);
+	vec4 at = mul(frameShadowMtx(0), vec4(world + lift, 1.0));
+	vec3 across, up, acrossShare, upShare;
+	shadowAxis(at.x / u_shadow.y, across, acrossShare);
+	shadowAxis(at.y / u_shadow.y, up, upShare);
+	across *= u_shadow.y;
+	up *= u_shadow.y;
+	return row * SHADOW_TENT(s_shadow0, at, across, up, acrossShare, upShare);
+}
+
+// What the round window lets through at `p`, in units of its radius: the
+// panes of roseGlass (assets/entryway.cpp), linear. Its leads are lost in the
+// width of the beam.
+vec3 roseTint(vec2 p)
+{
+	float r = length(p);
+	// The cosines of four and twelve times the bearing, by powers of it.
+	vec2 once = p / max(r, 0.001);
+	vec2 twice = vec2(once.x * once.x - once.y * once.y, 2.0 * once.x * once.y);
+	vec2 four = vec2(twice.x * twice.x - twice.y * twice.y, 2.0 * twice.x * twice.y);
+	vec2 eight = vec2(four.x * four.x - four.y * four.y, 2.0 * four.x * four.y);
+	float twelve = eight.x * four.x - eight.y * four.y;
+	vec3 gold = vec3(0.94, 0.53, 0.12);
+	vec3 lancet = mix(vec3(0.05, 0.42, 0.46), vec3(0.58, 0.08, 0.04), smoothstep(0.1, 0.6, four.x));
+	float petal = smoothstep(-0.1, 0.4, twelve) * smoothstep(0.19, 0.25, r) * (1.0 - smoothstep(0.76, 0.84, r));
+	vec3 glass = mix(vec3(0.03, 0.12, 0.25), lancet, petal);
+	glass = mix(gold, glass, smoothstep(0.13, 0.20, r));
+	glass = mix(glass, gold, smoothstep(0.88, 0.92, r));
+	return glass * (1.0 - smoothstep(0.94, 1.0, r));
+}
+
+vec3 roseBeam(vec3 world)
+{
+	vec3 towards = ROOM_BEAM_WAY.xyz;
+	float run = ROOM_ROSE.x - world.y;
+	// Only on the floor it stands over. The pattern itself is not shaded by
+	// the furniture, for a wall backs the glass in the depth map.
+	if (ROOM_ROSE.z <= 0.0 || run * towards.y <= 0.0 || world.z < ROOM_ROSE.y - 369.0)
+	{
+		return vec3_splat(0.0);
+	}
+	vec3 entry = world + towards * (run / towards.y);
+	return roseTint((entry.xz - vec2(0.0, ROOM_ROSE.y)) / ROOM_ROSE.z);
+}
+
+// The sun or the moon on the floor and the furniture of a room.
+vec3 roomBeam(vec3 world, vec3 face, vec3 n, Brdf m, vec3 strand)
+{
+	vec3 towards = ROOM_BEAM_WAY.xyz;
+	if (ROOM_BEAM_WAY.w <= 0.0 || dot(face, towards) <= 0.0 || world.y > u_ambient.x - 2.0)
+	{
+		return vec3_splat(0.0);
+	}
+	vec3 arriving = vec3_splat(sideBeam(world, face)) + roseBeam(world);
+	return ROOM_BEAM.rgb * arriving * directResponse(m, n, towards, max(dot(n, towards), 0.0), strand);
 }
 
 // Where over s_shore the point `at` of the terrain lies.
@@ -1342,6 +1457,7 @@ void main()
 				vec3 fixtures = localResponse.rgb * (strongest * strongest / max(localResponse.w, 1e-8));
 				radiance = roomLight(v_world, material, detailNormal, roughness, metalness,
 				                     indirect, fixtures, fire.w, host, strand);
+				radiance += roomBeam(v_world, v_face.xyz, detailNormal, material, strand);
 				keptLight = 1.0;
 			}
 			else if (host)
@@ -1642,6 +1758,17 @@ void main()
 	{
 		gl_FragColor.rgb = roomWindow(gl_FragColor.rgb, v_world, normal, v_texcoord0, u_roomOutside,
 		                                u_roomGlass, u_water.y);
+		if (modern && u_ambient.w < -0.5)
+		{
+			// The panes stand before the sky itself, brighter than any wall it
+			// lights. After dark they keep only the blue of the night.
+			float day = smoothstep(-0.14, 0.20, u_roomOutside.w);
+			float low = day * (1.0 - smoothstep(0.05, 0.30, u_roomOutside.w));
+			vec3 behind = mix(vec3(0.030, 0.045, 0.085), vec3(2.1, 2.5, 2.9), day * day);
+			behind *= mix(vec3_splat(1.0), vec3(1.20, 0.84, 0.60), low);
+			behind *= 1.0 - 0.38 * max(u_roomOutside.x, u_roomOutside.y);
+			gl_FragColor.rgb = sqrt(linearLight(gl_FragColor.rgb) + linearLight(painted) * behind);
+		}
 	}
 	if (modern && u_lighting.w >= 0.0 && u_skyEvents.x > 0.0)
 	{

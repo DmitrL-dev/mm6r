@@ -15,6 +15,7 @@
 #include "mm6r/render/fire_effects.h"
 #include "mm6r/render/indoor_scene.h"
 #include "mm6r/render/outdoor_background.h"
+#include "mm6r/render/room_light.h"
 #include "mm6r/render/shadow_map.h"
 #include "mm6r/render/sprite_billboards.h"
 
@@ -41,7 +42,7 @@ struct MapViewOptions {
     bool models3D = true;   // reconstruct nearby sprites in three dimensions
     bool modernGraphics = true;
     bool lighting = true;    // the original's lighting; flat otherwise
-    bool shadows = true;     // outdoors under our own light: the shadows of the sun and the moon
+    bool shadows = true;     // under our own light: the shadows of the sun, the moon and the fires
     bool reflections = true; // outdoors under it: the water mirrors the shores, houses and trees
     // Torch Light's power (1 without): the party's light and the darkness by
     // depth reach so many times as far (read from the exe).
@@ -238,7 +239,7 @@ private:
     std::unique_ptr<SpriteBillboards> m_billboards;
     std::unique_ptr<FireEffects> m_fireEffects;
     std::unique_ptr<FireShadows> m_fireShadows; // where the GPU can
-    std::unique_ptr<ShadowMap> m_shadows;       // outdoors, where the GPU can
+    std::unique_ptr<ShadowMap> m_shadows;       // outdoors and in a furnished room, where the GPU can
     // The picture of the world mirrored under the water (outdoors).
     struct Reflection;
     std::shared_ptr<Reflection> m_reflection; // shared: its type is the source's alone
@@ -285,7 +286,8 @@ private:
     // Indoors: the pools of still water, the one nearest mirroring the world.
     std::vector<assets::StillPool> m_stillPools;
     std::optional<data::BlvMap> m_indoor;
-    assets::WorldMesh m_mesh; // as drawn
+    std::optional<RoomShell> m_shell; // of a furnished room
+    assets::WorldMesh m_mesh;         // as drawn
     std::vector<std::array<Vec3, 3>> m_roofs;
     std::size_t m_solidRoofs = 0; // the remaining canopies shelter faces without blocking flight
     std::vector<assets::DoorPanel> m_panels;

@@ -54,4 +54,9 @@ shadowCoverage(const std::array<ShadowCascade, kShadowCascades>& cascades, Vec3 
                                                                         Vec3 high, int resolution,
                                                                         bool homogeneousDepth);
 
+// One square over the whole box from `low` to `high`, for a room: it does not
+// move with the eye.
+[[nodiscard]] ShadowCascade boxCascade(Vec3 towardsLight, Vec3 low, Vec3 high, int resolution,
+                                       bool homogeneousDepth);
+
 } // namespace mm6r::render

@@ -129,6 +129,53 @@ TEST_CASE("render: frameData tells a window by its bearing, which is never that 
     CHECK(mark(3) == doctest::Approx(4.0f + 3.1415927f));
 }
 
+TEST_CASE("render: frameData tells the windows of a room from those of the street") {
+    using mm6r::assets::Pane;
+    std::array<mm6r::assets::FireLight, 2> fires;
+    for (auto& fire : fires) {
+        fire.radius = 1200.0f;
+        fire.outward = Vec3(0.0f, -1.0f, 0.0f);
+    }
+    fires[0].pane = Pane::Room;
+    fires[1].pane = Pane::Rose;
+    const auto data = frameData(IndoorLighting{.enabled = true, .lights = {}, .fires = fires});
+    REQUIRE(data.has_value());
+    const auto mark = [&](std::size_t i) { return texel(*data, mm6r::render::kFrameFireColoursAt + i).w; };
+    // Eight apart, so that no bearing reaches into the next kind.
+    CHECK(mark(0) == doctest::Approx(12.0f - 1.5707963f));
+    CHECK(mark(1) == doctest::Approx(20.0f - 1.5707963f));
+}
+
+TEST_CASE("render: a room without a window at its counter still takes the sky of its other ones") {
+    using mm6r::Vec2;
+    mm6r::assets::Atmosphere air;
+    air.active = true;
+    air.exposure = 0;
+    const auto day = mm6r::assets::modernDaylight({0, .8f, .6f}, {0, 0, -1}, 0, 0);
+    mm6r::render::RoomWeather room;
+    // Behind a door that looks west the room's +Y runs east.
+    room.admit({}, Vec2(0, -1), day, air);
+    CHECK(room.window.centre == Vec3(0));
+    CHECK(room.incident == Vec3(0));
+    CHECK(room.daylight.on);
+    CHECK(room.daylight.towards.x == doctest::Approx(-.8f));
+    CHECK(room.daylight.towards.y == doctest::Approx(0));
+    CHECK(room.daylight.towards.z == doctest::Approx(.6f));
+    const auto clear = room.daylight.beam;
+    CHECK(clear.r > 0);
+    air.cover = 1;
+    room.admit({}, Vec2(0, -1), day, air);
+    CHECK(room.daylight.beam.r < clear.r);
+    CHECK(room.daylight.sky.r > 0);
+    const auto low = mm6r::assets::modernDaylight({0, 1, .02f}, {0, 0, -1}, 0, 0);
+    air.cover = 0;
+    room.admit({}, Vec2(0, -1), low, air);
+    CHECK(room.daylight.beam == Vec3(0));
+    air.active = false;
+    room.admit({}, Vec2(0, -1), day, air);
+    CHECK_FALSE(room.daylight.on);
+}
+
 TEST_CASE("render: frameData gives the same texels for draws of one frame lit alike") {
     const std::array<mm6r::assets::PointLight, 1> lights{{{.position = Vec3(1.0f), .radius = 50.0f}}};
     const IndoorLighting faces{.enabled = true, .lights = lights};

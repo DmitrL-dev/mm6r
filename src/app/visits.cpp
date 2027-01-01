@@ -6,6 +6,7 @@
 #include "mm6r/core/log.h"
 #include "mm6r/game/outdoor_grid.h"
 #include "mm6r/game/party_motion.h"
+#include "mm6r/render/room_light.h"
 
 #include <glm/geometric.hpp>
 #include <nlohmann/json.hpp>
@@ -397,20 +398,15 @@ bool Visits::furnish(Room& room) {
 render::RoomWindow Visits::Room::sideWindow() const {
     const auto& map = plan.map.geometry;
     const float depth = decor.size.y;
-    // Only the lower storey can illuminate the counter. An invisible
-    // horizontal lintel spans the aisle through a timber partition.
+    // Only the lower storey can illuminate the counter.
     constexpr float deck = 352;
-    float partition = 0;
-    for (const auto& face : map.faces) {
-        const auto& b = face.bounds;
-        if (face.invisible() && b.minZ == b.maxZ && b.minZ > 0 && b.minZ < deck && b.minX < 0 && b.maxX > 0)
-            partition = std::max(partition, static_cast<float>(b.maxY));
-    }
-    const float top = map.sectors[1].bounds.maxZ;
     render::RoomWindow result;
+    result.bounds = render::roomShell(map, decor.size).bounds;
+    const float partition = result.bounds.y;
     const bool court = keeper && decor.style == assets::InteriorStyle::Court;
     const float span = court ? 128.f : 112.f;
-    result.bounds = {depth, court ? -span : partition, top >= 2 * deck ? deck : top};
+    if (court)
+        result.bounds.y = -span;
     // Choose the largest apparent opening seen from inside the recess.
     // Its posts and the far cheek of a deep reveal can each hide the pane.
     const Vec3 eye(0, depth + (keeper ? 62.f : -24.f), 150);

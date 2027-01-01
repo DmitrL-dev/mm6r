@@ -9,6 +9,7 @@
 #include <bgfx/bgfx.h>
 #include <glm/gtc/type_ptr.hpp>
 
+#include <algorithm>
 #include <array>
 
 #include "draw_series.h"
@@ -44,12 +45,13 @@ struct ShadowMap::State {
     bgfx::UniformHandle air = BGFX_INVALID_HANDLE;
     std::array<bgfx::TextureHandle, kShadowCascades> textures{};
     std::array<bgfx::FrameBufferHandle, kShadowCascades> frames{};
+    std::size_t squares = 0; // of those, how many were made
     ShadowLook look;
 };
 
 ShadowMap::ShadowMap(std::unique_ptr<State> state) : m_state(std::move(state)) {}
 
-core::Result<std::unique_ptr<ShadowMap>> ShadowMap::create() {
+core::Result<std::unique_ptr<ShadowMap>> ShadowMap::create(std::size_t squares) {
     if ((bgfx::getCaps()->supported & BGFX_CAPS_TEXTURE_COMPARE_LEQUAL) == 0) {
         return core::makeError("the GPU cannot compare depths in a shader", "shadows");
     }
@@ -89,17 +91,20 @@ core::Result<std::unique_ptr<ShadowMap>> ShadowMap::create() {
     state->air = bgfx::createUniform("u_water", bgfx::UniformType::Vec4);
     constexpr u64 kFlags = BGFX_TEXTURE_RT | BGFX_SAMPLER_COMPARE_LEQUAL | BGFX_SAMPLER_U_CLAMP |
                            BGFX_SAMPLER_V_CLAMP | BGFX_SAMPLER_W_CLAMP;
-    for (std::size_t i = 0; i < kShadowCascades; ++i) {
+    state->squares = std::clamp<std::size_t>(squares, 1, kShadowCascades);
+    for (std::size_t i = 0; i < state->squares; ++i) {
         state->textures[i] = bgfx::createTexture2D(kResolution, kResolution, false, 1, format, kFlags);
         state->frames[i] = bgfx::createFrameBuffer(1, &state->textures[i], false);
-        state->look.textures[i] = state->textures[i].idx;
+    }
+    for (std::size_t i = 0; i < kShadowCascades; ++i) {
+        state->look.textures[i] = state->textures[i < state->squares ? i : 0].idx;
     }
     state->look.texelShare = 1.0f / static_cast<float>(kResolution);
     return std::unique_ptr<ShadowMap>(new ShadowMap(std::move(state)));
 }
 
 ShadowMap::~ShadowMap() {
-    for (std::size_t i = 0; i < kShadowCascades; ++i) {
+    for (std::size_t i = 0; i < m_state->squares; ++i) {
         bgfx::destroy(m_state->frames[i]);
         bgfx::destroy(m_state->textures[i]);
     }
@@ -119,7 +124,7 @@ bool ShadowMap::homogeneousDepth() {
     return bgfx::getCaps()->homogeneousDepth;
 }
 
-void ShadowMap::begin(const std::array<ShadowCascade, kShadowCascades>& cascades) {
+void ShadowMap::begin(std::span<const ShadowCascade> cascades) {
     const auto* caps = bgfx::getCaps();
     // From the light's clip space to the texture: x and y from -1..1 to
     // 0..1 (rows from the top but in OpenGL), the depth to 0..1.
@@ -130,7 +135,8 @@ void ShadowMap::begin(const std::array<ShadowCascade, kShadowCascades>& cascades
                               0.0f, ySign, 0.0f, 0.0f,  //
                               0.0f, 0.0f, zScale, 0.0f, //
                               0.5f, 0.5f, zOffset, 1.0f);
-    for (std::size_t i = 0; i < kShadowCascades; ++i) {
+    const std::size_t count = std::min(cascades.size(), m_state->squares);
+    for (std::size_t i = 0; i < count; ++i) {
         const auto view = static_cast<bgfx::ViewId>(kFirstShadowView + i);
         bgfx::setViewName(view, "shadow");
         bgfx::setViewFrameBuffer(view, m_state->frames[i]);
@@ -142,7 +148,11 @@ void ShadowMap::begin(const std::array<ShadowCascade, kShadowCascades>& cascades
         m_state->look.lookup[i] = toTexture * cascades[i].projection * cascades[i].view;
         m_state->look.texel[i] = cascades[i].texel;
     }
-    m_state->look.on = true;
+    for (std::size_t i = count; i < kShadowCascades; ++i) {
+        m_state->look.lookup[i] = m_state->look.lookup[0];
+        m_state->look.texel[i] = m_state->look.texel[0];
+    }
+    m_state->look.on = count > 0;
 }
 
 void ShadowMap::submit(std::size_t cascade, u16 texture, bool skinned) const {

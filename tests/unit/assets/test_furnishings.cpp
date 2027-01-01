@@ -1,5 +1,6 @@
 #include "mm6r/assets/furnishings.h"
 #include "mm6r/assets/surface.h"
+#include "mm6r/game/building.h"
 #include "mm6r/game/picking.h"
 #include "mm6r/render/camera.h"
 
@@ -107,6 +108,48 @@ TEST_CASE("Interiors: jobs change the furniture, unlabelled houses use the seed"
     WorldMesh empty;
     CHECK(addFurnishings(empty, {}).empty());
     CHECK(empty.batches.empty());
+}
+
+TEST_CASE("Interiors: curtains and shutters stand beside the windows of the shell, never before the glass") {
+    for (const Vec2 size : {Vec2(640, 736), Vec2(832, 1024), Vec2(896, 1216), Vec2(1536, 1664)}) {
+        for (const u32 seed : {0u, 1u, 6u}) {
+            game::BuildingDoor door;
+            door.size = size;
+            door.seed = seed;
+            const auto shell = game::buildingRoom(door, true);
+            const bool storeys = size.x >= 896 && size.y >= 1024;
+            for (const auto type : {"", "Tavern", "Weapon Shop", "Bank", "Boats"}) {
+                CAPTURE(size.x);
+                CAPTURE(seed);
+                INFO(std::string_view(type));
+                WorldMesh mesh;
+                (void)addFurnishings(mesh, {size, seed, type});
+                int windows = 0;
+                for (const auto& face : shell.map.geometry.faces) {
+                    const auto& b = face.bounds;
+                    if (face.texture != "#room-window" || b.minZ > 352)
+                        continue;
+                    ++windows;
+                    const float middle = .5f * static_cast<float>(b.minY + b.maxY);
+                    bool left = false, right = false;
+                    for (const auto& p : mesh.batches.front().vertices) {
+                        if (std::abs(p.x - static_cast<float>(b.minX)) > 24 || p.z < 130 || p.z > 300)
+                            continue;
+                        const float aside = p.y - middle;
+                        if (std::abs(aside) < 56 && p.z < 252)
+                            FAIL("Something covers the glass at " << p.x << ", " << p.y << ", " << p.z);
+                        left |= aside < -84 && aside > -122;
+                        right |= aside > 84 && aside < 122;
+                    }
+                    // The stair runs along the other wall of a house of two storeys.
+                    const bool dressed = !storeys || b.minX < 0;
+                    CHECK(left == dressed);
+                    CHECK(right == dressed);
+                }
+                CHECK(windows > 0);
+            }
+        }
+    }
 }
 
 TEST_CASE("Interiors: the shelves in the portrait show the resident's trade within the recess") {

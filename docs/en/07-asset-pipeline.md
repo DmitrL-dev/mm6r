@@ -65,7 +65,7 @@ With `ModernGraphics=1`, `ui/street.json` assigns finishes by texture name, igno
 
 Frames, sills and supports follow complete window bays. Paving is restricted to level cells near multiple entrances. The same ground texture in open country keeps its earlier treatment. Large roof additions and wagons supply extra collision faces. Other eligible walls and roofs use a detail overlay or their base texture when the atlases are unavailable.
 
-For [house visits](visits.md), the engine fits doors and frames to selected entrances and builds walkable rooms from their floor plans. The walls, windows, floor and furniture use local material keys such as `#room-window` and `#furnishings`. They share the street palette and have fallback colours if the atlases are missing. The game archives remain unchanged.
+For [house visits](visits.md), the engine fits doors and frames to selected entrances and builds walkable rooms from their floor plans. The walls, windows, floor and furniture use local material keys such as `#room-window` and `#furnishings`. They share the street palette and have fallback colours if the atlases are missing. In Modern, [`roomMaps`](../../src/assets/entryway.cpp) gives the plaster, timber, floors, ceilings, stone, vaults and flagstones a colour map and a material map from the same atlases. The game archives remain unchanged.
 
 ### Local 3D preview
 

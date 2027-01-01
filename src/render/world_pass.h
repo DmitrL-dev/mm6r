@@ -28,7 +28,8 @@ public:
     [[nodiscard]] bool begin(IVec2 size, bgfx::FrameBufferHandle destination, const Camera& camera,
                              bool outdoors);
     // Between the two: the light standing in the open air, with the shafts
-    // that trees, roofs and broken clouds cut into it (fs_shafts.sc).
+    // that trees, roofs and broken clouds cut into it, or that of a room's
+    // windows in its dust (fs_shafts.sc).
     void light(const IndoorLighting& lighting);
     void finish();
     [[nodiscard]] bgfx::TextureHandle detail() const { return {m_detail.handle()}; }

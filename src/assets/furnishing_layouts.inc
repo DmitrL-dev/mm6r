@@ -418,6 +418,7 @@ void vault(float mirror, std::optional<Vec3> clue) {
         pennant(-x);
         pennant(x);
     }
+    crowns();
     if (clue)
         clueStand(*clue, mirror);
     for (float s : {-1.f, 1.f}) {

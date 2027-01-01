@@ -482,6 +482,11 @@ class Interior {
         for (float x : {-39.f, 39.f})
             rod(Iron, {x, -31, 10}, {x, -31, 35}, 2.4f);
         beam(Iron, {-45, -31, 23}, {45, -31, 23}, 3, 3);
+        if (room.state == "lost")
+            return;
+        overmantel();
+        if (use == Use::Home || use == Use::Inn)
+            kettle();
     }
     void casework() {
         block(Walnut, {0, 19, 101}, {151, 7, 201});
@@ -1630,6 +1635,7 @@ class Interior {
     }
 
 #include "furnishing_court.inc"
+#include "furnishing_dressing.inc"
 #include "furnishing_layouts.inc"
 
 public:
@@ -1670,6 +1676,7 @@ public:
         }
         if (mesh)
             structure();
+        dressing();
         const auto rear = (upstairs() ? 1.f : mirror) * (half * .5f + 51);
         locate(-rear, depth - 71);
         footprint(174, 99, 145);

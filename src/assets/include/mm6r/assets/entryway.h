@@ -15,7 +15,7 @@ struct ArchitectureArt;
 
 // Interior finishes replace the two GPU maps together. The BLV coordinates
 // and the ordinary 256-square pictures stay independent of their resolution.
-enum class RoomFinish { Back, Plaster, Oak, Beam, Board, End };
+enum class RoomFinish { Back, Plaster, Oak, Beam, Board, End, Floor, Ceiling, Stone, Vault, Flags, Court };
 struct RoomMaps {
     core::Image colour;
     core::Image material; // tangent normal xy, roughness, metalness

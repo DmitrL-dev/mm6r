@@ -128,6 +128,27 @@ TEST_CASE("fireLightAt: a window lights what lies in front of it and nothing of 
     CHECK(on(Vec3(0.0f, 60.0f, 20.0f), up) == 0.0f);
 }
 
+TEST_CASE("fireLightAt: a large pane of a room carries farther than a small one of the street") {
+    using mm6r::assets::Pane;
+    const auto from = [](Pane kind, float away) {
+        FireLight pane;
+        pane.position = Vec3(0.0f, 0.0f, 191.0f);
+        pane.radius = 1200.0f;
+        pane.colour = Vec3(1.0f);
+        pane.outward = Vec3(1.0f, 0.0f, 0.0f);
+        pane.pane = kind;
+        const std::array window{pane};
+        const Vec3 point(away, 0.0f, 191.0f);
+        return mm6r::assets::fireLightAt(point, Vec3(-1.0f, 0.0f, 0.0f), window).x;
+    };
+    for (const float away : {120.0f, 300.0f, 600.0f}) {
+        CHECK(from(Pane::Room, away) > from(Pane::Street, away));
+        CHECK(from(Pane::Rose, away) > from(Pane::Street, away));
+    }
+    // Against the glass their size makes no difference.
+    CHECK(from(Pane::Room, 2.0f) == doctest::Approx(from(Pane::Street, 2.0f)).epsilon(0.05));
+}
+
 TEST_CASE("nearestFireLights takes the nearest of the flagged sectors") {
     const std::vector<FireLight> lights{{.position = Vec3(300.0f, 0.0f, 0.0f), .radius = 1.0f, .sector = 1},
                                         {.position = Vec3(100.0f, 0.0f, 0.0f), .radius = 2.0f, .sector = 2},

@@ -14,7 +14,8 @@ SAMPLER2DSHADOW(s_shadow1, 3);
 SAMPLER2DSHADOW(s_shadow2, 4);
 uniform vec4 u_lens;           // near, far, focal length in pixels, outdoors
 uniform vec4 u_shaftView[4];   // xyz the eye, forward, right and up to the view's edges;
-                               // w how much a map unit of air scatters, then 1 with clouds
+                               // w how much a map unit of air scatters, then 1 with clouds,
+                               // half the width of a furnished room (0: outdoors) and its depth
 uniform vec4 u_shaftLight;     // xyz towards the light, w how far its shadows have faded
 uniform mat4 u_shaftSquares[3]; // from the world to the three finest depth maps
 
@@ -69,18 +70,27 @@ float airAt(float s, float rise)
 	return exp(-s / 3600.0) * (0.72 * exp(-up / 380.0) + 0.28 * exp(-up / 1500.0));
 }
 
-void main()
+// The beams of a room's side windows in its dust. One square holds the whole
+// room, and its walls, its frames and its furniture cut them out. None in the
+// recess behind the counter, where a face is read.
+float roomBeams(vec3 eye, vec3 ray, float range, float jitter)
 {
-	vec2 p = v_texcoord0;
-	float z = texture2DLod(s_worldDepth, p, 0.0).r;
-	float depth = u_lens.x / max(1.0 - z * (1.0 - u_lens.x / u_lens.y), 0.00001);
-	vec3 eye = u_shaftView[0].xyz;
-	vec2 across = 2.0 * p - 1.0;
-	vec3 ray = u_shaftView[1].xyz + u_shaftView[2].xyz * across.x + u_shaftView[3].xyz * across.y;
-	float stretch = length(ray);
-	ray /= stretch;
-	float range = min(depth * stretch, FAR_REACH);
+	float span = range / 20.0;
+	float light = 0.0;
+	for (int i = 0; i < 20; ++i)
+	{
+		float s = (float(i) + jitter) * span;
+		vec3 at = eye + ray * s;
+		vec3 seen = mul(u_shaftSquares[0], vec4(at, 1.0)).xyz;
+		light += shadow2D(s_shadow0, seen) * step(at.y, u_shaftView[3].w) * smoothstep(0.0, 90.0, s);
+	}
+	// Dust is coarse and throws light all ways, a little more of it onward.
+	float onward = max(dot(ray, u_shaftLight.xyz), 0.0);
+	return light * span * (0.26 + 0.34 * onward * onward);
+}
 
+float openAir(vec3 eye, vec3 ray, float range, float jitter)
+{
 	// Droplets throw most of the light onward: a glow round the sun, little
 	// across its way. The small even part keeps shafts seen from the side.
 	const float g = 0.70;
@@ -88,9 +98,6 @@ void main()
 	float lobe = (1.0 - g) * (1.0 - g) / (1.0 + g * g - 2.0 * g * cosine);
 	float phase = 0.97 * lobe * sqrt(lobe) + 0.03;
 
-	// A fixed pattern over four by four pixels hides the steps. The finish
-	// averages it away again.
-	float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
 	float reach = min(range, NEAR_REACH);
 	float light = 0.0;
 	float open = 0.0; // the same air with nothing standing in the light
@@ -126,6 +133,31 @@ void main()
 	// well, and the eye sees them against each other. Deepen the gaps, and
 	// leave air with nothing in its light as it is.
 	float share = clamp(light / max(open, 0.001), 0.0, 1.0);
-	light *= mix(share, 1.0, 0.15);
-	gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0 - exp(-light * u_shaftView[0].w * phase));
+	return light * mix(share, 1.0, 0.15) * phase;
+}
+
+void main()
+{
+	vec2 p = v_texcoord0;
+	float z = texture2DLod(s_worldDepth, p, 0.0).r;
+	float depth = u_lens.x / max(1.0 - z * (1.0 - u_lens.x / u_lens.y), 0.00001);
+	vec3 eye = u_shaftView[0].xyz;
+	vec2 across = 2.0 * p - 1.0;
+	vec3 ray = u_shaftView[1].xyz + u_shaftView[2].xyz * across.x + u_shaftView[3].xyz * across.y;
+	float stretch = length(ray);
+	ray /= stretch;
+	float range = min(depth * stretch, FAR_REACH);
+	// A fixed pattern over four by four pixels hides the steps. The finish
+	// averages it away again.
+	float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+	float light = 0.0;
+	if (u_shaftView[2].w > 0.5)
+	{
+		light = roomBeams(eye, ray, min(range, 3400.0), jitter);
+	}
+	else
+	{
+		light = openAir(eye, ray, range, jitter);
+	}
+	gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0 - exp(-light * u_shaftView[0].w));
 }

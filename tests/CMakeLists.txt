@@ -226,6 +226,7 @@ add_executable(mm6r_tests
     unit/render/test_graphics_api.cpp
     unit/render/test_camera.cpp
     unit/render/test_precipitation.cpp
+    unit/render/test_room_light.cpp
     unit/render/test_outdoor_background.cpp
     unit/render/test_sea_waves.cpp
     unit/render/test_shadow_cascades.cpp

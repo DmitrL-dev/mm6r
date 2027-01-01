@@ -115,6 +115,10 @@ In the original BLV interiors the renderer adds trim to static faces and skips m
 
 Behind the counter [`addFurnishings`](../../src/assets/furnishings.cpp) fits the shelves with a retaining lip, mouldings and brackets. The type of establishment and the resident’s trade determine the stock. The washer keeps a tub on the lower shelf and a cake of soap in front of the washboard on the shelf above. Small variations in placement depend on the room’s `seed` and persist across visits. The stock leaves the aisles and the clue’s interaction point unchanged.
 
+In a timber house the walls and beams show the trade as well. [`dressing`](../../src/assets/furnishing_dressing.inc) hangs curtains beside the windows of homes, inns, banks and guilds, and folds back shutters beside those of workshops. A bay without a window carries something of the trade: plates or a rug in a home, kegs in an inn, tools in a weapon shop, harness in a stable, oars at a dock. Herbs and onions hang from the crossbeams of a home. Inns, training halls and banks have hoops of four candles there, and the other trades a caged oil lamp. A temple hangs its hoops from the ribs of the vault. Every chimney breast has an emblem, and homes and inns keep a pot over the fire.
+
+All of this stays flat against a wall or above the heads of the party, and none of it is an obstacle. In a house of two storeys the ground-floor wall along the stairs stays bare, and so do the crossbeams on that side. A room in the `lost` state has no such decoration. Courts, towers and wagons keep their own furniture without it.
+
 A house of type `Throne` uses a [court](../../src/assets/furnishing_court.inc). Its single hall has a ribbed vault, two tiers of windows and a recessed dais behind a rope. The rope lines up with the limit of movement. The centre of the opening is the target for speaking to the steward. Two doors to the same hall share the cloth and crest. The throne, banners and lamps use the existing furniture atlas.
 
 ### Windows and light
@@ -130,6 +134,25 @@ In Modern, the lit windows of an outdoor map also light the street. `addArchitec
 Inside a building during a visit, [`room_window.sh`](../../shaders/common/room_window.sh) shades the windows and rose window after room lighting. Sun elevation and lightning affect the brightness of the glass. Wind drives rain against exposed panes, water runs down them and condensation and frost cling to their edges. The room can retain moisture or frost after the weather clears.
 
 In a generated room [`sideWindow`](../../src/app/visits.cpp) looks for a ground-floor side window visible from the counter. If it finds one, [`RoomWeather::admit`](../../src/render/include/mm6r/render/indoor_scene.h) uses the orientation of the entrance to work out how much sun or moonlight reaches the pane. Rain, snow and frost on the glass reduce the incoming light. In [`roomLight`](../../shaders/world/fs_world.sc) the counter and lintel partly screen the recess. A flash of lightning brightens the side of the speaker’s face nearest the window. The lamps keep their own light.
+
+In Modern, [`lightRoom`](../../src/render/room_light.cpp) works out the rest of the light in a generated room for every frame:
+
+- **Fires.** The ten nearest flames light the room and cast shadows. Candles within 72 map units of each other count as one light. A hoop shines from its open middle.
+- **Windows.** Up to eight panes are lights as large as their glass and take their colour from the sky outside. They light one storey: 12% of it passes the deck. Through a partition it comes only by the opening.
+- **Sun and moon.** The entrance's orientation decides which windows face the sun or the moon. Their beam crosses the room and lies on the floor and the furniture, with the shadows of the glazing bars, curtains and tables in it. Clouds weaken it. The rose window of a temple or court throws its colours, which the shader works out from the pattern of the glass.
+- **Return.** The walls give back a small share of all this, warmed by the embers.
+
+By day the glass is brighter than any wall it lights. After dark it keeps a faint blue. The light of the night sky is cut to about a third indoors, so that the fires lead.
+
+The beam through the side windows needs one depth map of 2048 × 2048, 16 MiB for the length of a visit, and draws the room once more per frame. Each of the ten flames draws it up to six times. The walls, floors, ceilings and stonework have finishes of their own. All of them together take about 39 MB, worked out from their sizes, and stay in memory between visits until the party leaves the map. Each is made on the first visit that needs it, which therefore takes longer to open.
+
+Limits:
+
+- Light from the windows casts no shadows, apart from the beam of the sun or the moon.
+- Furniture does not shade the pattern of the rose window.
+- The beam does not reach the host behind the counter.
+- With shadows switched off there is no beam through the side windows. The rose window keeps its own.
+- Classic graphics keep the earlier light of the rooms.
 
 ### Roads and paving
 

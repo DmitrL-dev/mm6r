@@ -22,6 +22,26 @@ It draws each distinct map at one camera with the preview off, on and off
 again. It checks the number of submitted placements and picking surfaces,
 and counts reconstructed meshes. It does not check every view or animation.
 
+## Views without game data
+
+The `Visual scene:*` test builds its sky, street, people and houses from our
+own code and saves the views as PNG files. CI keeps those drawn on Windows as
+`mm6r-views`. The names beginning with `room-` are furnished rooms, lit as in
+a visit:
+
+| File | What it shows |
+| --- | --- |
+| `room-day.png`, `room-night.png` | One cottage from the same place, with the sun in it and by its fires |
+| `room-hearth.png` | The hearth of that cottage close up |
+| `room-inn.png` | A tavern in the evening |
+| `room-chapel.png` | A temple in the morning, with the sun behind the rose window |
+
+The test also draws the cottage under clouds, without saving it, and checks
+that the sun lights a part of the room, that the fires warm it at night and
+that the day is brighter. For every view the log has a `Cost` line with the
+draw calls, triangles, GPU time and texture memory. Compare the times only
+with each other, since the build machine may draw in software.
+
 ## Metal on macOS
 
 On a Mac with an active desktop run

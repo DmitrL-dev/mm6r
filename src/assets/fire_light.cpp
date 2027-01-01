@@ -4,6 +4,7 @@
 #include <glm/geometric.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 
@@ -29,10 +30,9 @@ float smoothNoise(double x) {
     return stepValue(step) + ((stepValue(step + 1) - stepValue(step)) * eased);
 }
 
-// The lit part of a window, half as wide and half as high, and its area.
-constexpr float kPaneAcross = 40.0f;
-constexpr float kPaneUp = 50.0f;
-constexpr float kPaneArea = 4.0f * kPaneAcross * kPaneUp;
+// The lit part of each kind of Pane, half as wide and half as high. The round
+// one counts as a square of its area.
+constexpr std::array<Vec2, 3> kPanes{{{40.0f, 50.0f}, {72.0f, 67.0f}, {69.0f, 69.0f}}};
 
 // What the pane `light` sends to a face at `point` with the unit `normal`
 // (zero: a sprite), of all it would receive pressed against the glass. The
@@ -42,18 +42,20 @@ float paneShare(const FireLight& light, Vec3 point, Vec3 normal) {
     if (glm::dot(offset, light.outward) <= 0.0f) {
         return 0.0f;
     }
+    const Vec2 half = kPanes.at(static_cast<std::size_t>(light.pane));
+    const float area = 4.0f * half.x * half.y;
     // Near the glass most of the light comes from the part beside the point,
     // far from it from all of the pane. Halfway between the two serves both.
     const Vec3 right(-light.outward.y, light.outward.x, 0.0f);
-    const Vec3 beside = (right * std::clamp(glm::dot(offset, right), -kPaneAcross, kPaneAcross)) +
-                        Vec3(0.0f, 0.0f, std::clamp(offset.z, -kPaneUp, kPaneUp));
+    const Vec3 beside = (right * std::clamp(glm::dot(offset, right), -half.x, half.x)) +
+                        Vec3(0.0f, 0.0f, std::clamp(offset.z, -half.y, half.y));
     const Vec3 towards = (0.5f * beside) - offset;
     const float distance2 = glm::dot(towards, towards);
     const Vec3 way = towards / std::sqrt(distance2);
     const float leaving = std::max(-glm::dot(way, light.outward), 0.0f);
     const float facing = glm::dot(normal, normal) > 0.0f ? std::max(glm::dot(normal, way), 0.0f) : 0.5f;
     const float rim = 1.0f - (glm::dot(offset, offset) / (light.radius * light.radius));
-    return rim * rim * facing * leaving * kPaneArea / ((3.14159f * distance2) + kPaneArea);
+    return rim * rim * facing * leaving * area / ((3.14159f * distance2) + area);
 }
 
 } // namespace

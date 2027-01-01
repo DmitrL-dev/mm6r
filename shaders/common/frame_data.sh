@@ -10,7 +10,7 @@
 #define FRAME_BRIGHTNESS_AT 32  // 32: x brightness 0..31, y its sector counted from 1 (0: any)
 #define FRAME_FIRE_LIGHTS_AT 64 // 16: our fires' lights, xyz position, w radius
 #define FRAME_FIRE_COLOURS_AT 80 // 16: rgb their colour as strong as they flicker now, w 0 or, of a
-                                 //     lit window, the bearing it faces plus 4
+                                 //     lit window, the bearing it faces plus 4, 12 inside a room, 20 a rose
 #define FRAME_DROPS_AT 96       // 32: still water's drops (still_water.sh)
 #define FRAME_SHADOWS_AT 128    // 16: the sun's shadow matrices, by columns
 #define FRAME_DATA_TEXELS 144.0
