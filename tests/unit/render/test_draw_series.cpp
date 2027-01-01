@@ -11,6 +11,8 @@
 #include <cstddef>
 #include <vector>
 
+#include "../../../src/render/views.h"
+
 using namespace mm6r;
 
 // Drawn by the card itself (Direct3D 12, a window never shown): on cards
@@ -35,8 +37,8 @@ TEST_CASE("render: what is drawn after a long series of like draws is seen") {
         return;
     }
     {
-        constexpr bgfx::ViewId kCanvas = 104; // the interface's view (src/render/views.h)
-        constexpr bgfx::ViewId kAfter = 106;
+        // bgfx runs blits before draws within a view. Read back in the next view.
+        constexpr bgfx::ViewId kReadback = render::kCanvasView + 1;
         auto canvas = render::Canvas::create();
         REQUIRE(canvas);
         core::Image red(2, 2);
@@ -51,8 +53,8 @@ TEST_CASE("render: what is drawn after a long series of like draws is seen") {
         const auto frame = bgfx::createFrameBuffer(1, &target, false);
         for (const int count : {10, 63, 64, 65, 66, 127, 128, 129, 200, 1000}) {
             CAPTURE(count);
-            bgfx::setViewFrameBuffer(kCanvas, frame);
-            bgfx::setViewClear(kCanvas, BGFX_CLEAR_COLOR, 0x000000FF);
+            bgfx::setViewFrameBuffer(render::kCanvasView, frame);
+            bgfx::setViewClear(render::kCanvasView, BGFX_CLEAR_COLOR, 0x000000FF);
             canvas.value()->begin({kSide, kSide});
             const std::array<render::Canvas::Quad, 1> before{
                 {{.position = Vec2(20.0f), .size = Vec2(50.0f)}}};
@@ -64,7 +66,7 @@ TEST_CASE("render: what is drawn after a long series of like draws is seen") {
                 {{.position = Vec2(100.0f), .size = Vec2(50.0f)}}};
             canvas.value()->draw(picture, after);
             canvas.value()->fill(Vec2(200.0f), Vec2(20.0f), 0x00FF00FF);
-            bgfx::blit(kAfter, back, 0, 0, target);
+            bgfx::blit(kReadback, back, 0, 0, target);
             std::vector<u8> bytes(std::size_t{kSide} * kSide * 4);
             const auto ready = bgfx::readTexture(back, bytes.data());
             while (bgfx::frame() < ready) {
