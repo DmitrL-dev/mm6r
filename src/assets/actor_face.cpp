@@ -456,7 +456,7 @@ void shell(Actor& actor, int rows, int sides, Shape point, bool wrap = true) {
             const auto k = static_cast<u32>(m.positions.size());
             m.positions.push_back(p * scale);
             m.uvs.push_back(uv);
-            m.normals.emplace_back(0);
+            m.normals.emplace_back(0.f);
             actor.skin.push_back(blink > 0 ? Binding{Tip, Head, 1 - blink, r, 0}
                                  : jaw > 0 ? Binding{Neck, Head, 1 - jaw, r, 0}
                                            : Binding{Head, Head, 0, r, 0});
@@ -599,7 +599,7 @@ void portrait(Actor& actor, const Face& face) {
             const float a = u * 2 * kPi;
             const float w = .99f - .085f * square(1 - v);
             const float y = centre + w * step * .58f * std::sin(a);
-            const float edge = 872.92f + .90f * square(y / face.mouth) + .08f * std::sin(3 * i);
+            const float edge = 872.92f + .90f * square(y / face.mouth) + .08f * std::sin(3.f * i);
             const float z = glm::mix(edge, std::max(edge + .04f, face.smile(y) + .65f), v);
             const float x = plane(face, y, 874) + face.contour(y, 874) - 4.23f + w * std::cos(a);
             return Sample{{x, y, z}, {(338 + 9 * y / face.mouth) / 512, (509 - 7 * v) / 512}, .66f};
@@ -931,7 +931,7 @@ struct Hair {
                     continue;
                 }
                 // Wrap the gutters as well as the vertices at the nape.
-                const float column = (x + 453 - 47) % 453;
+                const float column = static_cast<float>((x + 453 - 47) % 453);
                 const float a = ((column + .5f) / 453 - .5f) * 2 * kPi;
                 // Follow the two main ridges of the sculpt. Fibres in a
                 // lock catch different amounts of light along its length.

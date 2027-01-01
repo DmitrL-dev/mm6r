@@ -59,7 +59,7 @@ Vec3 swatch(const ArchitectureArt& art, Finish m, u32 x, u32 y) {
         auto wood = m == Chestnut ? sample(art.detail, 1, 0, u, 0.36f + v * 0.108f, {118, 77, 48})
                                   : sample(art.quarry, 0, 1, u, 0.25f * v + 0.34f, {132, 92, 56});
         // Open grain and sparse knife scores along the run of the boards.
-        const float score = noise((x + y) / 55, (y * 13 + x) / 14) > 0.47f ? 20 : 0;
+        const float score = noise((x + y) / 55, (y * 13 + x) / 14) > 0.47f ? 20.f : 0.f;
         const Vec3 tint = m == Walnut     ? Vec3(.55f, .48f, .45f)
                           : m == Chestnut ? Vec3(1.06f, .97f, .88f)
                                           : Vec3(1.16f, 1.12f, 1.04f);
@@ -999,7 +999,7 @@ class Interior {
             case Thread:
                 for (float s : {-1.f, 1.f}) {
                     const auto q = p + Vec3(7 * s, 2 * s, 0);
-                    const float h = s > 0 ? 22 : 29;
+                    const float h = s > 0 ? 22.f : 29.f;
                     rod(Oak, q, q + up * h, 6.5f);
                     turned(s > 0 ? Teal : Wine, q, {{2, 6.6f}, {3, 7}, {h - 3, 7}, {h - 2, 6.6f}});
                     rod(Iron, q + up * h, q + Vec3(3 * s, 0, h + 9), .6f, 5);
@@ -1077,7 +1077,7 @@ class Interior {
             case Weights:
                 for (float s : {-1.f, 1.f}) {
                     const auto q = p + Vec3(7.5f * s, 0, 0);
-                    const float h = s < 0 ? 12 : 19;
+                    const float h = s < 0 ? 12.f : 19.f;
                     turned(Iron, q, {{0, 7}, {h, 5}, {h, 0}}, 8);
                     eyelet(Brass, q + Vec3(0, 1, h + 3), 4, 2);
                 }

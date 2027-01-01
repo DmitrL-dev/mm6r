@@ -64,7 +64,7 @@ struct Mesh {
     void vertex(Vec3 point, Hide material, float u, float v, Binding skin) {
         auto& m = actor.surface;
         m.positions.push_back(point * actor.rig.height);
-        m.normals.emplace_back(0);
+        m.normals.emplace_back(0.f);
         const auto tile = kAtlas[material];
         m.uvs.emplace_back((tile.x + 0.03f + 0.94f * u) / 4,
                            (tile.y + 0.03f + (tile.height - 0.06f) * v) / 4);

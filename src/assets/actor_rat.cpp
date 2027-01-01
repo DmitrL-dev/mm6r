@@ -129,7 +129,7 @@ struct Rat {
                                                                   : 0.64f;
                 const auto k = static_cast<u32>(mesh.positions.size());
                 mesh.positions.push_back(p * actor.rig.height);
-                mesh.normals.emplace_back(0);
+                mesh.normals.emplace_back(0.f);
                 // Only the underside of the trunk carries the pale bib.
                 // Both outer sides of the legs meet the dark flank.
                 const float across = legFur ? 0.22f + u * 0.56f : u;

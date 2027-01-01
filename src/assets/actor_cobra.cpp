@@ -289,7 +289,7 @@ struct Cobra {
         const auto joint = upper ? kSkull : kJaw;
         for (const bool inside : {false, true}) {
             const u32 sides = inside ? 12 : 28;
-            const float sign = upper != inside ? 1 : -1;
+            const float sign = upper != inside ? 1.f : -1.f;
             const auto point = [&](const Ring& r, float angle) {
                 const float a = std::cos(angle), b = std::sin(angle);
                 const float depth = inside ? std::min(0.006f, r.chin) : upper ? r.crown : r.chin;

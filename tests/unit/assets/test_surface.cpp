@@ -367,7 +367,7 @@ TEST_CASE("Surface: a raised roof and a projecting canopy need matching slopes o
     exteriorFace(mesh, {p(-128, 0, 0), p(128, 0, 0), p(128, 0, 256), p(-128, 0, 256)}, front, true);
     exteriorFace(mesh, {p(-256, 0, 256), p(256, 0, 256), p(256, 0, 272), p(0, 0, 384)}, front);
     for (float sign : {-1.0f, 1.0f}) {
-        const float lip = sign < 0 ? 256 : 272;
+        const float lip = sign < 0 ? 256.f : 272.f;
         exteriorFace(
             mesh,
             {p(sign * 256, 0, lip), p(sign * 256, -800, lip), p(0, -800, 384), p(0, -300, 384), p(0, 0, 384)},

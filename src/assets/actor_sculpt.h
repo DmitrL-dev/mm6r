@@ -65,7 +65,7 @@ struct Sculpt {
                 const auto point = shape(u, v, j);
                 const auto k = static_cast<u32>(m.positions.size());
                 m.positions.push_back(point.position * scale);
-                m.normals.emplace_back(0);
+                m.normals.emplace_back(0.f);
                 m.uvs.push_back((origin + Vec2(0.034f) + Vec2(u, v) * 0.932f) * 0.25f);
                 actor.skin.push_back({point.first == JointCount ? joint : point.first,
                                       point.second == JointCount ? anchor : point.second, point.blend,

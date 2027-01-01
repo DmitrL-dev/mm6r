@@ -435,7 +435,7 @@ void shoulder(Mesh& m, float s) {
 
 void sword(Mesh& m) {
     const auto hand = m.pivot(RightHand) + Vec3(25, 5, 0);
-    const float length = m.rank == 0 ? 239 : 314;
+    const float length = m.rank == 0 ? 239.f : 314.f;
     const Vec3 axis = glm::normalize(Vec3(.54f, -.32f, 1));
     const Vec3 cross = glm::normalize(Vec3(.24f, 1, .1904f));
     const Vec3 flat = glm::cross(axis, cross);

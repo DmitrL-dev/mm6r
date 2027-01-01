@@ -448,9 +448,9 @@ struct Drake : Mesh {
                  {0, side * 0.011f, -0.01f}, 0.017f);
         if (family == 0 || family == 3) {
             for (int i = 0; i < 3; ++i) {
-                const auto chin = at(0.047f + i * 0.024f, 0.063f - 0.009f * i, -0.07f);
-                spur(Ridge, {kJaw}, chin,
-                     chin + Vec3(-0.083f + 0.022f * i, 0.036f * side, -0.058f + 0.01f * i),
+                const auto spurRoot = at(0.047f + i * 0.024f, 0.063f - 0.009f * i, -0.07f);
+                spur(Ridge, {kJaw}, spurRoot,
+                     spurRoot + Vec3(-0.083f + 0.022f * i, 0.036f * side, -0.058f + 0.01f * i),
                      {0.019f, 0, -0.005f}, 0.012f, 0.0004f, 0.7f);
             }
         }

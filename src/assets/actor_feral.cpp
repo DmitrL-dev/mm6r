@@ -660,20 +660,18 @@ struct Warrior : Mesh {
                 false, side > 0);
         }
         if (cuirass()) {
-            const float radius = bulk;
             const Hide material = tribe == Bull && rank > 0 ? kSteel : kLeather;
             profile(material,
-                    {{{0.011f, 0, 0.499f}, 0.106f * radius, 0.091f * radius, {Pelvis, Spine, 0.32f}},
-                     {{0.015f, 0, 0.535f}, 0.115f * radius, 0.099f * radius, {Pelvis, Spine, 0.73f}},
-                     {{0.018f, 0, 0.613f}, 0.145f * radius, 0.122f * radius, {Spine}},
-                     {{0.017f, 0, 0.658f}, 0.157f * radius, 0.129f * radius, {Spine}},
-                     {{0.016f, 0, 0.7f}, 0.162f * radius, 0.116f * radius, {Spine}},
-                     {{0.014f, 0, 0.726f}, 0.141f * radius, 0.102f * radius, {Spine}}},
+                    {{{0.011f, 0, 0.499f}, 0.106f * bulk, 0.091f * bulk, {Pelvis, Spine, 0.32f}},
+                     {{0.015f, 0, 0.535f}, 0.115f * bulk, 0.099f * bulk, {Pelvis, Spine, 0.73f}},
+                     {{0.018f, 0, 0.613f}, 0.145f * bulk, 0.122f * bulk, {Spine}},
+                     {{0.017f, 0, 0.658f}, 0.157f * bulk, 0.129f * bulk, {Spine}},
+                     {{0.016f, 0, 0.7f}, 0.162f * bulk, 0.116f * bulk, {Spine}},
+                     {{0.014f, 0, 0.726f}, 0.141f * bulk, 0.102f * bulk, {Spine}}},
                     24);
             for (int i = 0; i < 7; ++i) {
                 const float t = (i - 3) * 0.34f;
-                const Vec3 stud(0.018f + 0.128f * radius * std::cos(t), 0.147f * radius * std::sin(t),
-                                0.609f);
+                const Vec3 stud(0.018f + 0.128f * bulk * std::cos(t), 0.147f * bulk * std::sin(t), 0.609f);
                 strip(kGold, Spine, stud, stud + 0.006f * kFront, 0.007f, 0.005f);
             }
         }

@@ -377,7 +377,7 @@ void leg(Flesh& m, const Side& b, int pair, float rank) {
     m.pin(upper, socket);
     m.pin(lower, hinge);
     const Vec3 muscle = glm::mix(socket, hinge, .43f) + kZ * 22.f;
-    const float r = pair == 0 ? 35 : 26;
+    const float r = pair == 0 ? 35.f : 26.f;
     m.tube(upper, Mantle,
            {{socket, r * .74f}, {muscle, r}, {glm::mix(muscle, hinge, .75f), r * .49f}, {hinge, r * .42f}},
            12);
@@ -522,7 +522,7 @@ void parasite(Flesh& m, float rank) {
 struct Flight : Motion {
     using Motion::Motion;
     void hover(bool insect) {
-        const float effort = walking ? 1 : 0;
+        const float effort = walking ? 1.f : 0.f;
         const float lift = (insect ? 15 : 21) * wave + 9 * swing + 13 * cast - 17 * hit;
         move(Pelvis, Pelvis, {0, 0, 0},
              {(insect ? 113.f : 178.f) * lunge - 66 * prepare - 57 * hit + 23 * swing,

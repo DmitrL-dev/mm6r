@@ -116,7 +116,7 @@ struct Ink : VisitLayout {
         : VisitLayout(viewport), canvas(surface), type(text), pointer(pointerPixels / unit) {}
 
     Box bounds(bool journal, float facesTop = 0) const {
-        const float top = journal ? 44 : 52;
+        const float top = journal ? 44.f : 52.f;
         const float faces = facesTop / unit;
         const float bottom = faces > top + 500 && faces < extent.y ? faces - 60 : extent.y - top;
         if (journal) {
@@ -201,7 +201,7 @@ struct Ink : VisitLayout {
         };
         for (int i = 0; i < 72; ++i) {
             const auto angle = std::numbers::pi_v<float> * i / 36;
-            const float depth = i % 9 == 0 ? 12 : i % 3 == 0 ? 6 : 2;
+            const float depth = i % 9 == 0 ? 12.f : i % 3 == 0 ? 6.f : 2.f;
             stroke({std::sin(angle), -std::cos(angle)}, radius - depth, radius, 1, i % 9 == 0 ? 3 : 1);
         }
         canvas.fill(dots, 0x849599FF);
@@ -351,7 +351,7 @@ void Visits::panel(IVec2 viewport) {
 
     // Leave the actor on the left and fit the complete exchange on the
     // right. Measure actual line breaks before placing any hit rectangles.
-    const float gap = ink.extent.x < 1080 ? 8 : 14;
+    const float gap = ink.extent.x < 1080 ? 8.f : 14.f;
     const float start = 103 + gap;
     const float footer = 34 + gap * 2;
     float body = 20;

@@ -611,7 +611,7 @@ void tempest(Mesh& m) {
         m.tube(b.elbow, Flow, {{elbow, 51}, {glm::mix(elbow, palm, .46f), 59}, {palm, 43}}, 15, 1, b.palm);
         m.oval(b.palm, fire ? Scale : Flow, palm, {71, 54, 45}, 14);
         for (int i = 0; i < 5; ++i) {
-            const float a = i - 2;
+            const float a = static_cast<float>(i - 2);
             const Vec3 origin = palm + Vec3(26, s * a * 19, 14);
             const Vec3 reach = origin + Vec3(83 - a * a * 8, s * a * 15, -91 + 3 * a * a);
             m.tube(b.palm, fire ? Rock : Crest,
@@ -718,7 +718,7 @@ void tide(Mesh& m) {
         for (int i = 0; i < 7; ++i) {
             const float a = i * .24f;
             const float x = 185 + 94 * std::cos(a), y = s * 76 * std::sin(a);
-            const float length = i % 3 ? 25 : 52;
+            const float length = i % 3 ? 25.f : 52.f;
             m.tube(Head, Crest, {{x, y, 764, 10}, {x - 2, y, 743, 8}, {x - 12, y, 754 - length, 1}}, 8);
             m.tube(Tip, Crystal,
                    {{x - 18, y, 681, 10}, {x - 14, y, 697, 8}, {x - 22, y, 708 + length * .24f, .9f}}, 8);
@@ -1137,8 +1137,8 @@ void djinnArm(Mesh& m, const Side& b, const Armholes& holes) {
         // floating as rigid spikes above the upper arm.
         for (int i = 0; i <= m.rank; ++i) {
             const float t = -222.f + 22 * i;
-            const float r = i == 0 ? 41 : i == 1 ? 59 : 65;
-            const float w = i == 0 ? 62 : i == 1 ? 68 : 66;
+            const float r = i == 0 ? 41.f : i == 1 ? 59.f : 65.f;
+            const float w = i == 0 ? 62.f : i == 1 ? 68.f : 66.f;
             band(b.arm, upper, t, t + 24, r, w, 1.05f);
         }
     }
@@ -1438,7 +1438,7 @@ struct Motion {
             move(b.hip, Head, {27 * wave, 18 * b.s * wave, 11 * wave},
                  {0, -.068f * wave + .32f * strike, .099f * wave});
         for (std::size_t i = 0; i < lobes.size(); ++i) {
-            const float a = turn * i / lobes.size();
+            const float a = turn * static_cast<float>(i) / static_cast<float>(lobes.size());
             const float pull = std::sin(t * 4.9f - a * 2) * (1 - fall);
             const float reach = std::max(0.f, std::cos(a));
             const Vec3 d = radial(a, 47 * pull + reach * (186 * strike - 83 * wind + 89 * cast), 0);

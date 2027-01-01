@@ -99,7 +99,7 @@ struct Spider {
     void hairs(std::size_t first, Material mat, Binding binding, Vec3 flow) {
         auto& mesh = actor.surface;
         const float h = actor.rig.height;
-        const float density = mat == Mantle ? 1040 : mat == Limb ? 920 : 665;
+        const float density = mat == Mantle ? 1040.f : mat == Limb ? 920.f : 665.f;
         binding.roughness = 0.97f;
         const auto end = mesh.indices.size();
         for (auto i = first; i < end && hairsLeft > 0; i += 3) {

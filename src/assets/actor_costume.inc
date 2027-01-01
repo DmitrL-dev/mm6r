@@ -59,7 +59,7 @@ void shaft(Cloth material, Joint joint, Vec3 from, Vec3 to, float base, float ti
         glm::normalize(glm::cross(axis, std::abs(axis.z) < 0.85f ? Vec3(0, 0, 1) : Vec3(0, 1, 0)));
     const auto front = glm::cross(axis, right);
     patch(sides, 3, true, [&](float u, float v) {
-        const float end = v < 0.5f ? 0 : 1;
+        const float end = v < 0.5f ? 0.f : 1.f;
         const float r = (end == 0 ? base : tip) * (v == 0 || v == 1 ? 0.001f : 1.0f);
         const float a = kTurn * u;
         return Sample{glm::mix(from, to, end) + r * (std::cos(a) * right + std::sin(a) * front),
