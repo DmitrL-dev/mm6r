@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <numbers>
 #include <optional>
@@ -52,13 +53,23 @@ Corners cornersOf(Vec3 a, Vec3 b, Vec3 c) {
     return {a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z};
 }
 
+// Goes by the bits of the numbers, so that any two triangles have an order.
+bool before(const Corners& a, const Corners& b) {
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        const auto left = std::bit_cast<u32>(a[i]), right = std::bit_cast<u32>(b[i]);
+        if (left != right)
+            return left < right;
+    }
+    return false;
+}
+
 // The triangles of a run, in an order of their own.
 std::vector<Corners> trianglesOf(const RoomCasters& room, IndexRun run) {
     std::vector<Corners> out;
     const auto at = [&](u32 i) { return room.positions.at(room.indices.at(i)); };
     for (u32 i = run.first; i + 2 < run.first + run.count; i += 3)
         out.push_back(cornersOf(at(i), at(i + 1), at(i + 2)));
-    std::sort(out.begin(), out.end());
+    std::sort(out.begin(), out.end(), before);
     return out;
 }
 
@@ -80,25 +91,66 @@ int covering(const RoomCasters& room, Vec2 p) {
 }
 } // namespace
 
-TEST_CASE("roomCasters: every triangle of a room is there once, in cells that hold it") {
-    // Of two storeys each.
-    for (const auto style : {InteriorStyle::Timber, InteriorStyle::Tower, InteriorStyle::Vault}) {
-        CAPTURE(static_cast<int>(style));
-        const auto home = house("Tavern", {960, 1216}, style);
-        const auto room = render::roomCasters(home.mesh);
+TEST_CASE("roomCasters: a few triangles go to their cells and keep their order there") {
+    assets::MeshBatch batch;
+    batch.texture = assets::kFurnishingsTexture;
+    const auto add = [&](Vec3 p, float size) {
+        for (const Vec3& corner : {p, p + Vec3(size, 0, 0), p + Vec3(0, size, 0)}) {
+            batch.indices.push_back(static_cast<u32>(batch.vertices.size()));
+            batch.vertices.push_back({.x = corner.x, .y = corner.y, .z = corner.z});
+        }
+    };
+    add({10, 10, 400}, 8);
+    add({520, 10, 0}, 8);
+    add({10, 10, 0}, 8);
+    add({528, 10, 0}, 8); // beside the second, with a corner in common
+    add({0, 0, 0}, 600);  // too large for a cell
+    batch.sectors.push_back({.sector = 1, .indexCount = static_cast<u32>(batch.indices.size())});
+    assets::WorldMesh mesh;
+    mesh.batches.push_back(batch);
 
+    const auto room = render::roomCasters(mesh);
+    CHECK(room.positions.size() == 14);
+    CHECK((room.indices == std::vector<u32>{11, 12, 13, 6, 7, 8, 3, 4, 5, 4, 9, 10, 0, 1, 2}));
+    REQUIRE(room.cells.size() == 4);
+    CHECK(room.cells[0].run == IndexRun{.first = 0, .count = 3});
+    CHECK(room.cells[1].run == IndexRun{.first = 3, .count = 3});
+    CHECK(room.cells[2].run == IndexRun{.first = 6, .count = 6});
+    CHECK(room.cells[3].run == IndexRun{.first = 12, .count = 3});
+    CHECK((room.cells[2].low == Vec3(520, 10, 0)));
+    CHECK((room.cells[2].high == Vec3(536, 18, 0)));
+    CHECK(room.room == IndexRun{.first = 0, .count = 15});
+    CHECK(room.iris == IndexRun{});
+}
+
+TEST_CASE("roomCasters: every triangle of a room is there once, in cells that hold it") {
+    // Of two storeys each. Each stage is printed before it starts, for a crash
+    // leaves nothing of what CAPTURE holds.
+    for (const auto kind : {InteriorStyle::Timber, InteriorStyle::Tower, InteriorStyle::Vault}) {
+        const int style = static_cast<int>(kind);
+        CAPTURE(style);
+        MESSAGE("style ", style, ": building the house");
+        const auto home = house("Tavern", {960, 1216}, kind);
+
+        MESSAGE("style ", style, ": reading ", home.mesh.batches.size(), " batches");
         std::vector<Corners> wanted;
         for (const auto& batch : home.mesh.batches) {
             if (!render::castsInRoom(batch))
                 continue;
             const auto at = [&](std::size_t i) {
                 const auto& v = batch.vertices.at(batch.indices.at(i));
+                if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z))
+                    FAIL("A corner of ", batch.texture, " is nowhere");
                 return Vec3(v.x, v.y, v.z);
             };
             for (std::size_t i = 0; i < batch.indices.size(); i += 3)
                 wanted.push_back(cornersOf(at(i), at(i + 1), at(i + 2)));
         }
-        std::sort(wanted.begin(), wanted.end());
+        MESSAGE("style ", style, ": sorting ", wanted.size(), " triangles");
+        std::sort(wanted.begin(), wanted.end(), before);
+        MESSAGE("style ", style, ": merging them into one mesh");
+        const auto room = render::roomCasters(home.mesh);
+        MESSAGE("style ", style, ": comparing ", room.cells.size(), " cells");
         REQUIRE_FALSE(room.cells.empty());
         const u32 end = room.cells.back().run.first + room.cells.back().run.count;
         CHECK((trianglesOf(room, {.first = 0, .count = end}) == wanted));

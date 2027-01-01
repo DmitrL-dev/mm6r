@@ -10,6 +10,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <unordered_map>
 
@@ -128,7 +129,10 @@ RoomCasters roomCasters(const assets::WorldMesh& mesh) {
     }
 
     constexpr u32 kAcross = 16;
+    // Cell 0 holds the large triangles. What stands behind the round window has
+    // cells of its own, after all the others.
     constexpr u32 kBehind = kAcross * kAcross * kAcross + 1;
+    constexpr u32 kCells = 2 * kBehind;
     const auto rose = roseOf(mesh);
     Box wall;
     std::vector<Triangle> triangles;
@@ -158,7 +162,7 @@ RoomCasters roomCasters(const assets::WorldMesh& mesh) {
             if (size.x <= kCell.x && size.y <= kCell.y && size.z <= kCell.z) {
                 const Vec3 at = ((box.low + box.high) * 0.5f - all.low) / kCell;
                 const auto step = [](float value) {
-                    return std::min(static_cast<u32>(std::max(value, 0.0f)), kAcross - 1);
+                    return static_cast<u32>(std::clamp(value, 0.0f, static_cast<float>(kAcross - 1)));
                 };
                 triangle.cell = 1 + step(at.x) + kAcross * (step(at.y) + kAcross * step(at.z));
             }
@@ -171,32 +175,39 @@ RoomCasters roomCasters(const assets::WorldMesh& mesh) {
         }
     }
 
-    if (triangles.empty()) {
-        return out;
-    }
-    std::ranges::stable_sort(triangles, {}, &Triangle::cell);
-    out.indices.reserve(3 * triangles.size());
-    std::optional<u32> current;
+    // There are few cells and many triangles, so they are counted into place and
+    // not compared: a cell starts where those before it end, and within it the
+    // triangles keep their order.
+    std::vector<u32> next(kCells + 1, 0);
     for (const auto& triangle : triangles) {
-        const auto first = static_cast<u32>(out.indices.size());
-        if (triangle.cell >= kBehind && (!current || *current < kBehind)) {
-            out.room.count = first;
-        }
-        if (current != triangle.cell) {
-            current = triangle.cell;
-            out.cells.push_back({.low = Vec3(kMost), .high = Vec3(-kMost), .run = {.first = first}});
-        }
-        auto& cell = out.cells.back();
-        for (const u32 corner : triangle.corners) {
-            out.indices.push_back(corner);
-            cell.low = glm::min(cell.low, out.positions[corner]);
-            cell.high = glm::max(cell.high, out.positions[corner]);
-        }
-        cell.run.count += 3;
+        next[triangle.cell + 1] += 3;
     }
-    if (*current < kBehind) {
-        out.room.count = static_cast<u32>(out.indices.size());
-    } else {
+    std::partial_sum(next.begin(), next.end(), next.begin());
+    out.indices.resize(3 * triangles.size());
+    for (const auto& triangle : triangles) {
+        for (const u32 corner : triangle.corners) {
+            out.indices[next[triangle.cell]++] = corner;
+        }
+    }
+    // By now `next` of a cell is its end.
+    u32 first = 0;
+    for (u32 cell = 0; cell < kCells; ++cell) {
+        const u32 end = next[cell];
+        if (end == first) {
+            continue;
+        }
+        Box box;
+        for (u32 i = first; i < end; ++i) {
+            box.add(out.positions[out.indices[i]]);
+        }
+        const IndexRun run{.first = first, .count = end - first};
+        out.cells.push_back({.low = box.low, .high = box.high, .run = run});
+        if (cell < kBehind) {
+            out.room.count = end;
+        }
+        first = end;
+    }
+    if (rose && out.room.count < first) {
         addIris(out, *rose, wall);
     }
     return out;
