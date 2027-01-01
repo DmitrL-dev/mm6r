@@ -420,9 +420,14 @@ struct Figure {
         const auto row = profile(shape, z);
         const float c = std::cos(t), s = std::sin(t);
         const float throat = ridge((z - 0.836f) / 0.007f) * ridge((1 - c) / 0.04f);
-        const float clavicle = ridge((z - .804f - .011f * std::abs(s)) / .005f) * ramp(.04f, .81f, c);
-        const float notch = ridge((z - .811f) / .009f) * ramp(.81f, 1.f, c);
-        const float rise = .0022f * clavicle - .0025f * notch + (skirt ? .0008f : .0018f) * throat;
+        // Keep the collarbones broader than the rows of the mesh, which would
+        // turn a sharp one into a dark facet. The chest comes forward below
+        // them, as an open shirt shows.
+        const float clavicle = ridge((z - .803f - .011f * std::abs(s)) / .009f) * ramp(.04f, .81f, c);
+        const float notch = ridge((z - .812f) / .011f) * ramp(.81f, 1.f, c);
+        const float sternum = ramp(.25f, 1.f, c) * ramp(.812f, .784f, z);
+        const float rise =
+            .001f * clavicle - .001f * notch + .0045f * sternum + (skirt ? .0008f : .0018f) * throat;
         return {row.x + c * (row.depth + rise), s * (row.width + rise), z};
     }
 
@@ -642,6 +647,8 @@ struct Figure {
         if (neckline > 0) {
             const auto seam = neck(t, p.z) + Vec3(c, s, 0) * 0.00145f;
             p = glm::mix(p, seam, neckline * neckline);
+            // The cloth may rest on the skin, but never sink into it.
+            p += Vec3(c, s, 0) * std::max(0.f, glm::dot(seam - p, Vec3(c, s, 0)));
         }
         p.z -= shoulderDrop(p.y) * ramp(.721f, .783f, z);
         return p + Vec3(c, s, 0) * ease;
@@ -733,7 +740,8 @@ struct Figure {
             const float z = drop + (top - drop) * sweep + shoulder * ramp(.10f, .54f, v) +
                             .003f * waves * (1 - v) + .001f * roll;
             const auto drape = Vec3(c * (d + fold) - .002f, s * (w + fold), z);
-            const auto opening = neck(t, top) + Vec3(c, s, 0) * .0055f;
+            // The stand of the collar rises inside this edge.
+            const auto opening = neck(t, top) + Vec3(c, s, 0) * .009f;
             return glm::mix(drape, opening, ramp(.79f, 1, v));
         };
         panel(Hem, 64, 18, [&](float u, float v) { return cape(u, v, 0); }, true);
@@ -1070,8 +1078,10 @@ struct Figure {
         fingers(side);
     }
 
-    // A split, folded stand. Each half turns into the shirt at the bottom,
-    // and behind the neck at the top. The edges roll out at the slit.
+    // A split, folded stand. Each half turns into the shirt at the bottom and
+    // rolls out at the slit. At the top the cloth folds over a few millimetres
+    // clear of the neck and runs down inside, so the skin meets it out of sight
+    // and the head can turn without cutting through the rim.
     void collar() {
         const bool linen = cut == Bodice || cut == Mantle;
         const bool shirt = style == Outfit::Resident && cut == Bodice;
@@ -1089,23 +1099,27 @@ struct Figure {
                 const float throat = ramp(0.25f, 1.0f, c);
                 const float point = shirt ? .018f * ridge((span - .08f) / .105f) : 0;
                 const float base = .810f - (linen ? .017f : .028f) * throat - point;
-                const float top = ramp(0.36f, 1.0f, v);
+                const float top = ramp(.36f, .86f, v), inside = ramp(.84f, 1, v);
                 const auto line = chest(t, base + (.82f - base) * v * (2 - v));
-                const float z = line.z + rise * top * (1 - .42f * throat);
-                const float turn = ramp(0.82f, 1.0f, v);
+                const float z = line.z + rise * top * (1 - .42f * throat) - .0125f * inside;
                 const auto shoulder = glm::mix(line, neckSkin(t, z), top);
-                // Keep the hem even where it rests on the waistcoat.
+                // Keep the hem even where it rests on the cloth below.
                 const float gather = (0.00084f * std::cos(9 * t + v) + 0.00056f * std::sin(6 * t - 5 * v)) *
-                                     (layered ? ramp(0, .45f, v) : 1.f);
+                                     ramp(0, .45f, v) * (1 - inside);
                 const float roll =
                     (.0022f + .23f * point) * std::sin(kTurn * .5f * v) + .002f * ridge(span * 18);
-                const float over = shirt     ? .0065f * ramp(.29f, .65f, std::abs(s))
-                                   : layered ? .0068f * ramp(.08f, .30f, std::abs(s))
+                // The nape is fuller than the throat.
+                const float rim = .002f * ramp(.45f, .84f, v) + .002f * top * ramp(-.2f, -.9f, c);
+                // Lie over the waistcoat with its binding. Elsewhere tuck the
+                // hem into the shirt.
+                const float over = shirt     ? ramp(.29f, .65f, std::abs(s))
+                                   : layered ? ramp(.08f, .30f, std::abs(s))
                                              : 0;
-                const float facing = over * ramp(.83f, .18f, v);
-                const float ease =
-                    .003f + facing + roll + gather + lift - .005f * turn - .004f * ramp(.12f, 0, v);
-                return Vec3(shoulder.x + c * ease, shoulder.y + s * ease, z + 0.62f * gather - 0.001f * turn);
+                const float facing = .0073f * over * ramp(.83f, .18f, v);
+                const float tuck = .004f * (1 - over) * ramp(.12f, 0, v);
+                const float stand = glm::mix(.003f + roll + rim, -.0012f, inside);
+                const float ease = stand + facing + gather + lift - tuck;
+                return Vec3(shoulder.x + c * ease, shoulder.y + s * ease, z + 0.62f * gather);
             };
             panel(cloth, 30, 14, [&](float u, float v) { return fold(u, v, 0); }, false, 0.68f, 2);
             panel(linen ? Linen : Dark, 30, 2, [&](float u, float v) {

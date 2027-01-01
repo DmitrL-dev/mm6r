@@ -85,6 +85,56 @@ TEST_CASE("Actor: the neck narrows above the collar and turns with the underside
     }
 }
 
+TEST_CASE("Actor: the rim of a collar stands clear of the neck at the sides and the back") {
+    for (auto body : {Body::Human, Body::Skirt}) {
+        for (u32 id : {0u, 1u, 2u, 3u, 11u, 17u}) {
+            CAPTURE(id);
+            CAPTURE(static_cast<int>(body));
+            const auto actor = tailored(body, id);
+            const auto& skin = actor.skin;
+            const auto at = [&](std::size_t i) { return actor.surface.positions[i] / actor.rig.height; };
+            // The highest point of the cloth in each sector around the neck.
+            std::array<std::size_t, 24> rim{};
+            rim.fill(skin.size());
+            std::vector<std::size_t> neck;
+            for (std::size_t i = 0; i < skin.size(); ++i) {
+                if (skin[i].first != Spine || skin[i].second != Head)
+                    continue;
+                if (skin[i].material == ActorMaterial::Skin)
+                    neck.push_back(i);
+                const auto p = at(i);
+                if (skin[i].material != ActorMaterial::Default || p.z < .836f)
+                    continue;
+                const float turn = .5f + std::atan2(p.y, p.x) / 6.2832f;
+                auto& top = rim[std::min(rim.size() - 1, static_cast<std::size_t>(turn * 24))];
+                if (top == skin.size() || at(top).z < p.z)
+                    top = i;
+            }
+            int found = 0;
+            for (const auto i : rim) {
+                if (i == skin.size())
+                    continue;
+                ++found;
+                const auto p = at(i);
+                const Vec2 out = glm::normalize(Vec2(p));
+                float nearest = 100, clearance = 0;
+                for (const auto j : neck) {
+                    const auto q = at(j);
+                    const float aside = glm::distance(out, glm::normalize(Vec2(q))) / .14f;
+                    const float above = (q.z - p.z) / .004f;
+                    if (const float off = aside * aside + above * above; off < nearest) {
+                        nearest = off;
+                        clearance = glm::length(Vec2(p)) - glm::length(Vec2(q));
+                    }
+                }
+                CHECK(nearest < 1);
+                CHECK(clearance > .0015f);
+            }
+            CHECK(found >= 8);
+        }
+    }
+}
+
 TEST_CASE("Actor: the gorget folds back to the throat across the top of the metal") {
     for (auto body : {Body::Human, Body::Skirt}) {
         const auto actor = tailored(body, 1, Outfit::Knight);

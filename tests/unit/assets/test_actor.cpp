@@ -247,6 +247,49 @@ TEST_CASE("Resident head: a full beard stands out from the skin and follows the 
     CHECK(side > 851);
 }
 
+TEST_CASE("Resident head: locks are closed in the middle and a beard is no lighter than the hair") {
+    const auto art = fittedArt();
+    SpriteViews views;
+    views[0] = block(40, 120);
+    // The same full beard as above, painted at the smaller size.
+    const auto actor = bindActor(views, Body::Human, 1, &art, {}, ActorDetail::Middle);
+    const auto& sheet = actor.surface.picture;
+    REQUIRE(sheet.width() == 512);
+    const auto light = [&](u32 x, u32 y) {
+        const auto p = sheet.at(x, y);
+        return .30f * p.r + .59f * p.g + .11f * p.b;
+    };
+    // Twelve cells of 18.5 texels, the last three with tufts of beard. The
+    // free ends are above these rows and the roots below them.
+    float tufts = 0, brightest = 0, count = 0;
+    for (u32 cell = 0; cell < 12; ++cell) {
+        CAPTURE(cell);
+        const auto middle = static_cast<u32>(290 + 18.5f * (static_cast<float>(cell) + .5f));
+        int solid = 0;
+        for (u32 y = 110; y < 135; ++y) {
+            for (u32 x = middle - 5; x < middle + 5; ++x) {
+                if (sheet.at(x, y).a < 128)
+                    continue;
+                ++solid;
+                if (cell < 9)
+                    continue;
+                tufts += light(x, y);
+                brightest = std::max(brightest, light(x, y));
+                ++count;
+            }
+        }
+        // Gaps any wider would break up into dashes against the skin.
+        CHECK(solid > 165);
+    }
+    REQUIRE(count > 0);
+    tufts /= count;
+    float combed = 0;
+    for (u32 x = 44; x < 168; ++x)
+        combed += light(x, 110) / 124;
+    CHECK(tufts < .95f * combed);
+    CHECK(brightest < 1.3f * tufts);
+}
+
 TEST_CASE("Resident head: the teeth stand apart and the white of the eye is in shade") {
     const auto art = fittedArt();
     SpriteViews views;
