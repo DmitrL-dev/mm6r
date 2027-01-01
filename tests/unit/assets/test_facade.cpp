@@ -242,6 +242,94 @@ TEST_CASE("Facade: lime follows the depth and spacing of the timber around each 
     CHECK(finish.at(128, 349).a == 1);
 }
 
+TEST_CASE("Facade: limewash keeps the tone of its render without the blotches or a gleam") {
+    ArchitectureArt art;
+    art.street = core::Image(128, 128);
+    art.detail = core::Image(128, 128);
+    std::ranges::fill(art.detail.pixels(), core::Rgba8{80, 60, 40, 255});
+    const core::Rgba8 clean{230, 207, 161, 255}, stain{130, 117, 91, 255};
+    for (u32 y = 0; y < 128; ++y)
+        for (u32 x = 0; x < 128; ++x)
+            art.street.at(x, y) = (x / 8 + y / 8) % 2 ? clean : stain;
+    core::Image base(128, 256);
+    std::ranges::fill(base.pixels(), core::Rgba8{112, 72, 56, 255});
+    const auto lime = streetMap(StreetFinish::Plaster, base, art);
+    REQUIRE(lime.width() == 256);
+    REQUIRE(lime.height() == 512);
+    // The open field between the head plate and the rail, clear of timber.
+    int low = 255, high = 0;
+    for (u32 y = 120; y < 230; ++y) {
+        for (u32 x = 80; x < 176; ++x) {
+            low = std::min<int>(low, lime.at(x, y).r);
+            high = std::max<int>(high, lime.at(x, y).r);
+        }
+    }
+    CHECK(high - low < 50);
+    CHECK(low > 115);
+    CHECK(high < 185);
+
+    core::Image pale(8, 8), dark(8, 8);
+    std::ranges::fill(pale.pixels(), core::Rgba8{200, 190, 165, 255});
+    std::ranges::fill(dark.pixels(), core::Rgba8{70, 50, 35, 255});
+    const auto chalk = streetSurfaceMap(StreetFinish::Plaster, pale);
+    CHECK(chalk.at(4, 4).b > 200);
+    CHECK(chalk.at(4, 4).a == 1);
+    CHECK(streetSurfaceMap(StreetFinish::Timber, pale).at(4, 4).b == chalk.at(4, 4).b);
+    const auto oak = streetSurfaceMap(StreetFinish::Timber, dark);
+    CHECK(oak.at(4, 4).b == surfaceMap(dark, false, false).at(4, 4).b);
+}
+
+TEST_CASE("Facade: walls learn their height above the soil unless the ground under them is uneven") {
+    WorldMesh mesh;
+    CHECK(GroundLevel(mesh).empty());
+    auto& land = mesh.batches.emplace_back();
+    land.terrain = true;
+    constexpr float d = data::kOdmCellSize;
+    // Level in the west. In the east it climbs by one unit in four.
+    for (const float x : {-d, 0.f, d})
+        for (const float y : {-d, 0.f, d})
+            land.vertices.push_back({x, y, x > 0 ? 64 + x / 4 : 64.f});
+    const GroundLevel soil(mesh);
+    REQUIRE_FALSE(soil.empty());
+    REQUIRE(soil.at({-100, 50}).has_value());
+    CHECK(*soil.at({-100, 50}) == doctest::Approx(64));
+    REQUIRE(soil.at({256, -130}).has_value());
+    CHECK(*soil.at({256, -130}) == doctest::Approx(128));
+    CHECK_FALSE(soil.at({2 * d, 0}).has_value());
+    CHECK_FALSE(soil.at({-90 * d, 0}).has_value());
+
+    const std::vector<u32> indices{0, 1, 2, 0, 2, 3};
+    const auto wall = [](float left, float right, float foot) {
+        return std::vector<WorldVertex>{
+            {left, 10, foot}, {right, 10, foot}, {right, 10, foot + 256}, {left, 10, foot + 256}};
+    };
+    // A footing sunk sixteen units into level ground.
+    auto level = wall(-300, -100, 48);
+    REQUIRE(soil.mark(level, indices) == 4);
+    CHECK(level[0].darkness == doctest::Approx(-(kClearanceMark - 16)));
+    CHECK(level[2].darkness == doctest::Approx(-(kClearanceMark + 240)));
+    // An even slope is as straight as the interpolation across the wall.
+    auto slope = wall(0, 400, 64);
+    REQUIRE(soil.mark(slope, indices) == 4);
+    CHECK(slope[1].darkness == doctest::Approx(-(kClearanceMark - 100)));
+    // The foot of the slope lies under the middle of this one.
+    auto bent = wall(-400, 400, 60);
+    CHECK(soil.mark(bent, indices) == 0);
+    CHECK(std::ranges::all_of(bent, [](const auto& v) { return v.darkness == 0; }));
+    // High above the same ground the difference cannot show.
+    auto raised = wall(-400, 400, 600);
+    CHECK(soil.mark(raised, indices) == 4);
+    auto outside = wall(600, 700, 64);
+    CHECK(soil.mark(outside, indices) == 0);
+    // One bad face leaves the marks of its neighbour alone.
+    auto both = wall(-300, -100, 48);
+    both.insert(both.end(), bent.begin(), bent.end());
+    CHECK(soil.mark(both, std::vector<u32>{0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7}) == 4);
+    CHECK(soil.mark(level, std::vector<u32>{0, 1, 9}) == 0);
+    mesh.faces.emplace_back();
+    CHECK(GroundLevel(mesh).empty());
+}
+
 TEST_CASE("Facade: the bevels turn into each pointed light and stay opaque") {
     // A uniform cool swatch has no pre-existing normal or painted shadow.
     core::Image colour(256, 512);

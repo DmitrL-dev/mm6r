@@ -1,7 +1,67 @@
-// The lead and timber stay at the surface. Only the glass shows the
-// reflected sky and the light source a short way behind the opening.
+// An exterior window. The lead and timber stay at the surface. The glass
+// mirrors the sky over the street. Behind it lies a small room, worked out
+// along the ray from the eye: walls, boards, a dresser and curtains, and at
+// night a lamp. It needs no geometry and lights nothing but the pane.
+// Included after clouds.sh and sky.sh.
+
+// What a pane sees along `ray`, in linear light: the sky, and below it the
+// other side of the street.
+vec3 paneReflection(vec3 world, vec3 ray, float day)
+{
+	vec3 above = normalize(vec3(ray.xy, max(ray.z, 0.0) + 0.03));
+	vec3 sky = air(above, u_sun.xyz, visibleMoonlight());
+	float cloud = cloudDensity(world.xy + ray.xy * cloudRange(ray.z, 0.05, true));
+	sky = mix(sky, 0.84 * day * vec3(0.99, 1.0, 1.03) + 0.04, 0.55 * cloud);
+	vec3 street = vec3(0.060, 0.050, 0.040) * day + 0.002;
+	return mix(street, sky * sky, smoothstep(-0.20, 0.16, ray.z));
+}
+
+// The room along `into` from a point `at` of the pane, both in map units: x
+// along the wall, y up from the middle of the opening, z into the house.
+// `lamp` is the strength of its light. `resolved` falls to 0 at a distance.
+vec3 roomBehind(vec2 at, vec3 into, float phase, float day, float lamp, float resolved)
+{
+	vec3 room = vec3(104.0, 88.0, 176.0);
+	vec2 side = vec2(into.x < 0.0 ? -1.0 : 1.0, into.y < 0.0 ? -1.0 : 1.0);
+	vec2 reach = (side * room.xy - at) / (side * max(abs(into.xy), vec2_splat(0.001)));
+	float back = room.z / max(into.z, 0.05);
+	vec3 hit = vec3(at, 0.0) + into * min(back, min(reach.x, reach.y));
+
+	// Limewashed walls over a dark wainscot, boards below, beams above.
+	vec3 paint = vec3(0.50, 0.42, 0.32) * mix(0.42, 1.0, smoothstep(-46.0, -41.0, hit.y));
+	if (reach.y < min(back, reach.x))
+	{
+		paint = side.y < 0.0 ? vec3(0.20, 0.125, 0.07) : vec3(0.24, 0.16, 0.10);
+	}
+	else if (back < reach.x)
+	{
+		vec2 dresser = abs(hit.xy - vec2(52.0 * sin(3.1 * phase), -38.0)) - vec2(29.0, 50.0);
+		paint = mix(vec3(0.13, 0.075, 0.04), paint, smoothstep(-1.0, 2.0, max(dresser.x, dresser.y)));
+	}
+
+	vec3 flame = vec3(58.0 * cos(phase), 6.0 + 18.0 * sin(2.3 * phase), 92.0 + 34.0 * sin(1.7 * phase));
+	vec3 gap = hit - flame;
+	float pool = 1.0 / (1.0 + dot(gap, gap) / 5200.0);
+	vec3 towards = flame - vec3(at, 0.0);
+	float along = dot(towards, into);
+	float miss = max(0.0, dot(towards, towards) - along * along);
+	float halo = 1.0 / (1.0 + miss / 40.0) + 0.16 / (1.0 + miss / 900.0);
+	vec3 warmth = mix(vec3(1.0, 0.34, 0.085), vec3(1.0, 0.60, 0.25), pool);
+	vec3 lit = lamp * (paint * warmth * (0.10 + 2.9 * pool) + vec3(1.5, 0.93, 0.39) * halo);
+	lit += paint * (day * (0.018 + 0.14 * exp(-hit.z / 70.0)));
+
+	// Curtains a hand behind the glass, here drawn back, there nearly shut.
+	vec2 cloth = at + into.xy * (9.0 / max(into.z, 0.05));
+	float drawn = sin(5.3 * phase) > 0.68 ? 11.0 : 33.0 + 12.0 * sin(1.9 * phase);
+	float hung = smoothstep(drawn - 1.5, drawn + 1.5, abs(cloth.x));
+	float fold = 0.74 + 0.26 * resolved * sin(0.62 * cloth.x + 0.9 * sin(0.045 * cloth.y + phase));
+	vec3 dye = sin(7.7 * phase) < 0.0 ? vec3(0.42, 0.13, 0.07) : vec3(0.46, 0.40, 0.28);
+	vec3 fabric = dye * fold * (lamp * (0.45 + pool) * vec3(1.25, 0.72, 0.34) + 0.15 * day);
+	return mix(lit, fabric, hung);
+}
+
 vec3 windowLight(float pane, vec2 uv, vec3 world, vec3 normal, vec3 viewDir,
-                 vec3 dx, vec3 dy, vec2 slopeX, vec2 slopeY)
+                 vec3 dx, vec3 dy, vec2 slopeX, vec2 slopeY, float footprint)
 {
 	float facing = max(dot(normal, viewDir), 0.0);
 	if (abs(normal.z) > 0.08 || facing <= 0.0)
@@ -16,28 +76,37 @@ vec3 windowLight(float pane, vec2 uv, vec3 world, vec3 normal, vec3 viewDir,
 	vec3 across = (dx * slopeY.y - dy * slopeX.y) * inverseDet;
 	vec3 down = (dy * slopeX.x - dx * slopeY.x) * inverseDet;
 	vec2 bayOffset = fract(uv) - vec2(0.5, 0.3675);
-	vec3 centre = world - across * bayOffset.x - down * bayOffset.y;
+	// Every pixel of a window must agree on its room. Round off the noise of
+	// the derivatives, with the steps between whole and half units.
+	vec3 centre = floor((world - across * bayOffset.x - down * bayOffset.y) / 16.0 + 0.515625) * 16.0;
 	float phase = dot(centre, vec3(0.017, 0.013, 0.016)) + dot(normal.xy, vec2(1.4, 2.7));
 	float room = 0.5 + 0.5 * sin(phase + 1.7 * sin(phase * 0.73));
 	float night = 1.0 - smoothstep(-0.11, 0.14, u_sun.z);
 
-	// The reflection picks up the upper sky at grazing angles. A room
-	// without a lamp still has a cool sheen under moonlight.
-	float sky = smoothstep(-0.25, 0.60, reflect(-viewDir, normal).z);
-	float edge = 1.0 - facing;
-	vec3 reflected = mix(vec3(0.010, 0.018, 0.026), vec3(0.048, 0.078, 0.130), sky);
-	reflected *= (0.23 + 0.77 * edge * edge) * (1.0 - 0.84 * night);
+	float width = max(1.0, length(across));
+	float height = max(1.0, length(down));
+	vec3 right = across / width;
+	vec3 rise = -down / height;
+	vec2 at = vec2(bayOffset.x * width, -bayOffset.y * height);
+	vec3 into = vec3(-dot(viewDir, right), -dot(viewDir, rise), facing);
 
-	vec2 sight = vec2(dot(viewDir, across) / max(1.0, length(across)),
-	                  dot(viewDir, down) / max(1.0, length(down)));
-	vec2 inside = bayOffset / vec2(0.405, 0.2525) - sight * (0.39 / max(0.36, facing));
-	vec2 lamp = inside - vec2(0.44 * cos(phase), 0.32 + 0.19 * sin(phase));
-	float pool = 1.0 / (1.0 + dot(lamp, lamp) * 3.8);
+	// Blown glass is never flat. Each part of the pane leans its own way
+	// and bends the line between the sky and the roofs across the street.
+	float resolved = 1.0 - smoothstep(0.5, 3.0, footprint);
+	vec2 lean = vec2(sin(0.31 * at.x + 1.7 * sin(0.13 * at.y + phase)),
+	                 sin(0.23 * at.y + 1.3 * sin(0.19 * at.x - phase)));
+	vec3 n = normalize(normal + (right * lean.x + rise * lean.y) * (0.045 * resolved));
+	float edge = 1.0 - clamp(dot(n, viewDir), 0.0, 1.0);
+	float edge2 = edge * edge;
+	// Both faces of the glass reflect. Slightly more than they would under
+	// this sky, whose sun and brightest clouds are left out.
+	float mirror = 0.05 + 0.95 * edge2 * edge2 * edge;
+	mirror = min(1.0, 3.6 * mirror / (1.0 + mirror));
+
 	float flutter = 1.0 + 0.022 * sin(6.2831853 * u_water.y + phase)
 	                   + 0.011 * sin(10.995574 * u_water.y - phase);
-	float occupied = smoothstep(0.09, 0.37, room);
-	float intensity = night * occupied * flutter * (0.42 + 0.58 * room);
-	intensity *= (0.16 + 0.96 * pool) * smoothstep(0.04, 0.55, facing);
-	vec3 warmth = mix(vec3(1.0, 0.30, 0.068), vec3(1.0, 0.56, 0.20), pool);
-	return pane * (reflected + intensity * warmth);
+	float lamp = night * smoothstep(0.09, 0.37, room) * flutter * (0.45 + 0.55 * room);
+	vec3 inside = roomBehind(at, into, phase, 1.0 - night, lamp, resolved);
+	vec3 outside = paneReflection(world, reflect(-viewDir, n), 1.0 - night);
+	return pane * mix(inside, outside, mirror);
 }

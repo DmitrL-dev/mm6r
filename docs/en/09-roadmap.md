@@ -142,6 +142,7 @@ Notation: `[ ]` — not done, `[x]` — done. Document references are in parenth
 
 - [x] `assets::Resolver`, manifest, pack priority (07)
 - [x] Generated surface normals, roughness and metallic response with GGX lighting, architectural details on eligible walls and roofs (05, 07)
+- [ ] Left from the buildings, for the eye alone: light from the windows on the sill and the ground, corner joints for masonry walls, slate courses on the roofs that still have wooden ones, soil worn bare along the foot of the walls (05)
 - [ ] KTX2/Basis loading and PBR maps supplied by art packs (05, 07)
 - [ ] Modern pipeline: Forward+, lighting, shadows, sky, post-processing (05)
 - [x] Optional surface relief, atmospheric perspective, contact shading, edge smoothing and bloom before the overlay (05, 06)
@@ -162,6 +163,7 @@ Notation: `[ ]` — not done, `[x]` — done. Document references are in parenth
 - [x] Optional runtime preview of meshes from frame views, procedural trees, flowers and ground detail (07)
 - [x] Multiple crown shapes with distance detail, wind-blown grass cached by cell, curved casks and finer actor silhouettes (07)
 - [x] GPU skinning with up to 20 joints, eight procedural poses, parametric residents and dedicated spider, bat, rat and cobra rigs (05, 07)
+- [ ] Left from the fitted heads (`SculptedHeads=1`), for the eye alone: pale, flat locks over a darker base in curly and long hair, hard edges at the hairline, the temple and above the ear, hard-edged patches and loose tufts in full beards, a doubled line along the top of the collar, hair that moves and collars that give when the head turns (07)
 - [ ] Skinned glTF loading, imported animations and instancing (05)
 - [ ] Mapping monster states to clips (07)
 - [ ] Collisions and hitboxes for models (radius from the manifest)

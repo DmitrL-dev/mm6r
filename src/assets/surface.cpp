@@ -46,7 +46,19 @@ u8 byte(float value) {
 float luminance(core::Rgba8 c) {
     return (c.r * 0.25f + c.g * 0.64f + c.b * 0.11f) / 255.0f;
 }
-enum class Mount : u8 { Free, Wall, Housed, BelowCoping, AboveCoping, Bracket, Link, Barrel, Strap, Rivet };
+enum class Mount : u8 {
+    Free,
+    Wall,
+    Housed,
+    BelowCoping,
+    AboveCoping,
+    Bracket,
+    Link,
+    Barrel,
+    Strap,
+    Rivet,
+    Bedded
+};
 struct Edge {
     Vec3 a, b, normal;
     float darkness, sector;
@@ -79,13 +91,15 @@ void extrude(MeshBatch& out, const Edge& e, std::vector<std::array<Vec3, 3>>* sh
     // Keep the six facets of a shutter hinge. The short return and the
     // head of the rivet need only four sides, even close to the window.
     const bool link = e.mount == Mount::Link, barrel = e.mount == Mount::Barrel;
-    const bool square = link || e.mount == Mount::Rivet;
+    // A stone bedded in the soil has a worn top and no underside.
+    const bool bedded = e.mount == Mount::Bedded;
+    const bool square = link || bedded || e.mount == Mount::Rivet;
     if (barrel)
         profile = {Vec3(0), w + .25f * d, w + .75f * d, d, -w + .75f * d, -w + .25f * d};
     else if (square) {
         const Vec3 face = link ? w : .71f * w;
-        profile[2] = d + face;
-        profile[3] = d - face;
+        profile[2] = d + (bedded ? .58f * w : face);
+        profile[3] = d - (bedded ? w : face);
     }
     const auto section = std::span(profile).first(square ? 4 : 6);
     const auto vertex = [&](Vec3 p, Vec3 n, float u, float v) {
@@ -109,7 +123,8 @@ void extrude(MeshBatch& out, const Edge& e, std::vector<std::array<Vec3, 3>>* sh
     const bool allSides = exposedBack || link || barrel;
     for (std::size_t i = allSides ? 0 : 1; i < section.size(); ++i) {
         // Only the flat faces against the wider coping are buried. Keep both bevels.
-        if ((i == 1 && e.mount == Mount::BelowCoping) || (i == 5 && e.mount == Mount::AboveCoping))
+        if ((i == 1 && e.mount == Mount::BelowCoping) || (i == 5 && e.mount == Mount::AboveCoping) ||
+            (i == 3 && bedded))
             continue;
         const auto f = section[i], t = section[(i + 1) % section.size()];
         const Vec3 n = glm::normalize(glm::cross(t - f, axis));
@@ -328,7 +343,7 @@ bool frameWall(Edges& edges, u16 sector, std::span<const Vec3> corners, const Wo
 // A pitched roof can taper to a point or meet a hip. Intersect each
 // horizontal course with its own polygon, never the roof's bounding box.
 void roofCourses(Edges& edges, u16 sector, std::span<const Vec3> corners, const WorldVertex& face,
-                 Vec3 normal, float low, float high) {
+                 Vec3 normal, float low, float high, Finish finish) {
     const float slope = std::hypot(normal.x, normal.y);
     if (slope < 0.15f || normal.z < 0.33f) {
         return;
@@ -360,7 +375,7 @@ void roofCourses(Edges& edges, u16 sector, std::span<const Vec3> corners, const 
         }
         const auto inset = delta * (4.0f / width);
         edges[sector].push_back(
-            {ends[0] + inset, ends[1] - inset, normal, face.darkness, face.sector, 2.6f, 3.2f, Wood});
+            {ends[0] + inset, ends[1] - inset, normal, face.darkness, face.sector, 2.6f, 3.2f, finish});
     }
 }
 
@@ -537,6 +552,7 @@ struct Deck {
 struct HipSide {
     Vec3 left, right;
     const WorldVertex* face;
+    std::size_t eave; // the first of its three courses among the edges
 };
 struct HipRoofs {
     std::span<const TimberBay* const> supports;
@@ -720,6 +736,48 @@ float groundAt(std::span<const u8> heights, Vec3 p) {
     return h * data::kOdmHeightScale - p.z;
 }
 
+// Rough stones bedded in the soil along the foot of a plinth. Each follows
+// the ground under it, so a wall grows out of a slope instead of cutting it.
+void footing(std::vector<Edge>& edges, const Panel& p, std::span<const u8> heights) {
+    u32 seed = 73856093u * static_cast<u32>(std::lround(p.foot.x)) ^
+               19349663u * static_cast<u32>(std::lround(p.foot.y)) ^ 83492791u;
+    const auto chance = [&] {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<float>(seed >> 8) / 16777216.f;
+    };
+    constexpr int stones = 4;
+    const float step = p.width / stones;
+    for (int i = 0; i < stones; ++i) {
+        const float start = (static_cast<float>(i) - .5f * stones) * step;
+        const float left = start + 1 + 3 * chance(), right = start + step - 1 - 4 * chance();
+        const float half = 3.8f + 3.6f * chance(), depth = 10.4f + 3.2f * chance();
+        const float a = groundAt(heights, p.at(left, 9, 0)), b = groundAt(heights, p.at(right, 9, 0));
+        // Leave out a stone that would hang over a hollow or climb the sill.
+        if (std::min(a, b) < -48 || std::max(a, b) + 2 * half > .132f * p.height - 7)
+            continue;
+        const Vec3 from = p.at(left, 0, a + half), to = p.at(right, 0, b + half);
+        edges.push_back({from, to, p.out, p.darkness, p.sector, half, depth, Stone, false, Mount::Bedded});
+    }
+}
+
+// Caps laid over a ridge or up a hip, each lapping the one below it.
+void capTiles(std::vector<Edge>& edges, Vec3 foot, Vec3 head, float halfWidth, float depth, float darkness,
+              float sector) {
+    const Vec3 run = head - foot;
+    const float length = glm::length(run);
+    const Vec3 axis = run / length;
+    const Vec3 normal = glm::normalize(kUp - axis * axis.z);
+    const int count = std::clamp(static_cast<int>(std::round(length / 42)), 2, 40);
+    const Vec3 step = run / static_cast<float>(count);
+    for (int i = 0; i < count; ++i) {
+        const bool last = i + 1 == count;
+        const Vec3 start = foot + step * static_cast<float>(i) + normal * 2.6f;
+        const Vec3 end = last ? head : foot + step * (static_cast<float>(i) + 1.08f);
+        edges.push_back({start, end, normal, darkness, sector, halfWidth, depth, Slate, false, Mount::Wall});
+        edges.back().buriedEnd = !last;
+    }
+}
+
 // A leaf swung flat against the timber next door.
 void openShutter(std::vector<Edge>& edges, const Panel& p, float side) {
     const float width = .405f * p.width, low = .38f * p.height + 1;
@@ -872,6 +930,12 @@ std::vector<const TimberBay*> frameTimber(std::vector<Edge>& edges, const Buildi
             }
         }
     };
+    // Where the three lower courses of a bay and its head plate (0: none) lie.
+    struct Framed {
+        const Panel* wall;
+        std::size_t first, head;
+    };
+    std::vector<Framed> framed;
     const auto frame = [&](const TimberBay* bay, bool glazing) {
         const auto& p = bay->wall;
         const float half = .5f * p.width, h = p.height;
@@ -902,6 +966,9 @@ std::vector<const TimberBay*> frameTimber(std::vector<Edge>& edges, const Buildi
         course(sill - 6, sill, 14, base ? Stone : Wood, Mount::Wall);
         course(sill, top, 11, Wood, Mount::AboveCoping);
         joinCourses(p, first, foot, top);
+        framed.push_back({&p, first, 0});
+        if (base && !trim.heights.empty())
+            footing(edges, p, trim.heights);
         if (glazing)
             return;
         // A low original eave can dip through the head plate. Lower only
@@ -914,6 +981,7 @@ std::vector<const TimberBay*> frameTimber(std::vector<Edge>& edges, const Buildi
                 glm::dot(a, p.right()) <= -edge && glm::dot(b, p.right()) >= edge)
                 head = std::min(head, s.eaveL.z - p.foot.z);
         }
+        framed.back().head = edges.size();
         course(.931f * h, head, kHeadDepth, Wood, Mount::Wall);
 
         // Match streetMap's actual rail and diagonal, including mirrored U.
@@ -944,6 +1012,40 @@ std::vector<const TimberBay*> frameTimber(std::vector<Edge>& edges, const Buildi
         frame(bay, false);
     for (const auto* window : glazedBases)
         frame(window, true);
+
+    // At an outer corner the trim of both walls ends in a notch as deep as
+    // it projects. Carry the courses of one wall round to the face of the
+    // other and stand a post in the notch.
+    std::map<Joint, std::size_t> starts;
+    for (std::size_t i = 0; i < framed.size(); ++i)
+        starts.emplace(joint(*framed[i].wall, -1), i);
+    for (const auto& end : framed) {
+        const auto& p = *end.wall;
+        const Vec3 side = p.right();
+        auto key = joint(p, 1);
+        key[4] = std::lround(side.x * 1024);
+        key[5] = std::lround(side.y * 1024);
+        const auto next = starts.find(key);
+        if (next == starts.end())
+            continue;
+        const Vec3 corner = p.at(.5f * p.width, 0, 0);
+        const Vec3 notch = corner + (p.out + side) * 7.8f + kUp * (.5f * p.height);
+        if (faces.occupied(notch, p.out, {7.6f, 7.6f, .45f * p.height}))
+            continue;
+        const auto& start = framed[next->second];
+        const auto meet = [&](std::size_t a, std::size_t b) {
+            edges[a].b += side * (edges[a].depth + .35f);
+            edges[b].a += p.out * .35f;
+        };
+        for (std::size_t j = 0; j < 3; ++j)
+            meet(end.first + j, start.first + j);
+        if (!end.head || !start.head)
+            continue;
+        meet(end.head, start.head);
+        const Vec3 foot = corner + side * 5.25f + kUp * (.17f * p.height);
+        const Vec3 top = foot + kUp * (.77f * p.height);
+        edges.push_back({foot, top, p.out, p.darkness, p.sector, 5.25f, 10.5f, Wood, false, Mount::Housed});
+    }
     return visible;
 }
 
@@ -1190,8 +1292,8 @@ void roofline(std::vector<Edge>& edges, std::vector<Spire>& towers, const Buildi
         }
     }
     if (gap < 2) {
-        beam(a.left - kUp * 3.0f, a.right - kUp * 3.0f, kUp, 16, 21, Slate);
-        beam(a.left + kUp * 16.0f, a.right + kUp * 16.0f, kUp, 6, 5, Iron);
+        beam(a.left - kUp * 3.0f, a.right - kUp * 3.0f, kUp, 16, 17, Slate);
+        capTiles(edges, a.left + kUp * 11.0f, a.right + kUp * 11.0f, 11, 8, door.darkness, door.sector);
     }
     if (span >= 1280 && ridge >= 480 && run >= 384 && slope < 0.53f && gap < 2 &&
         !faces.occupied(middle + kUp * 164.0f, a.out, {108, 108, 162})) {
@@ -1565,7 +1667,7 @@ bool hipEave(std::vector<Edge>& edges, HipRoofs& roofs, std::span<const Vec3> ou
     }
     if (!ends[0] || !ends[1] || ends[0]->width + ends[1]->width > width + 1.5f)
         return false;
-    roofs.rims[{apex.x, apex.y, apex.z}].push_back({*left, *right, &face});
+    roofs.rims[{apex.x, apex.y, apex.z}].push_back({*left, *right, &face, edges.size()});
     // A slight kick at the foot of the roof throws water over the fascia.
     // Keep the projecting knees over posts, clear of the centre openings.
     const auto beam = [&](Vec3 l, Vec3 r, Vec3 n, float half, float depth, Finish finish) {
@@ -1587,6 +1689,50 @@ bool hipEave(std::vector<Edge>& edges, HipRoofs& roofs, std::span<const Vec3> ou
         }
     }
     return true;
+}
+
+// Four eaves around one apex make a whole roof. Carry each course round the
+// corner to meet its neighbour, cap the hips and set a finial on the top.
+void closeHips(std::vector<Edge>& edges, std::vector<Spire>& towers, const HipRoofs& roofs) {
+    for (const auto& [key, rim] : roofs.rims) {
+        if (rim.size() != 4)
+            continue;
+        const Vec3 apex(key[0], key[1], key[2]);
+        for (const auto& side : rim) {
+            const auto& face = *side.face;
+            const Vec3 across = glm::normalize(side.right - side.left);
+            // How far each course stands out from the wall. The two ends at
+            // a corner stop just inside the front of the other.
+            constexpr std::array reach{27.6f, 29.6f, 30.9f};
+            for (std::size_t i = 0; i < reach.size(); ++i) {
+                edges[side.eave + i].a -= across * reach[i];
+                edges[side.eave + i].b += across * reach[i];
+            }
+            // Each side brings the hip on its left. The lowest cap follows
+            // the kick of the eave out over the corner.
+            const Vec3 corner = side.left;
+            const Vec3 away = glm::normalize(Vec3(corner.x - apex.x, corner.y - apex.y, 0));
+            const Vec3 lip = corner + away * 36.f + kUp * 1.5f, seat = corner - away * 14.f + kUp * 9.f;
+            const Vec3 normal = glm::normalize(kUp - .16f * glm::normalize(seat - lip));
+            edges.push_back({lip, seat, normal, face.darkness, face.sector, 11.5f, 8, Slate});
+            capTiles(edges, corner + kUp * 2.f, apex + kUp * 2.f, 11, 8, face.darkness, face.sector);
+        }
+        const auto& face = *rim.front().face;
+        towers.push_back({apex,
+                          glm::normalize(Vec3(face.nx, face.ny, 0)),
+                          6,
+                          face.darkness,
+                          face.sector,
+                          {{-9, 0, Iron},
+                           {-9, 21, Iron},
+                           {5, 15, Iron},
+                           {9, 5, Iron},
+                           {16, 5, Iron},
+                           {20, 9, Metal},
+                           {26, 9, Metal},
+                           {30, 4, Iron},
+                           {52, 0, Iron}}});
+    }
 }
 
 // The four supported eaves must close around the same apex. Measure the
@@ -1690,11 +1836,12 @@ void mould(Edges& edges, u16 sector, const MeshBatch& source, std::span<const u3
     if (high - low < (roof ? 44 : 128)) {
         return;
     }
-    if (roof) {
-        roofCourses(edges, sector, corners, first, normal, low, high);
-    }
     const bool joined = roofs && !roofs->supports.empty() &&
                         hipEave(edges[sector], *roofs, corners, normal, low, high, first);
+    if (roof) {
+        // The joined eave is of slate, and so are the butts of its courses.
+        roofCourses(edges, sector, corners, first, normal, low, high, joined ? Slate : Wood);
+    }
     middle /= static_cast<float>(lines.size() / 2);
     for (std::size_t j = 0; j < lines.size(); j += 2) {
         const auto& v = source.vertices[lines[j]];
@@ -1777,6 +1924,21 @@ Vec3 ashlar(u32 x, u32 y, float grain, float streak) {
     const Vec3 stone = Vec3(151, 140, 123) * (light + (h < 3 ? .09f : -.055f) * bevel);
     return glm::mix(stone, Vec3(88, 81, 70) * (1 + .22f * grain), joint);
 }
+// Oak fibres, from -1 to 1. They lie at uneven distances and wander together
+// along the member, closing at the U wrap. An even wave looked like a comb.
+float oakGrain(float u, float v) {
+    const auto tone = [](float line) {
+        const float wave = std::sin(line * 12.9898f + 4.1414f) * 437.585f;
+        return wave - std::floor(wave);
+    };
+    const auto fibres = [&](float across) {
+        const float line = std::floor(across), t = across - line;
+        return 2 * glm::mix(tone(line), tone(line + 1), t * t * (3 - 2 * t)) - 1;
+    };
+    const float turn = 2 * std::numbers::pi_v<float> * u;
+    const float lie = v + .035f * std::sin(turn) + .017f * std::sin(2 * turn + 8 * v);
+    return .50f * fibres(6 * lie) + .32f * fibres(17 * lie + 40) + .18f * fibres(37 * lie + 90);
+}
 } // namespace
 
 core::Image trimAtlas() {
@@ -1795,7 +1957,10 @@ core::Image trimAtlas() {
             };
             store(Stone, Vec3(150, 135, 113) * (0.94f + 0.07f * streak + 0.30f * grain) * (x < 2 ? 0.6f : 1));
             store(Ashlar, ashlar(x, y, grain, streak));
-            store(Wood, Vec3(100, 69, 43) * (0.95f + 0.09f * rings + 0.23f * grain + 0.06f * streak));
+            const float fibre = oakGrain(u, v);
+            // The widest gaps between the fibres have dried into cracks.
+            const float crack = glm::smoothstep(0.48f, 0.78f, -fibre);
+            store(Wood, Vec3(99, 71, 47) * (0.97f + 0.20f * fibre - 0.26f * crack + 0.14f * grain));
             store(Metal,
                   Vec3(186, 131, 68) * (0.85f + 0.11f * streak + 0.17f * grain + 0.21f * std::sin(3 * v)));
             const auto row = y / 12;
@@ -2002,6 +2167,7 @@ std::size_t addArchitecture(WorldMesh& mesh, std::span<const data::DlvDoor> door
         HipRoofs roofs{supports, {}};
         for (const auto& [source, outline] : faces.eaves)
             mould(edges, sector, *source, outline, true, false, &roofs);
+        closeHips(list, forms, roofs);
         cottageChimneys(forms, faces, roofs, mesh.chimneys);
         for (std::size_t i = 0; i < faces.hips.size(); ++i)
             watchtower(list, forms, faces, i);

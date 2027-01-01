@@ -391,6 +391,7 @@ void IndoorScene::makeBatches(State& state, const assets::WorldMesh& mesh, const
         }
     }
 
+    const assets::GroundLevel soil(mesh);
     FinishCache cache;
     state.rooms = roomFinishes(architecture);
     cache.rooms = state.rooms.get();
@@ -471,6 +472,11 @@ void IndoorScene::makeBatches(State& state, const assets::WorldMesh& mesh, const
             ground = batch.vertices;
             for (auto& v : ground)
                 v.darkness = gravelCorners.contains({v.x, v.y}) ? -1.0f : 0.0f;
+        } else if (!gpu.terrain && !gpu.water && !soil.empty() &&
+                   (gpu.trim || !batch.texture.starts_with('#'))) {
+            ground = batch.vertices;
+            if (soil.mark(ground, batch.indices) == 0)
+                ground.clear();
         }
         const auto& vertices = ground.empty() ? batch.vertices : ground;
         gpu.bound(vertices);

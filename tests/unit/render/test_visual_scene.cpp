@@ -29,6 +29,7 @@
 #include "../../../src/render/views.h"
 #include "support/data_path.h"
 #include "support/object_tables.h"
+#include "visual_house.h"
 #include "visual_meadow.h"
 #include "visual_street.h"
 
@@ -216,6 +217,7 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
         SpriteBillboards* actors = nullptr;
         Vec3 low{-1536, -1536, 0};
         Vec3 high{1024, 1536, 400};
+        std::optional<Vec3> moon{}; // none: below the horizon
     };
     const rules::SkyRules skyRules{.latitude = 34, .sunrise = 5, .sunset = 21};
 
@@ -276,6 +278,12 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
         auto& sky = light.sky;
         sky.modern = true;
         sky.sun = rules::sunDirection(skyRules, hour);
+        if (setting.moon) {
+            // Nearly full: lit from behind the eye that looks at it.
+            sky.moon = *setting.moon;
+            sky.moonLight = -sky.moon;
+            sky.moonLit = .9f;
+        }
         sky.wind = setting.wind;
         const float cover = setting.cover.value_or(sprites.empty() ? .42f : .16f);
         render::driftClouds(sky, .4f, cover, sky.wind * 120.f, seconds);
@@ -290,7 +298,7 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
         renderer.value()->beginFrame(0x000000ff);
         REQUIRE(Renderer::enhanceWorld(camera, true));
         background.value()->draw(camera, viewport, seconds, sky, Vec2(0), brightness);
-        if (!sprites.empty()) {
+        if (!sprites.empty() || setting.scene) {
             auto& actors = setting.actors ? *setting.actors : *models.value();
             auto& scene = setting.scene ? *setting.scene : *street.value();
             actors.beginFrame(camera, viewport, true, false);
@@ -558,6 +566,54 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
            .fieldOfView = .74f});
     field({.name = "meadow-beams.png", .hour = 18.5f, .turn = .1f, .pitch = .17f, .height = 160},
           {.cover = .52f});
+
+    // A corner of a town: a cottage and a hall, whole and from close by, by
+    // day and under the moon. The details have nobody in them.
+    test::HouseCost houses;
+    auto town = test::visualHouse(houses);
+    if (!town)
+        FAIL(town.error().message << " " << town.error().context);
+    std::cout << "House trim triangles " << houses.triangles << " bytes " << houses.bytes << '\n';
+    CHECK(houses.triangles < 20000);
+    CHECK(houses.bytes < std::size_t{3} * 1024 * 1024);
+    struct Prospect {
+        const char* name;
+        Vec3 eye, target;
+        float hour, fieldOfView;
+        bool resident = false;
+    };
+    const auto prospect = [&](const Prospect& view) {
+        const Vec3 way = view.target - view.eye;
+        const float yaw = std::atan2(way.y, way.x);
+        const render::Camera camera{.position = view.eye,
+                                    .yaw = yaw,
+                                    .pitch = std::atan2(way.z, std::hypot(way.x, way.y)),
+                                    .fieldOfView = view.fieldOfView};
+        Setting setting;
+        setting.cover = .22f;
+        setting.scene = town.value().get();
+        setting.low = {-3072, -3072, 100};
+        setting.high = {3072, 3072, 900};
+        if (view.hour > 21)
+            setting.moon = glm::normalize(Vec3(.58f, -.55f, .6f));
+        std::vector<SpritePlacement> people;
+        if (view.resident) {
+            people.push_back(subject(1, 65539, yaw + west + .35f));
+            people.front().position = {338, -8, test::kHouseGround};
+        }
+        return sample(view.name, camera, view.hour, people, setting);
+    };
+    const float wide = render::Camera{}.fieldOfView;
+    prospect({"house-day.png", {760, -620, 450}, {150, 250, 330}, 10.f, wide, true});
+    prospect({"house-night.png", {760, -620, 450}, {150, 250, 330}, 22.4f, wide, true});
+    prospect({"house-eaves.png", {620, -560, 330}, {262, -262, 404}, 10.5f, .62f});
+    prospect({"house-footing.png", {140, -560, 236}, {-150, -256, 186}, 11.f, .66f});
+    prospect({"house-window.png", {446, -6, 302}, {256, 64, 318}, 9.5f, .66f});
+    const auto lamplit = prospect({"house-window-night.png", {446, -6, 302}, {256, 64, 318}, 22.4f, .66f});
+    // Under the moon the wall is dim and blue. Only the room can glow.
+    const auto warm =
+        std::ranges::count_if(lamplit.pixels(), [](core::Rgba8 p) { return p.r > 110 && p.r > p.b + 45; });
+    CHECK(static_cast<std::size_t>(warm) > lamplit.pixels().size() / 100);
     checkFilmFrame();
 }
 } // namespace

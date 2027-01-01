@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <numeric>
 #include <set>
 #include <utility>
 #include <vector>
@@ -13,6 +15,7 @@
 namespace mm6r::assets {
 namespace {
 constexpr float kWindowLeft = 0.095f, kWindowTop = 0.115f, kWindowWidth = 0.81f, kWindowHeight = 0.505f;
+constexpr int kCorners = data::kOdmCells + 1; // of the terrain's cells, along one side
 
 float windowPane(float u, float v, core::Rgba8 c, core::Rgba8& material) {
     // Use the same two pointed openings for the carved glazing beads and
@@ -57,6 +60,10 @@ Vec3 rgb(core::Rgba8 p) {
     return {p.r, p.g, p.b};
 }
 
+float luminance(core::Rgba8 p) {
+    return glm::dot(rgb(p), Vec3(.25f, .64f, .11f)) / 255;
+}
+
 Vec3 repeat(const core::Image& base, float u, float v) {
     const float x = u * base.width() - 0.5f, y = v * base.height() - 0.5f;
     const float left = std::floor(x), top = std::floor(y);
@@ -65,6 +72,26 @@ Vec3 repeat(const core::Image& base, float u, float v) {
     const auto x1 = (x0 + 1) % base.width(), y1 = (y0 + 1) % base.height();
     return glm::mix(glm::mix(rgb(base.at(x0, y0)), rgb(base.at(x1, y0)), x - left),
                     glm::mix(rgb(base.at(x0, y1)), rgb(base.at(x1, y1)), x - left), y - top);
+}
+
+// The finishes with lime render between the timbers.
+bool limed(StreetFinish finish) {
+    using enum StreetFinish;
+    return finish == Plaster || finish == Timber || finish == Window;
+}
+
+// A swatch's own tone. Every fourth texel each way is plenty.
+Vec3 quadrantMean(const core::Image& atlas, u32 col, u32 row) {
+    const u32 width = atlas.width() / 2, height = atlas.height() / 2;
+    Vec3 sum(0);
+    float count = 0;
+    for (u32 y = 2; y < height; y += 4) {
+        for (u32 x = 2; x < width; x += 4) {
+            sum += rgb(atlas.at(col * width + x, row * height + y));
+            ++count;
+        }
+    }
+    return sum / count;
 }
 
 // Join the two edges of a repeating swatch before computing wrapped
@@ -216,6 +243,95 @@ void markPavingEdges(std::span<WorldVertex> upload, std::span<const u32> paved, 
         ground->cells.merge(cells);
 }
 
+GroundLevel::GroundLevel(const WorldMesh& mesh) {
+    if (!mesh.faces.empty())
+        return;
+    constexpr float cell = data::kOdmCellSize;
+    for (const auto& batch : mesh.batches) {
+        if (!batch.terrain)
+            continue;
+        if (m_heights.empty())
+            m_heights.assign(kCorners * kCorners, std::numeric_limits<float>::quiet_NaN());
+        for (const auto& v : batch.vertices) {
+            const long col = kCorners / 2 + std::lround(v.x / cell);
+            const long row = kCorners / 2 - std::lround(v.y / cell);
+            if (col >= 0 && row >= 0 && col < kCorners && row < kCorners)
+                m_heights[static_cast<std::size_t>(row * kCorners + col)] = v.z;
+        }
+    }
+}
+
+std::optional<float> GroundLevel::at(Vec2 point) const {
+    constexpr float cell = data::kOdmCellSize, middle = kCorners / 2, last = kCorners - 1;
+    const float x = middle + point.x / cell, y = middle - point.y / cell;
+    if (m_heights.empty() || !(x >= 0 && y >= 0 && x < last && y < last))
+        return {};
+    const int col = static_cast<int>(x), row = static_cast<int>(y);
+    const float u = x - static_cast<float>(col), v = y - static_cast<float>(row);
+    // Cut each cell along the same diagonal as the terrain.
+    const auto* corner = m_heights.data() + row * kCorners + col;
+    const float height = corner[0] * (1 - std::max(u, v)) + corner[kCorners + 1] * std::min(u, v) +
+                         corner[u >= v ? 1 : kCorners] * std::abs(u - v);
+    return std::isfinite(height) ? std::optional(height) : std::nullopt;
+}
+
+std::size_t GroundLevel::mark(std::span<WorldVertex> upload, std::span<const u32> indices) const {
+    if (m_heights.empty() || indices.size() % 3 != 0 ||
+        std::ranges::any_of(indices, [&](u32 i) { return i >= upload.size(); }))
+        return 0;
+    // The triangles of a polygon share corners with each other and with no
+    // other polygon. Judge each polygon as a whole: one corner without a
+    // mark would stretch the interpolation across the wall.
+    std::vector<u32> parent(upload.size());
+    std::iota(parent.begin(), parent.end(), 0u);
+    const auto polygon = [&](u32 i) {
+        while (parent[i] != i) {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        return i;
+    };
+    for (std::size_t i = 0; i < indices.size(); i += 3)
+        for (std::size_t j = 1; j < 3; ++j)
+            parent[polygon(indices[i + j])] = polygon(indices[i]);
+
+    const auto clearance = [&](Vec3 p) {
+        const auto soil = at(Vec2(p));
+        return soil ? p.z - *soil : std::numeric_limits<float>::quiet_NaN();
+    };
+    const auto place = [&](u32 i) { return Vec3(upload[i].x, upload[i].y, upload[i].z); };
+    std::vector<float> above(upload.size());
+    std::vector<bool> uneven(upload.size());
+    for (u32 i = 0; i < upload.size(); ++i) {
+        above[i] = clearance(place(i));
+        if (!std::isfinite(above[i]))
+            uneven[polygon(i)] = true;
+    }
+    // Between its corners the shader sees a straight line. Compare it with
+    // the real soil wherever the two come close to the surface.
+    constexpr float kNearSoil = 96, kTolerance = 20;
+    for (std::size_t i = 0; i < indices.size(); ++i) {
+        const u32 a = indices[i], b = indices[i / 3 * 3 + (i + 1) % 3];
+        const auto face = polygon(a);
+        if (uneven[face])
+            continue;
+        for (const float t : {.25f, .5f, .75f}) {
+            const float line = glm::mix(above[a], above[b], t);
+            const float real = clearance(glm::mix(place(a), place(b), t));
+            if (!(std::min(line, real) > kNearSoil || std::abs(line - real) < kTolerance))
+                uneven[face] = true;
+        }
+    }
+    std::size_t count = 0;
+    for (u32 i = 0; i < upload.size(); ++i) {
+        if (uneven[polygon(i)])
+            continue;
+        upload[i].darkness = -(kClearanceMark + std::max(above[i], -.5f * kClearanceMark));
+        ++count;
+    }
+    return count;
+}
+
 core::Image vergeSurfaceMap(const core::Image& base, const core::Image& dirt) {
     if (base.empty() || base.width() != dirt.width() || base.height() != dirt.height())
         return {};
@@ -263,6 +379,7 @@ core::Image streetMap(StreetFinish finish, const core::Image& base, const Archit
     };
     const float width = static_cast<float>(base.width()), height = static_cast<float>(base.height());
     const float braceScale = 1.f / std::hypot(.53f / width, 1.f / height);
+    const Vec3 lime = limed(finish) ? quadrantMean(art.street, 1, 1) : Vec3(0);
     const auto panel = [&](float u, float v) -> Vec3 {
         const float side = std::min(u, 1 - u);
         if (finish == Slate) {
@@ -365,7 +482,12 @@ core::Image streetMap(StreetFinish finish, const core::Image& base, const Archit
             const float dy = (v - kWindowTop - kWindowHeight) * height - 28;
             shade += .22f * contact(glm::length(glm::max(Vec2(dx, dy), Vec2(0))), 5.5f);
         }
-        return (coarse + fine) * (.45f * (1.f - std::min(.43f, shade))) * Vec3(.98f, 1.f, 1.03f);
+        // Limewash evens out the stains of the render beneath it. Keep the
+        // marks of the trowel and the broad tone, not the blotches.
+        const Vec3 body = lime + .46f * ((coarse + fine) * .5f - lime);
+        const float grey = glm::dot(body, Vec3(.25f, .61f, .14f));
+        const Vec3 wash = glm::mix(body, grey * Vec3(1.03f, 1.f, .94f), .45f);
+        return wash * (.91f * (1.f - std::min(.43f, shade))) * Vec3(.99f, 1.f, 1.02f);
     };
     for (u32 y = 0; y < out.height(); ++y) {
         for (u32 x = 0; x < out.width(); ++x) {
@@ -403,10 +525,19 @@ core::Image streetMap(StreetFinish finish, const core::Image& base, const Archit
 core::Image streetSurfaceMap(StreetFinish finish, const core::Image& colour) {
     using enum StreetFinish;
     auto result = surfaceMap(colour, finish == Paving || finish == Gravel, false);
-    if (finish != Slate && finish != Window && finish != Gravel && finish != Limestone)
+    if (finish != Slate && finish != Gravel && finish != Limestone && !limed(finish))
         return result;
     for (std::size_t i = 0; i < result.pixels().size(); ++i) {
         auto& p = result.pixels()[i];
+        if (limed(finish)) {
+            // A pale colour reads as smooth to surfaceMap. Lime is pale and
+            // chalky: it scatters the sun and never gleams like the glass.
+            const float pale = luminance(colour.pixels()[i]);
+            const float chalk = p.b + 62 * glm::smoothstep(.30f, .58f, pale);
+            p.b = static_cast<u8>(std::min(chalk, 232.f));
+        }
+        if (finish == Timber || finish == Plaster)
+            continue;
         // Retain the rough joints and chipped edges. Faces of cleaved
         // slate catch a tighter highlight than the surrounding mortar.
         const float flat = std::max(0.0f, 1.0f - (std::abs(p.r - 128) + std::abs(p.g - 128)) * 0.025f);

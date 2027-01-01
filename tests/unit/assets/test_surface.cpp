@@ -1342,6 +1342,96 @@ TEST_CASE("Surface: an offset cottage chimney needs a complete hip and room to f
     }
 }
 
+TEST_CASE("Surface: rough stones follow the soil along the foot of a plinth") {
+    // The ground climbs by one unit in sixteen and meets the foot of the
+    // wall at its east end.
+    std::vector<u8> heights(128 * 128, 3);
+    for (int row = 0; row < 128; ++row)
+        heights[row * 128 + 65] = 4;
+    auto wall = timberWall(2);
+    for (auto& p : wall.batches.front().vertices)
+        p.z += 112;
+    auto bare = wall;
+    const auto without = fitTimber(bare);
+    // Eight stones of eight triangles each. The two plinths now reach down
+    // to different depths, so their three courses keep the caps at the joint.
+    REQUIRE(fitTimber(wall, {}, heights) == without + 64 + 24);
+    const auto stone = [](const WorldVertex& p) {
+        return onStrip(p.v, kStone) && p.y < -10.3f && p.y > -13.7f;
+    };
+    CHECK(std::ranges::none_of(bare.batches.back().vertices, stone));
+    std::array<int, 2> bays{};
+    for (const auto& p : wall.batches.back().vertices) {
+        if (!stone(p))
+            continue;
+        CHECK(p.x > 0);
+        CHECK(p.x < 256);
+        const float above = p.z - (96 + p.x / 16);
+        CHECK(above > -.1f);
+        CHECK(above < 12.5f);
+        ++bays.at(static_cast<std::size_t>(p.x / 128));
+    }
+    for (const int corners : bays)
+        CHECK(corners >= 16);
+}
+
+TEST_CASE("Surface: closed eaves turn the corner under capped hips and a finial") {
+    const Vec3 up(0, 0, 1), apex(0, 0, 384);
+    const auto cottage = [&](int pitches) {
+        WorldMesh mesh;
+        Vec3 out(1, 0, 0);
+        for (int i = 0; i < 4; ++i) {
+            const auto right = glm::cross(up, out);
+            const auto at = [&](float u, float z) { return out * 256.f + right * u + up * z; };
+            if (i < pitches)
+                exteriorFace(mesh, {at(256, 256), apex, at(-256, 256), at(-128, 256), at(128, 256)},
+                             glm::normalize(up + .5f * out));
+            for (int j = 0; j < 4; ++j) {
+                const float u = j * 128.f - 256;
+                exteriorFace(mesh, {at(u, 0), at(u + 128, 0), at(u + 128, 256), at(u, 256)}, out);
+                auto& wall = mesh.batches.back();
+                wall.texture = "oak-panel";
+                for (auto& p : wall.vertices) {
+                    p.u = (glm::dot(Vec3(p.x, p.y, p.z), right) - u) / 128;
+                    p.v = 1 - p.z / 256;
+                }
+            }
+            out = right;
+        }
+        std::vector<std::array<Vec3, 3>> solids, shelters;
+        const auto timber = [](auto name) { return name == "oak-panel"; };
+        REQUIRE(addArchitecture(mesh, {}, {}, &solids, &shelters, {timber, {}, {}}) > 0);
+        // All of it is trim: nothing to bump into and no cover from the rain.
+        CHECK(solids.empty());
+        CHECK(shelters.empty());
+        return std::move(mesh.batches.back().vertices);
+    };
+    for (const int pitches : {4, 3}) {
+        CAPTURE(pitches);
+        unsigned posts = 0, eaves = 0, hips = 0;
+        bool finial = false;
+        for (const auto& p : cottage(pitches)) {
+            const float x = std::abs(p.x), y = std::abs(p.y);
+            const auto quarter = 1u << ((p.x > 0 ? 1 : 0) + (p.y > 0 ? 2 : 0));
+            // The post in the notch between two walls stands back from the
+            // face of every course that turns the corner.
+            if (std::min(x, y) > 264 && std::max(x, y) < 266.9f)
+                posts |= quarter;
+            if (x > 280 && y > 280 && p.z > 230)
+                eaves |= quarter;
+            // The ordinary strips beside a hip rise nine units at the most.
+            if (x > 60 && x < 200 && std::abs(x - y) < 12 && p.z > 394 - .5f * std::max(x, y))
+                hips |= quarter;
+            finial |= p.z > apex.z + 45;
+        }
+        const bool closed = pitches == 4;
+        CHECK(posts == 15u);
+        CHECK(eaves == (closed ? 15u : 0u));
+        CHECK(hips == (closed ? 15u : 0u));
+        CHECK(finial == closed);
+    }
+}
+
 TEST_CASE("Surface: a split hip eave spans only two bearing timber bays") {
     const Vec3 front(.6f, -.8f, 0), across(.8f, .6f, 0), up(0, 0, 1);
     const auto at = [&](float x, float y, float z) { return across * (x - 256) + front * y + up * z; };

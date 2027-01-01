@@ -16,8 +16,10 @@ $input v_texcoord0, v_world, v_shade, v_face, v_range
 // With u_shadow.x set, what something stands in front of towards that light
 // takes none of its direct light (render/shadow_map.h): the depth of the
 // first of the squares that holds the point, compared at four places a
-// texel apart; the point is moved off its face by a texel or so along the
-// face's normal and towards the light, so that a face does not shade itself.
+// texel apart (in Modern nine in the finest square, see shadowAxis, and four
+// half a texel out in the others); the point is moved off its face by a
+// texel or so along the face's normal and towards the light, so that a face
+// does not shade itself.
 // A sprite takes the shadow of one point (u_shadowPoint), between its tint
 // in the shadow (u_shade) and in the light (u_color). With u_shadow.z set,
 // the clouds of the sky (clouds.sh) shade that light too where they stand
@@ -35,6 +37,7 @@ $input v_texcoord0, v_world, v_shade, v_face, v_range
 #include "clue.sh"
 #include "room_window.sh"
 #include "ground.sh"
+#include "weathering.sh"
 #include "wind.sh"
 
 // A lookup with the screen's slopes given. For OpenGL (GLSL 1.20) shaderc
@@ -465,6 +468,28 @@ float squareShare(vec4 at)
 	shadow2D(s, vec3(at.xy + vec2(-d, -d), at.z)) + shadow2D(s, vec3(at.xy + vec2(d, -d), at.z)) + \
 	shadow2D(s, vec3(at.xy + vec2(-d, d), at.z)) + shadow2D(s, vec3(at.xy + vec2(d, d), at.z))), 1.0, u_shadow.w)
 
+// Modern: an even ramp from light to shade. Each lookup already blends two
+// texels, so four of them a whole texel out leave a plateau in the middle of
+// the ramp, which drew a second, ghostly outline beside every shadow. Nine
+// lookups placed between the texels weigh five of them each way as one tent.
+// `_place` is a coordinate in texels: where the three lookups of an axis lie
+// (in texels from the texture's edge) and how much each counts, of 12.
+void shadowAxis(float _place, out vec3 _taps, out vec3 _weights)
+{
+	float base = floor(_place + 0.5);
+	float part = _place + 0.5 - base;
+	_weights = vec3(4.0 - 3.0 * part, 7.0, 1.0 + 3.0 * part);
+	_taps = vec3(-2.0, 0.0, 2.0) + vec3(3.0 - 2.0 * part, 3.0 + part, part) / _weights + base - 0.5;
+}
+
+#define SHADOW_ROW(_map, _taps, _v, _z, _weights) dot(_weights, vec3( \
+	shadow2D(_map, vec3(_taps.r, _v, _z)), shadow2D(_map, vec3(_taps.g, _v, _z)), \
+	shadow2D(_map, vec3(_taps.b, _v, _z))))
+
+#define SHADOW_TENT(_map, _at, _u, _v, _wu, _wv) mix(dot(_wv, vec3( \
+	SHADOW_ROW(_map, _u, _v.r, _at.z, _wu), SHADOW_ROW(_map, _u, _v.g, _at.z, _wu), \
+	SHADOW_ROW(_map, _u, _v.b, _at.z, _wu))) / 144.0, 1.0, u_shadow.w)
+
 // How much of the light the clouds let through to `world`: where its way
 // up to the clouds' plane meets them (the plane taken at its height above
 // the camera, the ground's own height small beside it).
@@ -485,15 +510,30 @@ float sunlit(vec3 world, vec3 normal)
 	}
 	vec3 n = dot(normal, normal) > 0.0001 ? normalize(normal) : vec3_splat(0.0);
 	vec3 towards = u_daylight.xyz;
-	float d = u_shadow.y;
+	// Half a texel out the four lookups of the coarser squares join without
+	// the plateau. At their distance a finer ramp would not show.
+	bool modernRamp = u_direct.w > 0.5;
+	float d = modernRamp ? 0.5 * u_shadow.y : u_shadow.y;
 	vec3 lift = (n + towards) * 1.5;
 	float lit = 0.0;
 	float left = 1.0; // the share of the answer still to be found
+	vec3 across, up, acrossShare, upShare;
 	vec4 at = mul(frameShadowMtx(0), vec4(world + lift * u_shadowTexel.x, 1.0));
 	float share = squareShare(at);
 	if (share > 0.0)
 	{
-		lit = share * SHADOW_TAPS(s_shadow0, at, d);
+		if (modernRamp)
+		{
+			shadowAxis(at.x / u_shadow.y, across, acrossShare);
+			shadowAxis(at.y / u_shadow.y, up, upShare);
+			across *= u_shadow.y;
+			up *= u_shadow.y;
+			lit = share * SHADOW_TENT(s_shadow0, at, across, up, acrossShare, upShare);
+		}
+		else
+		{
+			lit = share * SHADOW_TAPS(s_shadow0, at, d);
+		}
 		left = 1.0 - share;
 	}
 	if (left > 0.0)
@@ -1009,6 +1049,22 @@ void main()
 			height = mapped || u_uvOffset.w > 6.5 ? 0.0 : smoothstep(0.08, 0.68, value) * 2.7;
 			color.rgb *= 1.0 + fine.b * 0.18 + coarse.b * 0.085 + fine.a * 0.055;
 			roughness = (mapped ? roughness : 0.81 - 0.28 * value) + fine.a * 0.065 - wet * 0.24;
+			// Buildings in the open have stood through many winters. The
+			// carriage is newer and keeps its lantern's spill in v_shade.
+			if (u_daylight.w > 0.5 && u_lighting.w >= 0.0 && u_uvOffset.w != 2.75)
+			{
+				if (axis.z < 0.28)
+				{
+					vec2 run = vec2(1.0 / 118.0, 1.0 / 1500.0);
+					float streak = gradLookup(s_detail, pos * run, du * run, dv * run).a * 2.0 - 1.0;
+					openness *= weatherWall(soilClearance(v_shade.y), coarse, fine, streak * (1.0 - pane),
+					                        u_clouds.z, color.rgb, roughness);
+				}
+				else if (normal.z > 0.0)
+				{
+					weatherRoof(normal.z, coarse, fine, color.rgb, roughness);
+				}
+			}
 		}
 	}
 	vec2 dh = vec2(dFdx(height), dFdy(height));
@@ -1105,6 +1161,9 @@ void main()
 		material.noV = clamp(leaves ? abs(viewCosine) : viewCosine, 0.01, 1.0);
 		vec3 albedo = linearLight(clamp(color.rgb, vec3_splat(0.0), vec3_splat(1.0)));
 		material.diffuse = albedo * (1.0 - metalness);
+		// Glass lets the light through to the room (windows.sh). Only the
+		// dust on it still scatters some.
+		material.diffuse *= u_daylight.w > 0.5 ? 1.0 - 0.80 * pane : 1.0;
 		float reflectance = cornea ? 0.021 : (complexion ? 0.028 : 0.04);
 		// Looking along a meadow the eye meets upright blades, never one
 		// smooth sheet. Under a low sun such a sheet would shine like wet
@@ -1379,7 +1438,8 @@ void main()
 			}
 			if (daylit && pane > 0.0 && u_lighting.w >= 0.0)
 			{
-				radiance += windowLight(pane, materialUV, v_world, normal, material.viewDir, dx, dy, slopeX, slopeY);
+				radiance += windowLight(pane, materialUV, v_world, normal, material.viewDir, dx, dy, slopeX, slopeY,
+				                        footprint);
 			}
 			color.rgb = sqrt(max(radiance * (keptLight * keptLight) + fire.rgb, vec3_splat(0.0)));
 		}

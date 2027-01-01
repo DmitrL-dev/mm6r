@@ -7,6 +7,7 @@
 #include <cmath>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -76,6 +77,25 @@ struct PavedGround {
 // Optionally retain the same cells for queries after the upload.
 void markPavingEdges(std::span<WorldVertex> upload, std::span<const u32> paved,
                      PavedGround* ground = nullptr);
+
+// The soil under the walls. It tells the shader how far above the ground a
+// point of a building lies, for the damp and the splashes along its foot.
+inline constexpr float kClearanceMark = 8192;
+class GroundLevel {
+public:
+    // Empty for interiors and for maps without terrain.
+    explicit GroundLevel(const WorldMesh& mesh);
+    [[nodiscard]] bool empty() const { return m_heights.empty(); }
+    [[nodiscard]] std::optional<float> at(Vec2 point) const;
+    // Outdoor models have no sector darkness. On the upload copy of their
+    // vertices store -(kClearanceMark + height above the soil) in its place.
+    // A face that spans uneven ground stays as it is. Returns the vertices set.
+    std::size_t mark(std::span<WorldVertex> upload, std::span<const u32> indices) const;
+
+private:
+    std::vector<float> m_heights;
+};
+
 // Mixed terrain keeps its original colour. Alpha carries the dirt coverage.
 [[nodiscard]] core::Image vergeSurfaceMap(const core::Image& base, const core::Image& dirt);
 
