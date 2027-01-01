@@ -72,6 +72,11 @@ Vec2 overlight(float x, float y) {
     return {across, std::min({half - across, y - crown, 65 - y})};
 }
 
+// One channel of a tangent normal with a share of its slope taken away.
+u8 flatten(u8 slope, float share) {
+    return static_cast<u8>(std::lround(128 + (slope - 128.f) * (1 - share)));
+}
+
 Vec3 rgb(core::Rgba8 p) {
     return {p.r, p.g, p.b};
 }
@@ -402,10 +407,46 @@ GroundContact groundContact(const WorldMesh& mesh, const GroundLevel& soil) {
             strips.push_back({a, b, outward, reach, std::clamp(height / 160, .35f, 1.f)});
         }
     };
+    // The way to a door that stands on the ground. Two leaves side by side
+    // share one, and so do a door and the panel added in front of it.
+    struct Approach {
+        Vec2 middle, outward;
+        float half;
+    };
+    std::vector<Approach> approaches;
+    const auto enter = [&](std::span<const Vec3> corners, Vec2 outward) {
+        const Vec2 right(-outward.y, outward.x), origin(corners.front());
+        float low = corners.front().z, high = low, least = 0, most = 0;
+        for (const auto& p : corners) {
+            const float along = glm::dot(Vec2(p) - origin, right);
+            low = std::min(low, p.z);
+            high = std::max(high, p.z);
+            least = std::min(least, along);
+            most = std::max(most, along);
+        }
+        const float half = .5f * (most - least);
+        const Vec2 middle = origin + right * (.5f * (least + most));
+        const float step = hang(Vec3(middle, low));
+        if (high - low < 168 || half < 32 || half > 160 || step > 20 || step < -60)
+            return;
+        for (auto& other : approaches) {
+            const Vec2 gap = middle - other.middle;
+            const float beside = glm::dot(gap, right);
+            if (glm::dot(outward, other.outward) < .999f || std::abs(glm::dot(gap, outward)) > 8 ||
+                std::abs(beside) > half + other.half + 8)
+                continue;
+            const float from = std::min(-other.half, beside - half), to = std::max(other.half, beside + half);
+            other.middle += right * (.5f * (from + to));
+            other.half = .5f * (to - from);
+            return;
+        }
+        approaches.push_back({middle, outward, half});
+    };
     std::vector<Vec3> corners;
     for (const auto& batch : mesh.batches) {
+        const bool panels = batch.texture == "#room-door";
         if (batch.terrain || batch.water || batch.colorKey || !batch.animation.empty() ||
-            batch.texture.starts_with('#'))
+            (batch.texture.starts_with('#') && !panels))
             continue;
         std::size_t first = 0;
         for (std::size_t j = 1; j < batch.lines.size(); j += 2) {
@@ -419,7 +460,11 @@ GroundContact groundContact(const WorldMesh& mesh, const GroundLevel& soil) {
                     const auto& v = batch.vertices[batch.lines[i]];
                     corners.emplace_back(v.x, v.y, v.z);
                 }
-                follow(corners, glm::normalize(outward));
+                const Vec2 facing = glm::normalize(outward);
+                if (panels || std::ranges::binary_search(batch.clickableFaces, batch.lines[first]))
+                    enter(corners, facing);
+                if (!panels)
+                    follow(corners, facing);
             }
             first = j + 1;
         }
@@ -508,6 +553,93 @@ GroundContact groundContact(const WorldMesh& mesh, const GroundLevel& soil) {
             fan(strip.right, strip, *next, angle);
         if (!ends.contains(corner(strip.left)))
             fan(strip.left, strip, strip, -half);
+    }
+
+    // The trodden ground before the doors, as pieces of a map that are cut
+    // wherever they cross an edge or a diagonal of the terrain.
+    struct Point {
+        Vec2 at;
+        float away, depth;
+    };
+    std::vector<std::vector<Point>> pieces;
+    const auto cut = [&](Vec2 normal) {
+        const auto level = [&](const Point& p) { return glm::dot(p.at, normal) / data::kOdmCellSize; };
+        // The part beyond the first line comes up again for the next one.
+        for (std::size_t i = 0; i < pieces.size(); ++i) {
+            const auto piece = pieces[i];
+            float low = level(piece.front()), high = low;
+            for (const auto& p : piece) {
+                low = std::min(low, level(p));
+                high = std::max(high, level(p));
+            }
+            const float line = std::floor(low + 1e-3f) + 1;
+            if (line > high - 1e-3f)
+                continue;
+            // A corner left on the line by an earlier cut is not cut again.
+            const auto past = [&](const Point& p) {
+                const float over = level(p) - line;
+                return std::abs(over) < 1e-4f ? 0.f : over;
+            };
+            std::vector<Point> below, beyond;
+            for (std::size_t j = 0; j < piece.size(); ++j) {
+                const Point& p = piece[j];
+                const Point& q = piece[(j + 1) % piece.size()];
+                const float from = past(p), to = past(q);
+                if (from <= 0)
+                    below.push_back(p);
+                if (from >= 0)
+                    beyond.push_back(p);
+                if (from * to < 0) {
+                    const float t = from / (from - to);
+                    const Point between{glm::mix(p.at, q.at, t), glm::mix(p.away, q.away, t),
+                                        glm::mix(p.depth, q.depth, t)};
+                    below.push_back(between);
+                    beyond.push_back(between);
+                }
+            }
+            pieces[i] = std::move(below);
+            pieces.push_back(std::move(beyond));
+        }
+    };
+    for (const auto& way : approaches) {
+        // How far from the door, and how worn. People come from all sides, so
+        // the path widens before it is lost in the street.
+        constexpr std::array<Vec2, 4> rows{{{0, .7f}, {64, 1.f}, {140, .75f}, {236, 0.f}}};
+        const Vec2 right(-way.outward.y, way.outward.x);
+        const auto at = [&](float side, float distance) {
+            const float half = way.half * (.9f + .0016f * distance);
+            return way.middle + right * (side * half) + way.outward * distance;
+        };
+        const auto soaked = [&](float side) {
+            const Vec2 end = at(side, rows.back().x);
+            return !soil.at(end) || lake.contains(end);
+        };
+        if (soaked(-1) || soaked(0) || soaked(1))
+            continue;
+        pieces.clear();
+        for (const float side : {-1.f, 1.f}) {
+            for (std::size_t i = 1; i < rows.size(); ++i) {
+                const Vec2 from = rows[i - 1], to = rows[i];
+                std::vector<Point> piece{{at(0, from.x), 0, -from.y},
+                                         {at(side, from.x), 1, -from.y},
+                                         {at(side, to.x), 1, -to.y},
+                                         {at(0, to.x), 0, -to.y}};
+                if (side > 0)
+                    std::ranges::reverse(piece);
+                pieces.push_back(std::move(piece));
+            }
+        }
+        cut({1, 0});
+        cut({0, 1});
+        cut({1, 1});
+        const float level = soil.at(way.middle).value_or(0.f);
+        for (const auto& piece : pieces) {
+            const auto first = static_cast<u32>(out.vertices.size());
+            for (const auto& p : piece)
+                put(p.at, p.away, p.depth, level);
+            for (u32 i = 2; i < piece.size(); ++i)
+                out.indices.insert(out.indices.end(), {first, first + i - 1, first + i});
+        }
     }
     return out;
 }
@@ -735,28 +867,32 @@ core::Image streetMap(StreetFinish finish, const core::Image& base, const Archit
     return out;
 }
 
-core::Image streetSurfaceMap(StreetFinish finish, const core::Image& colour) {
-    using enum StreetFinish;
-    auto result = surfaceMap(colour, finish == Paving || finish == Gravel, false);
-    const auto flatten = [](u8 slope, float share) {
-        return static_cast<u8>(std::lround(128 + (slope - 128.f) * (1 - share)));
-    };
-    if (finish == Door && colour.height() > colour.width()) {
-        // The leaded lights of doorBay lie flat and gleam as the windows do.
-        for (u32 y = 0; y < colour.height(); ++y) {
-            for (u32 x = 0; x < colour.width(); ++x) {
-                const auto light =
-                    overlight(128 * (x + 0.5f) / colour.width(), 256 * (y + 0.5f) / colour.height());
-                if (light.y <= 0)
-                    continue;
-                const float glass = glm::smoothstep(0.f, 1.5f, light.y) * clearGlass(colour.at(x, y));
-                auto& p = result.at(x, y);
-                p.r = flatten(p.r, .8f * glass);
-                p.g = flatten(p.g, .8f * glass);
-                p.b = static_cast<u8>(glm::mix(static_cast<float>(p.b), 76.f, glass));
-            }
+core::Image doorSurfaceMap(const core::Image& colour) {
+    auto result = surfaceMap(colour, false, false);
+    // The leaded lights of doorBay lie flat and gleam as the windows do. Like
+    // theirs, the last channel tells the shader how much of the glass is clear.
+    for (u32 y = 0; y < colour.height(); ++y) {
+        for (u32 x = 0; x < colour.width(); ++x) {
+            const auto light =
+                overlight(128 * (x + 0.5f) / colour.width(), 256 * (y + 0.5f) / colour.height());
+            if (light.y <= 0)
+                continue;
+            const float glass = glm::smoothstep(0.f, 1.5f, light.y) * clearGlass(colour.at(x, y));
+            auto& p = result.at(x, y);
+            p.r = flatten(p.r, .8f * glass);
+            p.g = flatten(p.g, .8f * glass);
+            p.b = static_cast<u8>(glm::mix(static_cast<float>(p.b), 76.f, glass));
+            p.a = static_cast<u8>(1 + std::lround(254 * glass));
         }
     }
+    return result;
+}
+
+core::Image streetSurfaceMap(StreetFinish finish, const core::Image& colour) {
+    using enum StreetFinish;
+    if (finish == Door && colour.height() > colour.width())
+        return doorSurfaceMap(colour);
+    auto result = surfaceMap(colour, finish == Paving || finish == Gravel, false);
     if (finish != Slate && finish != Gravel && finish != Limestone && !limed(finish))
         return result;
     for (std::size_t i = 0; i < result.pixels().size(); ++i) {

@@ -19,8 +19,9 @@ vec3 paneReflection(vec3 world, vec3 ray, float day)
 
 // The room along `into` from a point `at` of the pane, both in map units: x
 // along the wall, y up from the middle of the opening, z into the house.
-// `lamp` is the strength of its light. `resolved` falls to 0 at a distance.
-vec3 roomBehind(vec2 at, vec3 into, float phase, float day, float lamp, float resolved)
+// `lamp` is the strength of its light. `curtains` is 0 for a bare opening.
+// `resolved` falls to 0 at a distance.
+vec3 roomBehind(vec2 at, vec3 into, float phase, float day, float lamp, float curtains, float resolved)
 {
 	vec3 room = vec3(104.0, 88.0, 176.0);
 	vec2 side = vec2(into.x < 0.0 ? -1.0 : 1.0, into.y < 0.0 ? -1.0 : 1.0);
@@ -61,14 +62,16 @@ vec3 roomBehind(vec2 at, vec3 into, float phase, float day, float lamp, float re
 	// Curtains a hand behind the glass, here drawn back, there nearly shut.
 	vec2 cloth = at + into.xy * (9.0 / max(into.z, 0.05));
 	float drawn = sin(5.3 * phase) > 0.68 ? 11.0 : 33.0 + 12.0 * sin(1.9 * phase);
-	float hung = smoothstep(drawn - 1.5, drawn + 1.5, abs(cloth.x));
+	float hung = curtains * smoothstep(drawn - 1.5, drawn + 1.5, abs(cloth.x));
 	float fold = 0.74 + 0.26 * resolved * sin(0.62 * cloth.x + 0.9 * sin(0.045 * cloth.y + phase));
 	vec3 dye = sin(7.7 * phase) < 0.0 ? vec3(0.42, 0.13, 0.07) : vec3(0.46, 0.40, 0.28);
 	vec3 fabric = dye * fold * (lamp * (0.45 + pool) * vec3(1.25, 0.72, 0.34) + 0.15 * day);
 	return mix(lit, fabric, hung);
 }
 
-vec3 windowLight(float pane, vec2 uv, vec3 world, vec3 normal, vec3 viewDir,
+// `overlight`: the three small lights over a door (doorBay in facade.cpp)
+// instead of a whole window. They are too small to light the street.
+vec3 windowLight(float pane, bool overlight, vec2 uv, vec3 world, vec3 normal, vec3 viewDir,
                  vec3 dx, vec3 dy, vec2 slopeX, vec2 slopeY, float footprint)
 {
 	float facing = max(dot(normal, viewDir), 0.0);
@@ -83,7 +86,7 @@ vec3 windowLight(float pane, vec2 uv, vec3 world, vec3 normal, vec3 viewDir,
 	float inverseDet = sign(det) / max(abs(det), 1e-10);
 	vec3 across = (dx * slopeY.y - dy * slopeX.y) * inverseDet;
 	vec3 down = (dy * slopeX.x - dx * slopeY.x) * inverseDet;
-	vec2 bayOffset = fract(uv) - vec2(0.5, 0.3675);
+	vec2 bayOffset = fract(uv) - vec2(0.5, overlight ? 0.164 : 0.3675);
 	// Every pixel of a window must agree on its room. Round off the noise of
 	// the derivatives, with the steps between whole and half units.
 	vec3 centre = floor((world - across * bayOffset.x - down * bayOffset.y) / 16.0 + 0.515625) * 16.0;
@@ -114,7 +117,9 @@ vec3 windowLight(float pane, vec2 uv, vec3 world, vec3 normal, vec3 viewDir,
 	float flutter = 1.0 + 0.022 * sin(6.2831853 * u_water.y + phase)
 	                   + 0.011 * sin(10.995574 * u_water.y - phase);
 	float lamp = night * smoothstep(0.09, 0.37, room) * flutter * (0.45 + 0.55 * room);
-	vec3 inside = roomBehind(at, into, phase, 1.0 - night, lamp, resolved);
+	// Over a door the eye looks in just below the beams, past no curtain.
+	vec3 inside = roomBehind(overlight ? at + vec2(0.0, 52.0) : at, into, phase, 1.0 - night, lamp,
+	                         overlight ? 0.0 : 1.0, resolved);
 	vec3 outside = paneReflection(world, reflect(-viewDir, n), 1.0 - night);
 	return pane * mix(inside, outside, mirror);
 }

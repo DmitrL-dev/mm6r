@@ -67,6 +67,9 @@ inline constexpr float kDoorRail = .30f;
 
 [[nodiscard]] core::Image streetMap(StreetFinish finish, const core::Image& base, const ArchitectureArt& art);
 [[nodiscard]] core::Image streetSurfaceMap(StreetFinish finish, const core::Image& colour);
+// The same for a picture of doorBay of any proportions. Its alpha carries the
+// share of clear glass in the overlight, as it does for a window.
+[[nodiscard]] core::Image doorSurfaceMap(const core::Image& colour);
 
 // Group pitched triangles at the end of one outdoor sector. When requested,
 // the battered stone supports immediately precede them. Counts are in indices.
@@ -106,12 +109,14 @@ private:
 
 // A band on the soil along the feet of the walls, where less of the sky is
 // seen and the rain from the eaves keeps the ground dark. It follows the
-// terrain and turns round the corners. Drawn over the ground, never solid.
+// terrain and turns round the corners. In front of the doors the ground is
+// trodden bare. Drawn over the ground, never solid.
 struct GroundContact {
     struct Vertex {
         float x, y, z;
-        float away;  // 0 at the wall, 1 where the band ends
-        float depth; // how much a wall of this height darkens the soil, to 1
+        float away;  // 0 at the wall or in the middle of a path, 1 at the edge
+        float depth; // how much a wall of this height darkens the soil, to 1;
+                     // below 0 how worn the ground is, to -1
     };
     std::vector<Vertex> vertices;
     std::vector<u32> indices;

@@ -856,6 +856,7 @@ void main()
 	float roughness = skinnedMesh ? v_range.z : 0.76;
 	float metalness = skinnedMesh ? v_range.w : 0.0;
 	float pane = 0.0;
+	bool overlight = false;
 	float height = 0.0;
 	float grass = 0.0;
 	float bank = 0.0;
@@ -934,23 +935,26 @@ void main()
 			}
 			roughness = finish.b;
 			metalness = finish.a;
+			// Windows and the lights over the doors keep their share of
+			// clear glass in the lane of the metal.
+			overlight = u_uvOffset.w == 2.125 || u_uvOffset.w == 2.25;
+			if (overlight || (u_uvOffset.w > 3.5 && u_uvOffset.w < 4.5))
+			{
+				pane = max((finish.a * 255.0 - 1.0) / 254.0, 0.0);
+				metalness = 0.0;
+			}
 			// The entrance swatch paints dark, nearly neutral iron over
 			// warmer boards. Keep the grain and pick up the iron's sheen.
 			if (u_uvOffset.w == 2.125)
 			{
 				float oak = smoothstep(0.024, 0.105, color.r - color.b);
 				color.rgb *= mix(vec3(0.83, 0.87, 0.91), vec3(1.26, 1.19, 1.11), oak);
-				roughness = mix(0.47, roughness, oak);
-				metalness = 0.58 * (1.0 - oak);
+				roughness = mix(0.47, roughness, max(oak, pane));
+				metalness = 0.58 * (1.0 - oak) * (1.0 - pane);
 			}
 			else if (u_uvOffset.w == 2.375)
 			{
 				color.rgb *= vec3(1.29, 1.24, 1.16);
-			}
-			if (u_uvOffset.w > 3.5 && u_uvOffset.w < 4.5)
-			{
-				pane = max((finish.a * 255.0 - 1.0) / 254.0, 0.0);
-				metalness = 0.0;
 			}
 		}
 		vec2 slopes = fine.rg * 0.42 + coarse.rg * 0.18;
@@ -1465,8 +1469,8 @@ void main()
 			}
 			if (daylit && pane > 0.0 && u_lighting.w >= 0.0)
 			{
-				radiance += windowLight(pane, materialUV, v_world, normal, material.viewDir, dx, dy, slopeX, slopeY,
-				                        footprint);
+				radiance += windowLight(pane, overlight, materialUV, v_world, normal, material.viewDir, dx, dy,
+				                        slopeX, slopeY, footprint);
 			}
 			color.rgb = sqrt(max(radiance * (keptLight * keptLight) + fire.rgb, vec3_splat(0.0)));
 		}

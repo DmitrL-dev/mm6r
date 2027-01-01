@@ -30,19 +30,21 @@ enum Finish {
     Soot,
     Copper,
     Ashlar,
+    Clay,
     FinishCount,
     Jamb = FinishCount + Wood,
-    Cleft // the other half of the slate strip: one split face without a joint
+    Cleft, // the other half of the slate strip: one split face without a joint
+    Fired  // the other half of the clay strip: the face of a single tile
 };
 constexpr Vec3 kUp(0, 0, 1);
 
 float strip(Finish finish, float v) {
     if (finish == Soot)
         v *= .42f; // Leave the upper half of this matte strip for foliage.
-    if (finish == Slate)
-        v *= .48f; // Two laid courses. Caps and single slates are Cleft.
-    if (finish == Cleft) {
-        finish = Slate;
+    if (finish == Slate || finish == Clay)
+        v *= .48f; // Two laid courses. Caps and single pieces are Cleft or Fired.
+    if (finish == Cleft || finish == Fired) {
+        finish = finish == Cleft ? Slate : Clay;
         v = .53f + .47f * v;
     }
     return (static_cast<float>(finish) + 0.05f + 0.9f * v) / static_cast<float>(FinishCount);
@@ -66,7 +68,9 @@ enum class Mount : u8 {
     Rivet,
     Bedded,
     Block,
-    Wedge
+    Wedge,
+    Saddle,
+    Tail
 };
 struct Edge {
     Vec3 a, b, normal;
@@ -76,11 +80,67 @@ struct Edge {
     bool shelter = false;
     Mount mount = Mount::Free;
     bool buriedStart = false, buriedEnd = false;
+    // Of a Saddle: how far the two slopes have fallen away at its feet.
+    float fall = 0;
 };
 using Edges = std::map<u16, std::vector<Edge>>;
 
+// A cap rides the ridge with a thin rim over either slope. Its feet go on
+// down through the roof, so that no light passes beneath it, not even under
+// the end that laps over the cap before it.
+constexpr float kCapRim = 1.6f, kCapLap = 2.4f, kCapSeat = 3;
+
+// Every cap and single tile is cut from another part of its swatch.
+float cutAt(const Edge& e) {
+    const bool single = e.finish == Cleft || e.finish == Fired;
+    return single ? glm::fract(.0137f * e.a.x + .0219f * e.a.y + .0311f * e.a.z) : 0.f;
+}
+
+// A plain tile with a round end, as the picture of a clay roof shows them. It
+// lies on the roof along its upper edge and stands off it at the tail.
+void beaverTail(MeshBatch& out, const Edge& e) {
+    const Vec3 middle = (e.a + e.b) * .5f, across = (e.b - e.a) * .5f;
+    const Vec3 uphill = glm::normalize(glm::cross(e.normal, across)) * e.halfWidth;
+    constexpr std::array<Vec2, 7> outline{
+        {{-1, 1}, {-1, -.35f}, {-.68f, -.80f}, {0, -1}, {.68f, -.80f}, {1, -.35f}, {1, 1}}};
+    const float cut = cutAt(e), wide = glm::length(across) / 128;
+    const auto foot = [&](Vec2 p) { return middle + across * p.x + uphill * p.y; };
+    const auto vertex = [&](Vec3 p, Vec3 n, float u, float v) {
+        out.vertices.push_back(
+            {p.x, p.y, p.z, cut + wide * u, strip(e.finish, v), e.darkness, n.x, n.y, n.z, e.sector});
+    };
+    const auto raised = [&](Vec2 p) { return foot(p) + e.normal * (e.depth * .5f * (1 - p.y)); };
+    const auto face = static_cast<u32>(out.vertices.size()), count = static_cast<u32>(outline.size());
+    const Vec3 tilted = glm::normalize(e.normal * (2 * e.halfWidth) + uphill * (e.depth / e.halfWidth));
+    for (const Vec2 p : outline)
+        vertex(raised(p), tilted, p.x, .45f - .45f * p.y);
+    for (u32 i = 1; i + 1 < count; ++i)
+        out.indices.insert(out.indices.end(), {face, face + i, face + i + 1});
+    // Its edge runs down both sides and round the tail. The course above
+    // covers the other end, where the tile has sunk to the roof.
+    const u32 rim = face + count;
+    for (u32 i = 0; i < count; ++i) {
+        const Vec2 p = outline[i], from = outline[i ? i - 1 : i], to = outline[i + 1 < count ? i + 1 : i];
+        const Vec3 outward = glm::normalize(glm::cross(foot(to) - foot(from), e.normal));
+        vertex(foot(p), outward, p.x, .92f);
+        vertex(raised(p), outward, p.x, 1);
+        if (i == 0)
+            continue;
+        const u32 k = rim + 2 * i;
+        if (i + 1 < count)
+            out.indices.insert(out.indices.end(), {k - 2, k, k + 1});
+        if (i > 1)
+            out.indices.insert(out.indices.end(), {k - 2, k + 1, k - 1});
+        out.lines.insert(out.lines.end(), {k - 1, k + 1});
+    }
+}
+
 // A capped moulding with two bevels. The material repeats along the course.
 void extrude(MeshBatch& out, const Edge& e, std::vector<std::array<Vec3, 3>>* shelters) {
+    if (e.mount == Mount::Tail) {
+        beaverTail(out, e);
+        return;
+    }
     const Vec3 delta = e.b - e.a;
     const float end = glm::length(delta) / 128.0f;
     const auto axis = glm::normalize(delta);
@@ -106,7 +166,13 @@ void extrude(MeshBatch& out, const Edge& e, std::vector<std::array<Vec3, 3>>* sh
     // on the roof along its upper edge (w) and stands off it at the lower.
     const bool block = e.mount == Mount::Block, wedge = e.mount == Mount::Wedge;
     const bool square = link || bedded || block || e.mount == Mount::Rivet;
-    if (barrel)
+    // A cap of slate is bent along the middle, one of clay is half round.
+    const bool saddle = e.mount == Mount::Saddle, round = saddle && e.finish == Fired;
+    const float seat = saddle ? e.fall + kCapLap + kCapSeat : 0.f;
+    if (saddle) {
+        const Vec3 foot = top * -seat, rim = top * (kCapRim - e.fall), crown = w * (round ? .52f : .20f);
+        profile = {foot - w, foot + w, rim + w, d + crown, d - crown, rim - w};
+    } else if (barrel)
         profile = {Vec3(0), w + .25f * d, w + .75f * d, d, -w + .75f * d, -w + .25f * d};
     else if (wedge)
         profile[2] = d - w;
@@ -117,8 +183,7 @@ void extrude(MeshBatch& out, const Edge& e, std::vector<std::array<Vec3, 3>>* sh
     }
     const std::size_t sides = wedge ? 3 : square ? 4 : 6;
     const auto section = std::span(profile).first(sides);
-    // Cut every cap and slate from another part of the swatch.
-    const float cut = e.finish == Cleft ? glm::fract(.0137f * e.a.x + .0219f * e.a.y + .0311f * e.a.z) : 0.f;
+    const float cut = cutAt(e);
     const auto vertex = [&](Vec3 p, Vec3 n, float u, float v) {
         if (e.finish == Ashlar) {
             // Project across the whole wall, including mirrored bays. Measure down
@@ -139,18 +204,29 @@ void extrude(MeshBatch& out, const Edge& e, std::vector<std::array<Vec3, 3>>* sh
     // Applied joinery has no exposed back. A housed rail or post has
     // both ends let into neighbouring members as well.
     const bool allSides = exposedBack || link || barrel;
+    const auto facet = [&](std::size_t i) {
+        return glm::normalize(glm::cross(section[(i + 1) % section.size()] - section[i], axis));
+    };
+    // The laid courses run on over the bevels. Elsewhere each facet shows the
+    // whole height of its strip.
+    const bool laid = (e.finish == Slate || e.finish == Clay) && e.halfWidth > 12;
+    const auto down = [&](Vec3 p) { return .5f - .5f * glm::dot(p, side) / e.halfWidth; };
     for (std::size_t i = allSides ? 0 : 1; i < section.size(); ++i) {
         // Only the flat faces against the wider coping are buried. Keep both bevels.
         if ((i == 1 && e.mount == Mount::BelowCoping) || (i == 5 && e.mount == Mount::AboveCoping) ||
             (i == 3 && bedded))
             continue;
         const auto f = section[i], t = section[(i + 1) % section.size()];
-        const Vec3 n = glm::normalize(glm::cross(t - f, axis));
+        // Turn the light smoothly over the three upper facets of a round cap.
+        const Vec3 n = facet(i);
+        const Vec3 from = round && (i == 3 || i == 4) ? glm::normalize(facet(i - 1) + n) : n;
+        const Vec3 to = round && (i == 2 || i == 3) ? glm::normalize(n + facet(i + 1)) : n;
+        const float above = laid ? down(f) : 0.f, below = laid ? down(t) : 1.f;
         const auto k = static_cast<u32>(out.vertices.size());
-        vertex(a + f, n, 0, 0);
-        vertex(a + t, n, 0, 1);
-        vertex(b + t, n, end, 1);
-        vertex(b + f, n, end, 0);
+        vertex(a + f, from, 0, above);
+        vertex(a + t, to, 0, below);
+        vertex(b + t, to, end, below);
+        vertex(b + f, from, end, above);
         out.indices.insert(out.indices.end(), {k, k + 1, k + 2, k, k + 2, k + 3});
         out.lines.insert(out.lines.end(), {k, k + 3});
     }
@@ -162,7 +238,7 @@ void extrude(MeshBatch& out, const Edge& e, std::vector<std::array<Vec3, 3>>* sh
         const auto k = static_cast<u32>(out.vertices.size());
         for (auto p : section) {
             vertex((last ? b : a) + p, last ? axis : -axis, 0.5f + glm::dot(p, side) / (2 * e.halfWidth),
-                   glm::dot(p, top) / e.depth);
+                   (glm::dot(p, top) + seat) / (e.depth + seat));
         }
         for (u32 j = 1; j + 1 < section.size(); ++j) {
             out.indices.insert(out.indices.end(), {k, k + j + (last ? 0u : 1u), k + j + (last ? 1u : 0u)});
@@ -439,11 +515,12 @@ void roofCourses(Edges& edges, u16 sector, std::span<const Vec3> corners, const 
     }
 }
 
-// No old roof is a plane. Here and there a nail has gone, and a slate or two
-// stand off the course below and throw a thin shadow on it. The picture of
-// the roof has eight courses to a repeat: lay the loose ones along them.
-void looseSlates(std::vector<Edge>& edges, std::span<const Vec3> corners, const MeshBatch& source,
-                 std::span<const u32> lines, Vec3 normal, float low, float high) {
+// No old roof is a plane. Here and there a nail has gone, and a slate or a
+// tile stands off the course below and throws a thin shadow on it. The picture
+// of either roof has eight courses to a repeat: lay the loose ones along them.
+// The clay tiles also keep to its eight columns, for they are all of one size.
+void looseTiles(std::vector<Edge>& edges, std::span<const Vec3> corners, const MeshBatch& source,
+                std::span<const u32> lines, Vec3 normal, float low, float high, bool clay) {
     const float slope = std::hypot(normal.x, normal.y);
     if (slope < .15f || normal.z < .33f)
         return;
@@ -469,13 +546,31 @@ void looseSlates(std::vector<Edge>& edges, std::span<const Vec3> corners, const 
         const float above = glm::fract(8 * foot->v);
         first = low + step * (turn < 0 ? above : 1 - above);
     }
-    const float half = .52f * step / slope;
+    const float half = (clay ? .5f : .52f) * step / slope;
     const auto uphill = glm::normalize(kUp - normal * normal.z);
     const auto axis = glm::cross(uphill, normal);
     // The same number of nails goes on a large roof, spread more thinly.
     float widest = 0;
-    for (const auto& p : corners)
-        widest = std::max(widest, std::abs(glm::dot(p - corners.front(), axis)));
+    const auto* side = &face;
+    for (std::size_t i = 0; i < lines.size(); i += 2) {
+        const auto& v = source.vertices[lines[i]];
+        const float away = std::abs(glm::dot(Vec3(v.x - face.x, v.y - face.y, v.z - face.z), axis));
+        if (away > widest) {
+            widest = away;
+            side = &v;
+        }
+    }
+    // Columns of the picture per unit along the axis, and where they begin.
+    const auto across = [&](const WorldVertex& v) { return glm::dot(Vec3(v.x, v.y, v.z), axis); };
+    float columns = 8 * (side->u - face.u) / (across(*side) - across(face));
+    const auto onColumn = [&](u32 i) {
+        const auto& v = source.vertices[i];
+        return std::abs(8 * (v.u - face.u) - columns * (across(v) - across(face))) < .16f;
+    };
+    const bool upright = level && std::ranges::all_of(lines, onColumn);
+    if (!upright || !(std::abs(columns) > 1 / 28.f && std::abs(columns) < .1f))
+        columns = 1 / 16.f;
+    const float origin = 8 * face.u - columns * across(face);
     const float sparse = std::max(1.f, widest * (high - low) / (slope * 260000.f));
     u32 seed = 73856093u * static_cast<u32>(std::lround(face.x + 3 * face.z)) ^
                19349663u * static_cast<u32>(std::lround(face.y));
@@ -483,6 +578,8 @@ void looseSlates(std::vector<Edge>& edges, std::span<const Vec3> corners, const 
         seed = seed * 1664525u + 1013904223u;
         return static_cast<float>(seed >> 8) / 16777216.f;
     };
+    const Finish piece = clay ? Fired : Cleft;
+    const Mount shape = clay ? Mount::Tail : Mount::Wedge;
     for (float z = first; z + 2 * half * slope < high - 6; z += step) {
         // The row tapers towards a hip. Measure it along its upper edge.
         const auto row = courseAt(corners, z + 2 * half * slope);
@@ -495,11 +592,16 @@ void looseSlates(std::vector<Edge>& edges, std::span<const Vec3> corners, const 
         const Vec3 butt = left - uphill * half;
         float x = 14 + 190 * sparse * chance();
         while (x < length) {
-            const float end = x + 12 + 27 * chance() * chance();
+            if (clay) {
+                // On to the next joint between two columns.
+                const float column = origin + columns * (glm::dot(left, axis) + x);
+                x += (columns > 0 ? std::ceil(column) - column : std::floor(column) - column) / columns;
+            }
+            const float end = x + (clay ? 1 / std::abs(columns) : 12 + 27 * chance() * chance());
             if (end > length)
                 break;
             edges.push_back({butt + axis * x, butt + axis * end, normal, face.darkness, face.sector, half,
-                             1.2f + 1.5f * chance(), Cleft, false, Mount::Wedge});
+                             1.2f + 1.5f * chance(), piece, false, shape});
             x = end + (50 + 190 * chance()) * sparse;
         }
     }
@@ -675,8 +777,15 @@ bool dressedStone(StreetFinish finish) {
     return finish == StreetFinish::Masonry || finish == StreetFinish::Limestone;
 }
 
+// A roof whose picture shows its courses. The pitches of a batch finished as
+// eaves are drawn with slates too.
+bool coursedRoof(std::optional<StreetFinish> finish) {
+    return finish == StreetFinish::Slate || finish == StreetFinish::Eaves || finish == StreetFinish::Roof;
+}
+
 struct Pitch {
     Vec3 left, right, eaveL, eaveR, out;
+    std::optional<StreetFinish> finish{};
 };
 struct Deck {
     Vec3 centre, along;
@@ -686,6 +795,7 @@ struct HipSide {
     Vec3 left, right;
     const WorldVertex* face;
     std::size_t eave; // the first of its three courses among the edges
+    bool clay;
 };
 struct HipRoofs {
     std::span<const TimberBay* const> supports;
@@ -784,7 +894,7 @@ struct BuildingFaces {
             if (face.nz >= 0.55f && height <= 440 && width >= 360 && width <= 2800 &&
                 glm::dot(r[1] - l[1], across) >= 288 && height >= 72 && run >= 128 && run <= 960 &&
                 std::abs(glm::dot(r[0] - l[0], out)) < 2 && std::abs(glm::dot(r[1] - l[1], out)) < 2)
-                slopes.push_back({l[1], r[1], l[0], r[0], out});
+                slopes.push_back({l[1], r[1], l[0], r[0], out, drawn});
             return;
         }
         if (width < 20 || std::abs(glm::dot(l[0] - l[1], across)) > 1.5f ||
@@ -959,20 +1069,30 @@ void quoins(std::vector<Edge>& edges, const BuildingFaces& faces) {
     }
 }
 
-// Caps laid over a ridge or up a hip, each lapping the one below it.
-void capTiles(std::vector<Edge>& edges, Vec3 foot, Vec3 head, float halfWidth, float depth, float darkness,
+// The caps along a ridge or up a hip. `fall` is how far the steeper of its two
+// slopes drops for every unit sideways.
+struct Caps {
+    float halfWidth, depth, fall;
+    Finish finish;
+};
+
+// Each cap laps the one below it. They ride on the line from foot to head,
+// which is the edge where the two slopes meet.
+void capTiles(std::vector<Edge>& edges, Vec3 foot, Vec3 head, const Caps& caps, float darkness,
               float sector) {
     const Vec3 run = head - foot;
     const float length = glm::length(run);
     const Vec3 axis = run / length;
     const Vec3 normal = glm::normalize(kUp - axis * axis.z);
-    const int count = std::clamp(static_cast<int>(std::round(length / 42)), 2, 40);
+    const int count = std::clamp(static_cast<int>(std::round(length / 33)), 2, 48);
     const Vec3 step = run / static_cast<float>(count);
     for (int i = 0; i < count; ++i) {
         const bool last = i + 1 == count;
-        const Vec3 start = foot + step * static_cast<float>(i) + normal * 2.6f;
+        const Vec3 start = foot + step * static_cast<float>(i) + normal * kCapLap;
         const Vec3 end = last ? head : foot + step * (static_cast<float>(i) + 1.08f);
-        edges.push_back({start, end, normal, darkness, sector, halfWidth, depth, Cleft, false, Mount::Wall});
+        edges.push_back({start, end, normal, darkness, sector, caps.halfWidth, caps.depth, caps.finish, false,
+                         Mount::Saddle});
+        edges.back().fall = caps.fall * caps.halfWidth;
         edges.back().buriedEnd = !last;
     }
 }
@@ -1308,7 +1428,8 @@ void gallery(std::vector<Edge>& edges, const BuildingFaces& faces, const Panel& 
 
 // Return the shed roof to the wall, with a separate drip lip, exposed
 // rafters and short brackets landing on the jambs, clear of the opening.
-void porch(std::vector<Edge>& edges, const BuildingFaces& faces, const Panel& door, bool gable) {
+void porch(std::vector<Edge>& edges, const BuildingFaces& faces, const Panel& door, bool gable,
+           Finish roofing) {
     const float w = door.width * 0.5f, h = door.height;
     const float run = std::clamp(door.width * 0.46f, 72.0f, 116.0f);
     const float rise = run * (gable ? 0.26f : 0.37f);
@@ -1323,7 +1444,7 @@ void porch(std::vector<Edge>& edges, const BuildingFaces& faces, const Panel& do
     for (int i = 0; i < 4; ++i) {
         const float y = (i + 0.5f) * step;
         const float z = rise * (1 - y / run) + 3 - i;
-        beam(at(-w - 21, y, z), at(w + 21, y, z), normal, std::hypot(step, rise / 4) * 0.5f + 1, 7, Slate);
+        beam(at(-w - 21, y, z), at(w + 21, y, z), normal, std::hypot(step, rise / 4) * 0.5f + 1, 7, roofing);
         edges.back().shelter = true;
     }
     beam(at(-w - 22, run, 0), at(w + 22, run, 0), door.out, 5, 6, Iron);
@@ -1468,8 +1589,9 @@ void roofline(std::vector<Edge>& edges, std::vector<Spire>& towers, const Buildi
     if (!entrance)
         return;
     const auto& door = *entrance;
+    const bool clay = a.finish == StreetFinish::Roof && b.finish == StreetFinish::Roof;
     if (depth < 12)
-        porch(edges, faces, door, end && gap < 2);
+        porch(edges, faces, door, end && gap < 2, clay ? Clay : Slate);
     const auto beam = [&](Vec3 l, Vec3 r, Vec3 normal, float width, float height, Finish finish) {
         edges.push_back({l, r, normal, door.darkness, door.sector, width, height, finish});
     };
@@ -1491,8 +1613,23 @@ void roofline(std::vector<Edge>& edges, std::vector<Spire>& towers, const Buildi
         }
     }
     if (gap < 2) {
-        beam(a.left - kUp * 3.0f, a.right - kUp * 3.0f, kUp, 16, 17, Slate);
-        capTiles(edges, a.left + kUp * 11.0f, a.right + kUp * 11.0f, 11, 8, door.darkness, door.sector);
+        const auto drop = [](const Pitch& p) {
+            return (p.left.z - p.eaveL.z) / std::max(1.f, glm::dot(p.eaveL - p.left, p.out));
+        };
+        Caps caps{11, clay ? 5.2f : 4.4f, std::max(drop(a), drop(b)), clay ? Fired : Cleft};
+        Vec3 left = a.left, right = a.right;
+        if (coursedRoof(a.finish) && coursedRoof(b.finish)) {
+            left -= along * 2.5f;
+            right += along * 2.5f;
+        } else {
+            // The boards of an unknown roof stand up along its ridge. Lay a
+            // beam over them for the caps to ride on.
+            beam(left - kUp * 3.0f, right - kUp * 3.0f, kUp, 16, 17, Slate);
+            left += kUp * 15.0f;
+            right += kUp * 15.0f;
+            caps.fall = .3f;
+        }
+        capTiles(edges, left, right, caps, door.darkness, door.sector);
     }
     if (span >= 1280 && ridge >= 480 && run >= 384 && slope < 0.53f && gap < 2 &&
         !faces.occupied(middle + kUp * 164.0f, a.out, {108, 108, 162})) {
@@ -1823,7 +1960,7 @@ void gate(std::vector<Edge>& edges, std::vector<Spire>& towers, const BuildingFa
 // Hip roofs often have a single apex repeated several times and an eave
 // split at each wall joint. The two corner bays must actually carry it.
 bool hipEave(std::vector<Edge>& edges, HipRoofs& roofs, std::span<const Vec3> outline, Vec3 normal, float low,
-             float high, const WorldVertex& face) {
+             float high, const WorldVertex& face, bool clay) {
     if (std::hypot(normal.x, normal.y) < .35f)
         return false;
     const Vec3 out = glm::normalize(Vec3(normal.x, normal.y, 0));
@@ -1866,7 +2003,7 @@ bool hipEave(std::vector<Edge>& edges, HipRoofs& roofs, std::span<const Vec3> ou
     }
     if (!ends[0] || !ends[1] || ends[0]->width + ends[1]->width > width + 1.5f)
         return false;
-    roofs.rims[{apex.x, apex.y, apex.z}].push_back({*left, *right, &face, edges.size()});
+    roofs.rims[{apex.x, apex.y, apex.z}].push_back({*left, *right, &face, edges.size(), clay});
     // A slight kick at the foot of the roof throws water over the fascia.
     // Keep the projecting knees over posts, clear of the centre openings.
     const auto beam = [&](Vec3 l, Vec3 r, Vec3 n, float half, float depth, Finish finish) {
@@ -1876,7 +2013,8 @@ bool hipEave(std::vector<Edge>& edges, HipRoofs& roofs, std::span<const Vec3> ou
         const auto offset = out * y + kUp * z;
         beam(*left + offset, *right + offset, n, half, depth, finish);
     };
-    course(9, -2.5f, glm::normalize(kUp + .23f * out), 19.5f, 8.5f, Slate);
+    // The upper edge of these slates or tiles ends flush with the pitch.
+    course(9, -4, glm::normalize(kUp + .23f * out), 19.5f, 6, clay ? Clay : Slate);
     course(24, -5.5f, out, 4.5f, 6, Wood);
     course(29, -4.5f, out, 1.65f, 2.25f, Metal);
     for (const auto* p : ends) {
@@ -1920,13 +2058,22 @@ void closeHips(std::vector<Edge>& edges, std::vector<Spire>& towers, const HipRo
                 edges[side.eave + i].b += across * reach[i];
             }
             // Each side brings the hip on its left. The lowest cap follows
-            // the kick of the eave out over the corner.
-            const Vec3 corner = side.left;
-            const Vec3 away = glm::normalize(Vec3(corner.x - apex.x, corner.y - apex.y, 0));
-            const Vec3 lip = corner + away * 36.f + kUp * 1.5f, seat = corner - away * 14.f + kUp * 9.f;
-            const Vec3 normal = glm::normalize(kUp - .16f * glm::normalize(seat - lip));
-            edges.push_back({lip, seat, normal, face.darkness, face.sector, 11.5f, 8, Cleft});
-            capTiles(edges, corner + kUp * 2.f, apex + kUp * 2.f, 11, 8, face.darkness, face.sector);
+            // the kick of the eave out over the corner. There the two courses
+            // meet in a shallow valley, so its sides rise instead of falling.
+            const Finish piece = side.clay ? Fired : Cleft;
+            const Vec3 corner = side.left, hip = apex - corner;
+            const Vec3 inward = glm::normalize(Vec3(hip.x, hip.y, 0));
+            const Vec3 lip = corner - inward * 32.f - kUp, seat = corner + inward * 14.f + kUp * 6.4f;
+            edges.push_back({lip, seat, kUp, face.darkness, face.sector, 8, 4.5f, piece, false, Mount::Saddle,
+                             false, true, -1.3f});
+            // The next one laps over it, and so on to the top. Both pitches
+            // fall away from the hip at the same rate.
+            const Vec3 axis = glm::normalize(hip), rise = glm::normalize(kUp - axis * axis.z);
+            const Vec3 pitch(face.nx, face.ny, face.nz);
+            const float fall = std::abs(glm::dot(glm::cross(rise, axis), pitch) / glm::dot(rise, pitch));
+            const Vec3 first = corner + hip * (12 / glm::dot(hip, inward));
+            capTiles(edges, first, apex, {10, side.clay ? 4.8f : 4.2f, fall, piece}, face.darkness,
+                     face.sector);
         }
         const auto& face = *rim.front().face;
         towers.push_back({apex,
@@ -2074,14 +2221,12 @@ void mould(Edges& edges, u16 sector, const MeshBatch& source, std::span<const u3
     if (high - low < (roof ? 44 : 128)) {
         return;
     }
+    const bool laid = coursedRoof(drawn.finish), clay = drawn.finish == StreetFinish::Roof;
     const bool joined = roofs && !roofs->supports.empty() &&
-                        hipEave(edges[sector], *roofs, corners, normal, low, high, first);
-    // The pitches of a batch finished as eaves are drawn with slates too.
-    const bool slated = drawn.finish == StreetFinish::Slate || drawn.finish == StreetFinish::Eaves;
-    const bool laid = slated || drawn.finish == StreetFinish::Roof;
-    if (roof && slated) {
-        looseSlates(edges[sector], corners, source, lines, normal, low, high);
-    } else if (roof && !laid) {
+                        hipEave(edges[sector], *roofs, corners, normal, low, high, first, clay);
+    if (roof && laid) {
+        looseTiles(edges[sector], corners, source, lines, normal, low, high, clay);
+    } else if (roof) {
         // A picture without courses of its own gets battens. The joined eave
         // is of slate, and so are the butts above it.
         roofCourses(edges, sector, corners, first, normal, low, high, joined ? Slate : Wood);
@@ -2122,10 +2267,14 @@ void mould(Edges& edges, u16 sector, const MeshBatch& source, std::span<const u3
                                              normal, v.darkness, v.sector, 5, 8, Wood});
                 }
             } else if (std::abs(axis.z) < 0.035f && std::abs(v.z - high) < 2) {
-                add(0, len, 6, 6, 9, Wood);
+                // A strip of lead, low enough to lie under the caps of a ridge.
+                if (laid)
+                    add(0, len, 4, 4, 2, Iron);
+                else
+                    add(0, len, 6, 6, 9, Wood);
             } else if (std::abs(axis.z) > 0.18f && !joined) {
                 // The sides of a hip are not its edges: closeHips caps them.
-                add(0, len, 4, 4, 7, Wood);
+                add(0, len, 4, 4, laid ? 4.5f : 7.f, Wood);
             }
         } else if (std::abs(axis.z) < 0.022f && std::abs(v.z - high) < 2) {
             add(0, len, 7, 7, 9, board);
@@ -2175,21 +2324,40 @@ Vec3 ashlar(u32 x, u32 y, float grain, float streak) {
 // Two courses of split slates, and below them a single cleft face without a
 // joint for everything that is cut from one piece.
 Vec3 slates(u32 x, u32 y, float grain, float streak) {
-    const Vec3 stone(82, 86, 88);
+    const Vec3 stone(91, 96, 101);
     if (y >= kTile / 2)
-        return stone * (.97f + .06f * streak + .17f * grain);
-    // strip() starts five texels down. No two slates are of one width.
-    constexpr std::array<u32, 8> cuts{0, 14, 27, 43, 57, 70, 84, kTile};
+        return stone * (.99f + .07f * streak + .17f * grain);
+    // strip() starts five texels down. The slates are as wide as on the roofs
+    // and no two are alike. Here and there one is rusty.
+    constexpr std::array<u32, 4> cuts{0, 33, 61, kTile};
     const u32 down = y < 5 ? 0 : y - 5, row = std::min(down / 21, 1u), h = down - 21 * row;
-    const u32 s = (x + 9 * row) % kTile;
+    const u32 s = (x + 17 * row) % kTile;
     const auto next = std::ranges::upper_bound(cuts, s);
-    const auto slate = static_cast<float>(next - cuts.begin());
-    const float tone = std::sin(2.7f * slate + 4.3f * static_cast<float>(row));
-    const float shade = .96f + .11f * tone + .05f * streak + .17f * grain;
+    const auto slate = static_cast<float>(next - cuts.begin()), course = static_cast<float>(row);
+    const float tone = std::sin(2.7f * slate + 4.3f * course);
+    const float rust = .5f * glm::smoothstep(.5f, .95f, std::sin(5.1f * slate + 2.2f * course));
+    const float shade = .97f + .11f * tone + .05f * streak + .17f * grain;
     // In the shade of the butts above, at the side joints, and on the lower
     // edge, where the weather has split off a paler rim.
-    const float relief = h < 2 ? .58f : s == *(next - 1) ? .68f : h > 18 ? 1.08f : 1.f;
-    return stone * (shade * relief);
+    const float relief = h < 2 ? .50f : s == *(next - 1) ? .68f : h > 18 ? 1.08f : 1.f;
+    return glm::mix(stone, Vec3(112, 96, 82), rust) * (shade * relief);
+}
+
+// Two courses of clay tiles with round ends, eight to a repeat as on the
+// roofs, and below them the plain face of a single tile.
+Vec3 clayTiles(u32 x, u32 y, float grain, float streak) {
+    const Vec3 fired(138, 76, 53);
+    if (y >= kTile / 2)
+        return fired * (.98f + .06f * streak + .22f * grain);
+    const u32 down = y < 5 ? 0 : y - 5, row = std::min(down / 21, 1u), h = down - 21 * row;
+    const auto column = static_cast<float>(x / 12), course = static_cast<float>(row);
+    const float side = (static_cast<float>(x % 12) - 5.5f) / 6;
+    const float left = 20 - 5.5f * side * side - static_cast<float>(h); // until the tile ends
+    const float moss = .4f * glm::smoothstep(.5f, .95f, std::sin(4.3f * column + 1.9f * course));
+    const float shade = .96f + .10f * std::sin(2.9f * column + 3.7f * course) + .04f * streak + .2f * grain;
+    const float relief = left < 0 ? .44f : h < 3 ? .64f : left < 1.5f ? 1.09f : 1.f;
+    const float joint = std::abs(side) > .9f ? .78f : 1.f;
+    return glm::mix(fired, Vec3(117, 94, 66), moss) * (shade * relief * joint);
 }
 
 // Oak fibres, from -1 to 1. They lie at uneven distances and wander together
@@ -2238,6 +2406,7 @@ core::Image trimAtlas() {
             store(Brick, (joint ? Vec3(156, 132, 102) : Vec3(147, 78, 51) * (0.91f + 0.13f * age)) *
                              (0.97f + 0.26f * grain + 0.05f * streak));
             store(Slate, slates(x, y, grain, streak));
+            store(Clay, clayTiles(x, y, grain, streak));
             store(Iron, Vec3(72, 68, 60) * (0.93f + 0.12f * streak + 0.32f * grain));
             store(Soot, y < 48 ? Vec3(33, 25, 20) * (0.9f + 0.25f * grain)
                                : kGarden[(y - 48) / 24 * 3 + x / 32] * (1.f + .06f * grain));
@@ -2269,8 +2438,11 @@ core::Image surfaceMap(const core::Image& base, bool terrain, bool trim) {
             const float rough =
                 metal ? (band == Copper ? 0.56f : 0.31f)
                       : (terrain ? 0.90f : 0.81f) - 0.27f * value + 0.24f * (std::abs(dx) + std::abs(dy));
+            // Split slate has the sheen that streetSurfaceMap gives the roofs.
+            // Without it every cap and loose slate looked like a hole.
+            const float sheen = trim && band == Slate ? 0.11f : 0.0f;
             result.at(x, y) = {byte(128 + n.x * 127), byte(128 + n.y * 127),
-                               byte(std::min(0.98f, rough) * 255), static_cast<u8>(metal ? 226 : 1)};
+                               byte(std::min(0.98f, rough - sheen) * 255), static_cast<u8>(metal ? 226 : 1)};
         }
     }
     return result;

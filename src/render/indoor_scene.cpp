@@ -270,8 +270,11 @@ BatchFrame loadBatchFrame(const IndoorScene::TextureLoader& loadTexture, std::st
                 }
             }
         }
+        // An entrance added to the street has the same overlight as the others.
+        const bool entrance = batch.modernOnly && name == "#room-door";
         if (!frame.base && !frame.verge)
-            frame.material = upload(assets::surfaceMap(levels.front(), batch.terrain, batch.trim));
+            frame.material = upload(entrance ? assets::doorSurfaceMap(levels.front())
+                                             : assets::surfaceMap(levels.front(), batch.terrain, batch.trim));
     }
     if (shareAtlas && frame.colour.valid() && frame.material.valid()) {
         frame.base = std::make_shared<Finish>(std::move(frame.colour), std::move(frame.material),
@@ -286,7 +289,8 @@ bgfx::IndexBufferHandle indexBuffer(const std::vector<u32>& indices) {
                                    BGFX_BUFFER_INDEX32);
 }
 
-// The shade on the soil along the walls (assets::GroundContact).
+// The shade on the soil along the walls and the worn ground before the doors
+// (assets::GroundContact).
 struct ContactBand {
     bgfx::ProgramHandle program = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle look = BGFX_INVALID_HANDLE;
@@ -349,8 +353,9 @@ struct ContactBand {
         bgfx::setUniform(range, glm::value_ptr(fade));
         bgfx::setVertexBuffer(0, vertices);
         bgfx::setIndexBuffer(indices);
-        bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_DEPTH_TEST_LEQUAL | BGFX_STATE_BLEND_MULTIPLY |
-                       BGFX_STATE_MSAA);
+        // Twice the product of the two, so that it can lighten the soil too.
+        constexpr u64 kTwice = BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_DST_COLOR, BGFX_STATE_BLEND_SRC_COLOR);
+        bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_DEPTH_TEST_LEQUAL | kTwice | BGFX_STATE_MSAA);
         render::submit(view, program);
     }
 };

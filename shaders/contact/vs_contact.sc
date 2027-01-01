@@ -3,7 +3,7 @@ $output v_world, v_texcoord0
 
 // The band on the soil along the feet of the walls (assets::GroundContact),
 // in map units. Its texture coordinates are how far across the band a point
-// lies and how much the wall darkens it.
+// lies and how much the wall darkens it, or below 0 how worn the ground is.
 
 #include <bgfx_shader.sh>
 

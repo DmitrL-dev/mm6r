@@ -338,12 +338,27 @@ TEST_CASE("Facade: a narrow door hangs its leaf below a rail and a leaded overli
     REQUIRE(wide.width() == 512);
     CHECK(wide.at(256, 86).r > wide.at(256, 86).b);
 
-    // The glass gleams, flat and without transmission: no room lies behind.
+    // The glass gleams, flat and clear, for a room lies behind it. Leaf, rail
+    // and frame let nothing through, and neither does any part of a gate.
     const auto finish = streetSurfaceMap(StreetFinish::Door, door);
     CHECK(finish.at(128, 86).b <= 80);
     CHECK(finish.at(128, 86).r == 128);
+    CHECK(finish.at(128, 86).a == 255);
     CHECK(finish.at(128, 360).b > 150);
-    CHECK(std::ranges::all_of(finish.pixels(), [](auto p) { return p.a == 1; }));
+    for (u32 y = 0; y < finish.height(); ++y)
+        for (u32 x = 0; x < finish.width(); ++x)
+            if ((y < 38 || y > 130 || x < 26 || x > 230) && finish.at(x, y).a != 1)
+                FAIL("Something besides the overlight is transparent");
+    const auto solid = streetSurfaceMap(StreetFinish::Door, wide);
+    CHECK(std::ranges::all_of(solid.pixels(), [](auto p) { return p.a == 1; }));
+    // The same picture drawn square, as an added entrance has it.
+    core::Image panel(256, 256);
+    for (u32 y = 0; y < 256; ++y)
+        for (u32 x = 0; x < 256; ++x)
+            panel.at(x, y) = door.at(x, 2 * y);
+    const auto added = doorSurfaceMap(panel);
+    CHECK(added.at(128, 43).a == 255);
+    CHECK(added.at(128, 180).a == 1);
 }
 
 TEST_CASE("Facade: the shade at the foot of a house follows the soil and turns round its corners") {
@@ -429,6 +444,94 @@ TEST_CASE("Facade: the shade at the foot of a house follows the soil and turns r
     SUBCASE("Nor anything indoors") {
         mesh.faces.emplace_back();
         CHECK(groundContact(mesh, soil).indices.empty());
+    }
+}
+
+TEST_CASE("Facade: the ground is trodden before a door on the street, and nowhere else") {
+    constexpr float d = data::kOdmCellSize;
+    WorldMesh mesh;
+    // The ground falls from north to south, and the east half is steeper.
+    MeshBatch land;
+    land.terrain = true;
+    for (const float x : {-d, 0.f, d})
+        for (const float y : {-d, 0.f, d})
+            land.vertices.push_back({x, y, 256 + y * (x > 0 ? .25f : .125f)});
+    mesh.batches.push_back(land);
+    const GroundLevel soil(mesh);
+    const auto panel = [](float left, float right, float foot, bool door) {
+        MeshBatch b;
+        b.vertices = {{left, 40, foot}, {right, 40, foot}, {right, 40, foot + 256}, {left, 40, foot + 256}};
+        for (auto& v : b.vertices)
+            v.ny = -1;
+        b.lines = {0, 1, 1, 2, 2, 3, 3, 0};
+        b.indices = {0, 1, 2, 0, 2, 3};
+        b.sectors.push_back({0, 0, 6, 0, 8});
+        if (door)
+            b.clickableFaces.push_back(0);
+        return b;
+    };
+    const auto worn = [&] {
+        auto path = groundContact(mesh, soil);
+        std::erase_if(path.vertices, [](const auto& p) { return p.depth >= 0; });
+        return path.vertices;
+    };
+    const float foot = *soil.at({0, 40});
+    mesh.batches.push_back(panel(-64, 64, foot, false));
+    CHECK(worn().empty());
+    mesh.batches.back().clickableFaces.push_back(0);
+    const auto path = worn();
+    REQUIRE(!path.empty());
+    float least = 0, most = 0, end = 40;
+    for (const auto& p : path) {
+        CHECK(p.y < 40.01f);
+        CHECK(p.depth >= -1);
+        CHECK(p.away >= 0);
+        CHECK(p.away <= 1);
+        CHECK(p.z == doctest::Approx(*soil.at({p.x, p.y}) + .8f));
+        least = std::min(least, p.x);
+        most = std::max(most, p.x);
+        end = std::min(end, p.y);
+    }
+    // As wide as the door and a little more, and longer than a person.
+    CHECK(most > 64);
+    CHECK(most < 90);
+    CHECK(least == doctest::Approx(-most));
+    CHECK(end < 40 - 130);
+    // It lies on the slope between its corners too, across every fold.
+    const auto whole = groundContact(mesh, soil);
+    for (std::size_t i = 0; i < whole.indices.size(); i += 3) {
+        const auto& a = whole.vertices.at(whole.indices[i]);
+        const auto& b = whole.vertices.at(whole.indices[i + 1]);
+        const auto& c = whole.vertices.at(whole.indices[i + 2]);
+        if (std::min({a.depth, b.depth, c.depth}) >= 0)
+            continue;
+        const auto ground = soil.at({(a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3});
+        REQUIRE(ground.has_value());
+        CHECK((a.z + b.z + c.z) / 3 == doctest::Approx(*ground + .8f));
+        CHECK((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) > 0);
+    }
+
+    SUBCASE("Two leaves share one path") {
+        mesh.batches.push_back(panel(64, 192, foot, true));
+        const auto both = worn();
+        CHECK(std::ranges::count_if(both, [](const auto& p) { return p.away == 0 && p.x == 64; }) > 0);
+        CHECK(std::ranges::none_of(both, [](const auto& p) { return p.away == 0 && p.x == 0; }));
+    }
+    SUBCASE("A door on a landing has none") {
+        for (auto& v : mesh.batches.back().vertices)
+            v.z += 128;
+        CHECK(worn().empty());
+    }
+    SUBCASE("Nor has a sign") {
+        for (auto& v : mesh.batches.back().vertices)
+            v.z = std::min(v.z, foot + 96);
+        CHECK(worn().empty());
+    }
+    SUBCASE("An entrance added to a wall has one") {
+        mesh.batches.back().clickableFaces.clear();
+        const std::array<DoorPanel, 1> added{{{{0, 40, foot + 112}, {0, -1, 0}, 80, 224}}};
+        addDoorPanels(mesh, added);
+        CHECK(!worn().empty());
     }
 }
 

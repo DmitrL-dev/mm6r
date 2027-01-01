@@ -1,8 +1,9 @@
 $input v_world, v_texcoord0
 
 // Where a wall meets the ground half of the sky is hidden, and what drips
-// from the eaves keeps the soil damp. The result multiplies the picture of
-// the ground beneath, whatever its material.
+// from the eaves keeps the soil damp. Before a door the feet have worn it
+// pale. Twice the result multiplies the picture of the ground beneath,
+// whatever its material, so a half leaves it as it is.
 
 #include <bgfx_shader.sh>
 
@@ -38,5 +39,13 @@ void main()
 	float damp = 1.0 - smoothstep(0.16, 0.58, away + 0.34 * (grain - 0.5));
 	damp *= smoothstep(0.0, 0.25, open);
 	vec3 soil = mix(vec3(1.0, 1.0, 1.0), vec3(0.86, 0.82, 0.77), damp * amount);
-	gl_FragColor = vec4(soil * (1.0 - 0.38 * shade * amount), 1.0);
+
+	// Dust and dry earth, trodden in. The path has no clean edge, and here
+	// and there a patch of the old ground is left in it.
+	float worn = clamp(-v_texcoord0.y, 0.0, 1.0) * u_contact.w * seen;
+	float broad = patches(v_world.xy / 43.0 + 7.3);
+	worn *= 1.0 - smoothstep(0.30, 0.92, away + 0.55 * (grain - 0.5) + 0.35 * (broad - 0.5));
+	vec3 dust = vec3(1.24, 1.13, 0.98) * (0.91 + 0.18 * grain);
+	soil *= mix(vec3(1.0, 1.0, 1.0), dust, worn);
+	gl_FragColor = vec4(0.5 * soil * (1.0 - 0.38 * shade * amount), 1.0);
 }

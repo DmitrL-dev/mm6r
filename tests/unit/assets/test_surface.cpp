@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <ostream>
@@ -20,7 +21,8 @@ namespace {
 using namespace mm6r;
 using namespace mm6r::assets;
 
-constexpr int kStone = 0, kWood = 1, kMetal = 2, kSlate = 3, kIron = 5, kSoot = 6, kAshlar = 8, kTrimRows = 9;
+constexpr int kStone = 0, kWood = 1, kMetal = 2, kSlate = 3, kIron = 5, kSoot = 6, kAshlar = 8, kClay = 9;
+constexpr int kTrimRows = 10;
 bool onStrip(float v, int row) {
     return v * kTrimRows > row && v * kTrimRows < row + 1;
 }
@@ -1379,29 +1381,39 @@ TEST_CASE("Surface: rough stones follow the soil along the foot of a plinth") {
         CHECK(corners >= 16);
 }
 
-TEST_CASE("Surface: closed eaves turn the corner under capped hips and a finial") {
+namespace {
+// Four timber walls round the origin under a hip roof, 384 high at its apex.
+// The pitches are of the texture "facade". Some of them can be left out.
+WorldMesh hipCottage(int pitches) {
     const Vec3 up(0, 0, 1), apex(0, 0, 384);
-    const auto cottage = [&](int pitches) {
-        WorldMesh mesh;
-        Vec3 out(1, 0, 0);
-        for (int i = 0; i < 4; ++i) {
-            const auto right = glm::cross(up, out);
-            const auto at = [&](float u, float z) { return out * 256.f + right * u + up * z; };
-            if (i < pitches)
-                exteriorFace(mesh, {at(256, 256), apex, at(-256, 256), at(-128, 256), at(128, 256)},
-                             glm::normalize(up + .5f * out));
-            for (int j = 0; j < 4; ++j) {
-                const float u = j * 128.f - 256;
-                exteriorFace(mesh, {at(u, 0), at(u + 128, 0), at(u + 128, 256), at(u, 256)}, out);
-                auto& wall = mesh.batches.back();
-                wall.texture = "oak-panel";
-                for (auto& p : wall.vertices) {
-                    p.u = (glm::dot(Vec3(p.x, p.y, p.z), right) - u) / 128;
-                    p.v = 1 - p.z / 256;
-                }
+    WorldMesh mesh;
+    Vec3 out(1, 0, 0);
+    for (int i = 0; i < 4; ++i) {
+        const auto right = glm::cross(up, out);
+        const auto at = [&](float u, float z) { return out * 256.f + right * u + up * z; };
+        if (i < pitches)
+            exteriorFace(mesh, {at(256, 256), apex, at(-256, 256), at(-128, 256), at(128, 256)},
+                         glm::normalize(up + .5f * out));
+        for (int j = 0; j < 4; ++j) {
+            const float u = static_cast<float>(j) * 128.f - 256;
+            exteriorFace(mesh, {at(u, 0), at(u + 128, 0), at(u + 128, 256), at(u, 256)}, out);
+            auto& wall = mesh.batches.back();
+            wall.texture = "oak-panel";
+            for (auto& p : wall.vertices) {
+                p.u = (glm::dot(Vec3(p.x, p.y, p.z), right) - u) / 128;
+                p.v = 1 - p.z / 256;
             }
-            out = right;
         }
+        out = right;
+    }
+    return mesh;
+}
+} // namespace
+
+TEST_CASE("Surface: closed eaves turn the corner under capped hips and a finial") {
+    const Vec3 apex(0, 0, 384);
+    const auto cottage = [&](int pitches) {
+        auto mesh = hipCottage(pitches);
         std::vector<std::array<Vec3, 3>> solids, shelters;
         const auto timber = [](auto name) { return name == "oak-panel"; };
         REQUIRE(addArchitecture(mesh, {}, {}, &solids, &shelters, {timber, {}, {}}) > 0);
@@ -1423,8 +1435,10 @@ TEST_CASE("Surface: closed eaves turn the corner under capped hips and a finial"
                 posts |= quarter;
             if (x > 280 && y > 280 && p.z > 230)
                 eaves |= quarter;
-            // The ordinary strips beside a hip rise nine units at the most.
-            if (x > 60 && x < 200 && std::abs(x - y) < 12 && p.z > 394 - .5f * std::max(x, y))
+            // Beside an open hip lie boards, and the butts of the courses
+            // rise less than four units above the roof.
+            if (x > 60 && x < 200 && std::abs(x - y) < 12 && onStrip(p.v, kSlate) &&
+                p.z > 389 - .5f * std::max(x, y))
                 hips |= quarter;
             finial |= p.z > apex.z + 45;
         }
@@ -1433,6 +1447,104 @@ TEST_CASE("Surface: closed eaves turn the corner under capped hips and a finial"
         CHECK(eaves == (closed ? 15u : 0u));
         CHECK(hips == (closed ? 15u : 0u));
         CHECK(finial == closed);
+    }
+}
+
+namespace {
+using Triangle = std::array<Vec3, 3>;
+
+// The distance along `d` from `p` to the nearest of the triangles, if any.
+float firstHit(std::span<const Triangle> triangles, Vec3 p, Vec3 d) {
+    float nearest = std::numeric_limits<float>::infinity();
+    for (const auto& corner : triangles) {
+        const Vec3 e = corner[1] - corner[0], f = corner[2] - corner[0], n = glm::cross(e, f);
+        const float facing = glm::dot(n, d), area = glm::dot(n, n);
+        if (std::abs(facing) < 1e-6f)
+            continue;
+        const float t = glm::dot(n, corner[0] - p) / facing;
+        const Vec3 q = p + d * t - corner[0];
+        const float v = glm::dot(glm::cross(q, f), n) / area, w = glm::dot(glm::cross(e, q), n) / area;
+        if (t > 0 && std::min(v, w) > -1e-4f && v + w < 1.0001f)
+            nearest = std::min(nearest, t);
+    }
+    return nearest;
+}
+
+// Look across a hip or a ridge from both sides, just above the edge where the
+// two slopes meet. `fall` is how far they drop for each unit sideways. Returns
+// the number of places where the sky shows between the caps and the roof.
+int daylightUnder(const MeshBatch& trim, int row, Vec3 foot, Vec3 head, float fall) {
+    const Vec3 up(0, 0, 1), run = head - foot, line = glm::normalize(run);
+    std::vector<Triangle> caps;
+    for (std::size_t i = 0; i < trim.indices.size(); i += 3) {
+        Triangle corners{};
+        bool cap = true;
+        for (std::size_t j = 0; j < 3; ++j) {
+            const auto& v = trim.vertices.at(trim.indices[i + j]);
+            corners.at(j) = Vec3(v.x, v.y, v.z);
+            cap &= onStrip(v.v, row) && glm::length(glm::cross(corners.at(j) - foot, line)) < 16;
+        }
+        if (cap)
+            caps.push_back(corners);
+    }
+    const Vec3 along = glm::normalize(Vec3(run.x, run.y, 0)), beside = glm::cross(up, along);
+    constexpr int kPlaces = 16;
+    int gaps = 0;
+    for (int i = 0; i < kPlaces; ++i) {
+        const Vec3 p = foot + run * ((static_cast<float>(i) + .5f) / kPlaces);
+        for (const float side : {-1.f, 1.f}) {
+            for (const float turn : {-.5f, 0.f, .5f}) {
+                for (const float tilt : {-.8f, 0.f, .8f}) {
+                    for (const float height : {.3f, 1.f, 2.5f}) {
+                        const Vec3 d = glm::normalize(beside * side + along * turn + up * (tilt * fall));
+                        gaps += !(firstHit(caps, p + up * height - d * 60.f, d) < 60);
+                    }
+                }
+            }
+            // Up along the slope, where a cap that floats lets the eye in
+            // under its lower edge.
+            const Vec3 climb = glm::normalize(beside * side + up * fall);
+            gaps += !(firstHit(caps, p + up * .25f - climb * 30.f, climb) < 30);
+            // And nothing stands in the way above them.
+            gaps += std::isfinite(firstHit(caps, p + up * 14.f - beside * (side * 60), beside * side));
+        }
+    }
+    return gaps;
+}
+} // namespace
+
+TEST_CASE("Surface: no daylight shows between a roof and the caps on its hips and ridge") {
+    using enum StreetFinish;
+    const Vec3 up(0, 0, 1), apex(0, 0, 384);
+    for (const auto& finish : {std::optional<StreetFinish>(), std::optional(Slate), std::optional(Roof)}) {
+        const int row = finish == Roof ? kClay : kSlate;
+        CAPTURE(row);
+        const auto drawn = [finish](std::string_view name) {
+            return name == "facade" ? finish : std::optional<StreetFinish>();
+        };
+        const auto timber = [](std::string_view name) { return name == "oak-panel"; };
+        auto cottage = hipCottage(4);
+        REQUIRE(addArchitecture(cottage, {}, {}, nullptr, nullptr, {.matches = timber, .drawn = drawn}) > 0);
+        // Clear of the finial and of the cap that turns down over the eave.
+        for (const Vec2 corner : {Vec2(256, 256), Vec2(-256, 256), Vec2(-256, -256), Vec2(256, -256)}) {
+            const Vec3 hip = apex - Vec3(corner, 256), foot = Vec3(corner, 256) + hip * .07f;
+            CHECK(daylightUnder(cottage.batches.back(), row, foot, apex - hip * .07f, .35355f) == 0);
+        }
+        if (!finish)
+            continue; // An unknown roof has boards along its ridge, and the caps lie on a beam.
+
+        // A steeper, gabled roof with a door at its end.
+        WorldMesh hall;
+        exteriorFace(hall, {{-128, 0, 0}, {128, 0, 0}, {128, 0, 256}, {-128, 0, 256}}, {0, -1, 0}, true);
+        hall.batches.back().texture = "door";
+        for (const float side : {-1.f, 1.f}) {
+            const Vec3 out(side, 0, 0), eave = out * 256.f + up * 256.f, ridge(0, 0, 400);
+            const Vec3 back(0, 800, 0);
+            exteriorFace(hall, {eave, eave + back, ridge + back, ridge},
+                         glm::normalize(up * 256.f + out * 144.f));
+        }
+        REQUIRE(addArchitecture(hall, {}, {}, nullptr, nullptr, {.matches = timber, .drawn = drawn}) > 0);
+        CHECK(daylightUnder(hall.batches.back(), row, {0, 4, 400}, {0, 796, 400}, .5625f) == 0);
     }
 }
 
@@ -1820,7 +1932,7 @@ TEST_CASE("Surface: loose slates lie on the pitch along the courses painted on i
     const Vec3 eave(0, 0, 256);
     // A course of the picture is `lap` units high. Without one the picture is
     // of a single colour and the slates take their own spacing.
-    const auto pitch = [&](std::optional<StreetFinish> finish, int lap) {
+    const auto pitch = [&](std::optional<StreetFinish> finish, int lap, int row = kSlate) {
         WorldMesh mesh;
         exteriorFace(mesh, {{0, 0, 256}, {1024, 0, 256}, {1024, 256, 384}, {0, 256, 384}}, normal);
         if (lap != kFree) {
@@ -1831,11 +1943,32 @@ TEST_CASE("Surface: loose slates lie on the pitch along the courses painted on i
         }
         REQUIRE(fitDrawn(mesh, [finish](std::string_view) { return finish; }) > 0);
         auto& trim = mesh.batches.back().vertices;
-        std::erase_if(trim, [](const WorldVertex& p) { return !onStrip(p.v, kSlate); });
+        std::erase_if(trim, [row](const WorldVertex& p) { return !onStrip(p.v, row); });
         return std::move(trim);
     };
     CHECK(pitch(std::nullopt, kFree).empty());
     CHECK(pitch(StreetFinish::Roof, 20).empty());
+    CHECK(pitch(StreetFinish::Slate, 20, kClay).empty());
+    // A clay tile covers one of its like in the picture, tail on tail.
+    const auto tiles = pitch(StreetFinish::Roof, 20, kClay);
+    constexpr std::size_t kCorners = 21;
+    REQUIRE(tiles.size() % kCorners == 0);
+    CHECK(tiles.size() > kCorners * 20);
+    CHECK(tiles.size() < kCorners * 220);
+    for (std::size_t i = 0; i < tiles.size(); i += kCorners) {
+        Vec3 least(1e9f), most(-1e9f);
+        for (std::size_t j = i; j < i + kCorners; ++j) {
+            const Vec3 at = Vec3(tiles[j].x, tiles[j].y, tiles[j].z) - eave;
+            const Vec3 local(at.x, glm::dot(at, uphill), glm::dot(at, normal));
+            least = glm::min(least, local);
+            most = glm::max(most, local);
+        }
+        const float column = least.x / 16, joint = (least.y - 8) / 20;
+        CHECK(std::abs(column - std::round(column)) < .02f);
+        CHECK(std::abs(joint - std::round(joint)) < .05f);
+        CHECK(glm::length(most - least - Vec3(16, 20, 2)) < 1);
+        CHECK(least.z > -.05f);
+    }
     for (const int lap : {kFree, 20}) {
         CAPTURE(lap);
         const auto slates = pitch(StreetFinish::Slate, lap);
@@ -1861,19 +1994,29 @@ TEST_CASE("Surface: loose slates lie on the pitch along the courses painted on i
     }
 }
 
-TEST_CASE("Surface: the slate strip has laid courses above and one unbroken face below") {
+TEST_CASE("Surface: the strips of slate and clay have laid courses above and one unbroken face below") {
     const auto atlas = trimAtlas();
     const u32 tile = atlas.width(), top = static_cast<u32>(kSlate) * tile;
+    const u32 clay = static_cast<u32>(kClay) * tile;
     REQUIRE(atlas.height() == static_cast<u32>(kTrimRows) * tile);
     for (u32 x = 0; x < tile; ++x) {
         // The shade under each row of butts runs right across.
         for (const u32 y : {5u, 6u, 26u, 27u})
             CHECK(atlas.at(x, top + y).g < 64);
         for (u32 y = tile / 2; y < tile; ++y) {
-            const auto p = atlas.at(x, top + y);
-            if (p.g < 66 || std::abs(p.b - p.r) > 9)
+            // As light as the slates of the roofs, and hardly bluer.
+            const auto p = atlas.at(x, top + y), q = atlas.at(x, clay + y);
+            if (p.g < 74 || std::abs(p.b - p.r) > 12)
                 FAIL("A joint or a blue cast in the cleft face");
+            if (q.r < 110 || q.r < q.g + 40 || q.g < q.b)
+                FAIL("A joint or a foreign colour in the face of a clay tile");
         }
+    }
+    // The gaps between two round tails show the shade on the course below.
+    for (u32 column = 0; column < 8; ++column) {
+        const u32 x = 12 * column, y = clay + 5 + 18;
+        CHECK(atlas.at(x, y).r < 76);
+        CHECK(atlas.at(x + 6, y).r > 88);
     }
 }
 

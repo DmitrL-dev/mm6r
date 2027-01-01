@@ -21,8 +21,9 @@
 
 namespace mm6r::test {
 
-// A corner of a small town of our own: a timber cottage under a hip roof and
-// a hall with a gabled one, in the proportions of the outdoor models. Both
+// A corner of a small town of our own: a timber cottage under a hip roof of
+// slate and a hall with a gabled one of clay tiles, in the proportions of the
+// outdoor models. Both
 // stand at the height kHouseGround. West of the cottage's middle the ground
 // slopes down by 32 units.
 inline constexpr float kHouseGround = 160;
@@ -104,7 +105,7 @@ inline assets::WorldMesh houseMesh(std::span<const u8> heights) {
         const Vec3 low = side < 0 ? eave : eave + north * depth, run = north * (side * depth / 2);
         const std::array slope{low, low + east * length, ridge + east * length, ridge};
         const Vec3 down = glm::normalize(run - up * rise);
-        face("slate", slope, glm::normalize(run * rise + up * (depth * depth / 4)), ridge, east / 128.f,
+        face("tiles", slope, glm::normalize(run * rise + up * (depth * depth / 4)), ridge, east / 128.f,
              down / 128.f);
         const Vec3 end = side < 0 ? Vec3(0) : east * length;
         const std::array gable{eave + end, eave + end + north * depth, ridge + end};
@@ -169,6 +170,7 @@ inline core::Result<std::unique_ptr<render::IndoorScene>> visualHouse(HouseCost&
     art.finishes.emplace("lime", StreetFinish::Plaster);
     art.finishes.emplace("slate", StreetFinish::Slate);
     art.finishes.emplace("stone", StreetFinish::Limestone);
+    art.finishes.emplace("tiles", StreetFinish::Roof);
 
     std::vector<u8> heights(data::kOdmCells * data::kOdmCells, 5);
     for (std::size_t i = 0; i < heights.size(); ++i)
@@ -200,7 +202,7 @@ inline core::Result<std::unique_ptr<render::IndoorScene>> visualHouse(HouseCost&
             key = "#room-door";
         else if (name == "oak" || name == "lime")
             key = "#room-wall";
-        const u32 height = name == "stone" || name == "slate" ? 128 : 256;
+        const u32 height = name == "stone" || name == "slate" || name == "tiles" ? 128 : 256;
         std::vector<core::Image> levels;
         levels.push_back(name == "square" ? earthTile()
                                           : core::shrunk(assets::roomTexture(key, art), 128, height));
