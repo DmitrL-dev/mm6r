@@ -1,0 +1,117 @@
+$input v_texcoord0
+
+// Light standing in the air between the eye and what it sees, for the alpha
+// of the quarter-size highlights (WorldPass). Near the eye the march looks
+// into the depth maps of the sun or the moon, so a tree, a roof or a hill
+// cuts shafts into the haze. Farther on only the clouds are wide enough to.
+
+#include <bgfx_shader.sh>
+#include "clouds.sh"
+
+SAMPLER2D(s_worldDepth, 1);
+SAMPLER2DSHADOW(s_shadow0, 2);
+SAMPLER2DSHADOW(s_shadow1, 3);
+SAMPLER2DSHADOW(s_shadow2, 4);
+uniform vec4 u_lens;           // near, far, focal length in pixels, outdoors
+uniform vec4 u_shaftView[4];   // xyz the eye, forward, right and up to the view's edges;
+                               // w how much a map unit of air scatters, then 1 with clouds
+uniform vec4 u_shaftLight;     // xyz towards the light, w how far its shadows have faded
+uniform mat4 u_shaftSquares[3]; // from the world to the three finest depth maps
+
+#define NEAR_REACH 5200.0
+#define FAR_REACH 20000.0
+
+bool withinSquare(vec3 at)
+{
+	vec2 inset = min(at.xy, 1.0 - at.xy);
+	return min(inset.x, inset.y) > 0.01 && at.z < 1.0;
+}
+
+// 1 where the light reaches a point of the air.
+float seenByLight(vec3 world)
+{
+	vec3 at = mul(u_shaftSquares[0], vec4(world, 1.0)).xyz;
+	if (withinSquare(at))
+	{
+		return shadow2D(s_shadow0, at);
+	}
+	at = mul(u_shaftSquares[1], vec4(world, 1.0)).xyz;
+	if (withinSquare(at))
+	{
+		return shadow2D(s_shadow1, at);
+	}
+	at = mul(u_shaftSquares[2], vec4(world, 1.0)).xyz;
+	if (withinSquare(at))
+	{
+		return shadow2D(s_shadow2, at);
+	}
+	return 1.0;
+}
+
+// What the clouds let through to it, as cloudLight in fs_world.sc.
+float throughClouds(vec3 world)
+{
+	if (u_shaftView[1].w < 0.5)
+	{
+		return 1.0;
+	}
+	vec3 towards = u_shaftLight.xyz;
+	return 1.0 - 0.92 * cloudDensity(world.xy + towards.xy * cloudRange(towards.z, 0.05, true));
+}
+
+// Haze settles. Keep its full depth at the eye and below, on a hill too.
+float airAt(float rise)
+{
+	return exp(-max(rise, 0.0) / 900.0);
+}
+
+void main()
+{
+	vec2 p = v_texcoord0;
+	float z = texture2DLod(s_worldDepth, p, 0.0).r;
+	float depth = u_lens.x / max(1.0 - z * (1.0 - u_lens.x / u_lens.y), 0.00001);
+	vec3 eye = u_shaftView[0].xyz;
+	vec2 across = 2.0 * p - 1.0;
+	vec3 ray = u_shaftView[1].xyz + u_shaftView[2].xyz * across.x + u_shaftView[3].xyz * across.y;
+	float stretch = length(ray);
+	ray /= stretch;
+	float range = min(depth * stretch, FAR_REACH);
+
+	// Droplets throw most of the light onward: a glow round the sun, little
+	// across its way. The small even part keeps shafts seen from the side.
+	const float g = 0.70;
+	float cosine = dot(ray, u_shaftLight.xyz);
+	float lobe = (1.0 - g) * (1.0 - g) / (1.0 + g * g - 2.0 * g * cosine);
+	float phase = 0.97 * lobe * sqrt(lobe) + 0.03;
+
+	// A fixed pattern over four by four pixels hides the steps. The finish
+	// averages it away again.
+	float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+	float reach = min(range, NEAR_REACH);
+	float light = 0.0;
+	for (int j = 0; j < 3; ++j)
+	{
+		float mid = (float(j) + 0.5) / 3.0;
+		float through = throughClouds(eye + ray * (mid * mid * reach));
+		for (int i = 0; i < 6; ++i)
+		{
+			// Shorter steps near the eye, where a trunk is wide on the view.
+			float t = (float(j * 6 + i) + jitter) / 18.0;
+			float s = t * t * reach;
+			vec3 at = eye + ray * s;
+			float seen = mix(seenByLight(at), 1.0, max(u_shaftLight.w, smoothstep(3800.0, NEAR_REACH, s)));
+			light += seen * through * airAt(at.z - eye.z) * exp(-s / 9000.0) * (t * reach / 9.0);
+		}
+	}
+	if (range > NEAR_REACH)
+	{
+		float span = (range - NEAR_REACH) / 5.0;
+		for (int i = 0; i < 5; ++i)
+		{
+			float s = NEAR_REACH + (float(i) + jitter) * span;
+			vec3 at = eye + ray * s;
+			light += throughClouds(at) * airAt(at.z - eye.z) * exp(-s / 9000.0) * span;
+		}
+	}
+	gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0 - exp(-light * u_shaftView[0].w * phase));
+}

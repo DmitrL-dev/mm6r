@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <optional>
 #include <string_view>
 
 namespace mm6r::assets {
@@ -50,6 +51,26 @@ bool green(core::Rgba8 c) {
 
 bool dirt(core::Rgba8 c) {
     return c.r > c.g + 8 && c.g > c.b + 6;
+}
+
+// The mean of what is green in a cell, if anything is.
+std::optional<Vec3> sward(std::span<const core::Rgba8> sample) {
+    Vec3 sum(0);
+    int count = 0;
+    for (const auto c : sample) {
+        if (green(c)) {
+            sum += Vec3(c.r, c.g, c.b);
+            ++count;
+        }
+    }
+    return count ? std::optional(sum / static_cast<float>(count)) : std::nullopt;
+}
+
+// Broad leaves grow in colonies. This field crosses cell boundaries;
+// its slow variation also groups the taller, more mature blades.
+float vigourAt(Vec2 root) {
+    return .5f + .26f * std::sin(root.x * .031f + root.y * .016f) +
+           .24f * std::sin(root.y * .029f - root.x * .024f);
 }
 
 // Both the blade and its foot can straddle the NW-SE terrain diagonal.
@@ -108,10 +129,7 @@ void seedHead(ModelPart& out, Vec3 root, float angle, float age, float vigour) {
 void tuft(ModelPart& out, Scatter& random, Vec3 root, Vec4 z, Vec2 uv, float margin, bool meadow) {
     float angle = random.next() * 6.283185f;
     const float age = random.next();
-    // Broad leaves grow in colonies. This field crosses cell boundaries;
-    // its slow variation also groups the taller, more mature blades.
-    const float vigour = .5f + .26f * std::sin(root.x * .031f + root.y * .016f) +
-                         .24f * std::sin(root.y * .029f - root.x * .024f);
+    const float vigour = vigourAt(Vec2(root));
     const bool rosette = vigour > .48f && age < .31f;
     const float size = (.60f + .46f * vigour) * (.24f + .76f * margin * margin);
     int leaves = rosette ? 5 : 3 + static_cast<int>(4.9f * margin * (.42f + .58f * vigour));
@@ -346,6 +364,155 @@ void GroundCover::add(const MeshBatch& batch, const core::Image& tile, const Mea
     }
 }
 
+IVec2 GroundCover::block(Vec3 eye) {
+    return cell(eye / static_cast<float>(kBlock));
+}
+
+// A narrow fringe inside the meadow, in sample widths. Continue it
+// over cell seams, but never seed a bare square from its neighbour.
+float GroundCover::margin(IVec2 xy, std::size_t sample, float u, float v) const {
+    constexpr int side = kSide;
+    const Vec2 p = Vec2(u, v) * static_cast<float>(side);
+    const IVec2 centre(p);
+    float distance = 1;
+    int support = 0;
+    for (int y = centre.y - 1; y <= centre.y + 1; ++y) {
+        for (int x = centre.x - 1; x <= centre.x + 1; ++x) {
+            const auto* mask = &m_samples[sample];
+            if (x < 0 || x >= side || y < 0 || y >= side) {
+                const int dx = x < 0 ? -1 : x >= side ? 1 : 0;
+                const int dy = y < 0 ? 1 : y >= side ? -1 : 0;
+                const auto neighbour = m_cells.find({xy.x + dx, xy.y + dy});
+                if (neighbour == m_cells.end())
+                    continue;
+                mask = &m_samples[neighbour->second.sample];
+            }
+            if (green((*mask)[((y + side) % side) * side + (x + side) % side])) {
+                ++support;
+                continue;
+            }
+            const auto d = glm::max(glm::abs(p - Vec2(x + .5f, y + .5f)) - Vec2(.5f), Vec2(0));
+            distance = std::min(distance, glm::dot(d, d));
+        }
+    }
+    return support < 4 ? 0.f : std::sqrt(distance);
+}
+
+ModelPart GroundCover::turf(IVec2 xy) const {
+    ModelPart out;
+    const auto found = m_cells.find({xy.x, xy.y});
+    if (found == m_cells.end())
+        return out;
+    const auto& tile = found->second;
+    const auto& sample = m_samples[tile.sample];
+    const auto colour = sward(sample);
+    if (!colour)
+        return out;
+    Scatter random{static_cast<u32>(xy.x) * 0xc2b2ae35u ^ static_cast<u32>(xy.y) * 0x27d4eb2fu};
+    constexpr int kRows = 32;
+    for (int i = 0; i < kRows * kRows; ++i) {
+        const float u = (static_cast<float>(i % kRows) + .08f + .84f * random.next()) / kRows;
+        const float v = (static_cast<float>(i / kRows) + .08f + .84f * random.next()) / kRows;
+        const float turn = random.next(), vigour = random.next();
+        const auto c = sample[static_cast<u32>(v * kSide) * kSide + static_cast<u32>(u * kSide)];
+        const float share = green(c) ? margin(xy, tile.sample, u, v) : 0.f;
+        const bool grows = share >= .10f;
+        const Vec2 root((static_cast<float>(xy.x) + u) * kSize, (static_cast<float>(xy.y) + 1 - v) * kSize);
+        const auto at = [&](Vec2 delta, float lift) {
+            return Vec3(root + delta,
+                        elevation(tile.heights, u + delta.x / kSize, v - delta.y / kSize) + lift);
+        };
+        // Three narrow leaves part from one buried point. Each is a single
+        // triangle, widest past its middle and bowed towards the tip.
+        const auto foot = static_cast<u32>(out.positions.size());
+        if (grows)
+            shoot(out, at(Vec2(0), -1), Vec3(0, 0, 1), {.25f, .75f});
+        for (u32 j = 0; j < 3; ++j) {
+            // Keep the sequence the same over a clipped verge.
+            const float reach = random.next(), length = random.next(), tint = random.next();
+            if (!grows)
+                continue;
+            const float angle = 6.283185f * (turn + (static_cast<float>(j) + .6f * reach) / 3);
+            const Vec2 lean(std::cos(angle), std::sin(angle)), wide(-lean.y, lean.x);
+            const float size = .35f + .65f * share;
+            const float height = (4.4f + 5.1f * length * (.45f + .55f * vigour)) * size;
+            const float bow = height * (.34f + .47f * reach);
+            const float blade = .125f + .25f * tint;
+            shoot(out, at(lean * (.40f * bow) + wide * ((.92f + .54f * length) * size), .60f * height),
+                  Vec3(wide * .31f - lean * .22f, 1), {blade, .62f});
+            shoot(out, at(lean * bow, height), Vec3(lean * .46f, 1), {blade, .475f});
+            out.indices.insert(out.indices.end(), {foot, foot + 1 + 2 * j, foot + 2 + 2 * j});
+        }
+    }
+    if (!out.indices.empty())
+        out.picture = palette(Vec3(0), *colour);
+    return out;
+}
+
+ModelPart GroundCover::distant(IVec2 square) const {
+    ModelPart out;
+    constexpr int kRows = 8;
+    constexpr int kCells = kBlock * kBlock;
+    core::Image picture(4 * kCells, 2);
+    for (int slot = 0; slot < kCells; ++slot) {
+        const IVec2 xy = square * kBlock + IVec2(slot % kBlock, slot / kBlock);
+        const auto found = m_cells.find({xy.x, xy.y});
+        if (found == m_cells.end())
+            continue;
+        const auto& tile = found->second;
+        const auto& sample = m_samples[tile.sample];
+        const auto colour = sward(sample);
+        if (!colour)
+            continue;
+        // Seen from above and afar, the next clump hides most of a dark
+        // root. Lift it, or the ring would read as specks on the meadow.
+        const auto shades = palette(Vec3(0), *colour);
+        for (u32 x = 0; x < 4; ++x) {
+            const auto tip = shades.at(x, 0), root = shades.at(x, 1);
+            const auto lift = [](u8 dark, u8 light) { return static_cast<u8>((3 * dark + 2 * light) / 5); };
+            picture.at(4 * static_cast<u32>(slot) + x, 0) = tip;
+            picture.at(4 * static_cast<u32>(slot) + x, 1) = {lift(root.r, tip.r), lift(root.g, tip.g),
+                                                             lift(root.b, tip.b), 255};
+        }
+        Scatter random{static_cast<u32>(xy.x) * 0x165667b1u ^ static_cast<u32>(xy.y) * 0x9e3779b9u};
+        for (int i = 0; i < kRows * kRows; ++i) {
+            const float u = (static_cast<float>(i % kRows) + .10f + .80f * random.next()) / kRows;
+            const float v = (static_cast<float>(i / kRows) + .10f + .80f * random.next()) / kRows;
+            const float turn = random.next(), age = random.next();
+            const auto c = sample[static_cast<u32>(v * kSide) * kSide + static_cast<u32>(u * kSide)];
+            const float share = green(c) ? margin(xy, tile.sample, u, v) : 0.f;
+            const Vec2 root((static_cast<float>(xy.x) + u) * kSize,
+                            (static_cast<float>(xy.y) + 1 - v) * kSize);
+            const auto at = [&](Vec2 delta, float lift) {
+                return Vec3(root + delta,
+                            elevation(tile.heights, u + delta.x / kSize, v - delta.y / kSize) + lift);
+            };
+            // The same lush and poor swaths as among the tufts.
+            const float size = (.62f + .46f * vigourAt(root)) * (.30f + .70f * share);
+            for (int j = 0; j < 3; ++j) {
+                const float reach = random.next(), length = random.next(), tint = random.next();
+                if (share < .25f)
+                    continue;
+                const float angle = 6.283185f * (turn + (static_cast<float>(j) + .5f * reach) / 3);
+                const Vec2 lean(std::cos(angle), std::sin(angle)), wide(-lean.y, lean.x);
+                const float half = (2.5f + 1.7f * length) * size;
+                const float height = (12 + 5 * age + 5 * length) * size;
+                const Vec2 shade((static_cast<float>(slot) + .125f + .25f * tint) / kCells, .75f);
+                const auto n = static_cast<u32>(out.positions.size());
+                const Vec3 normal(lean * .47f, 1);
+                shoot(out, at(lean * 1.9f - wide * half, -2.5f), normal - Vec3(wide * .24f, 0), shade);
+                shoot(out, at(lean * 1.9f + wide * half, -2.5f), normal + Vec3(wide * .24f, 0), shade);
+                shoot(out, at(lean * ((3.6f + 5.4f * reach) * size), height), Vec3(lean * .28f, 1),
+                      {shade.x, .25f});
+                out.indices.insert(out.indices.end(), {n, n + 1, n + 2});
+            }
+        }
+    }
+    if (!out.indices.empty())
+        out.picture = std::move(picture);
+    return out;
+}
+
 ModelPart GroundCover::patch(IVec2 xy) const {
     ModelPart out;
     const auto found = m_cells.find({xy.x, xy.y});
@@ -354,35 +521,6 @@ ModelPart GroundCover::patch(IVec2 xy) const {
     const auto& tile = found->second;
     Scatter random{static_cast<u32>(xy.x) * 0x9e3779b9u ^ static_cast<u32>(xy.y) * 0x85ebca6bu};
     const auto& sample = m_samples[tile.sample];
-    // A narrow fringe inside the meadow, in sample widths. Continue it
-    // over cell seams, but never seed a bare square from its neighbour.
-    const auto margin = [&](float u, float v) {
-        constexpr int side = kSide;
-        const Vec2 p = Vec2(u, v) * static_cast<float>(side);
-        const IVec2 centre(p);
-        float distance = 1;
-        int support = 0;
-        for (int y = centre.y - 1; y <= centre.y + 1; ++y) {
-            for (int x = centre.x - 1; x <= centre.x + 1; ++x) {
-                const auto* mask = &sample;
-                if (x < 0 || x >= side || y < 0 || y >= side) {
-                    const int dx = x < 0 ? -1 : x >= side ? 1 : 0;
-                    const int dy = y < 0 ? 1 : y >= side ? -1 : 0;
-                    const auto neighbour = m_cells.find({xy.x + dx, xy.y + dy});
-                    if (neighbour == m_cells.end())
-                        continue;
-                    mask = &m_samples[neighbour->second.sample];
-                }
-                if (green((*mask)[((y + side) % side) * side + (x + side) % side])) {
-                    ++support;
-                    continue;
-                }
-                const auto d = glm::max(glm::abs(p - Vec2(x + .5f, y + .5f)) - Vec2(.5f), Vec2(0));
-                distance = std::min(distance, glm::dot(d, d));
-            }
-        }
-        return support < 4 ? 0.f : std::sqrt(distance);
-    };
     Vec3 grass(0);
     int plants = 0;
     Vec3 ground(0);
@@ -402,7 +540,7 @@ ModelPart GroundCover::patch(IVec2 xy) const {
         if (green(c)) {
             grass += Vec3(c.r, c.g, c.b);
             ++plants;
-            tuft(out, random, at, z, {u, v}, margin(u, v), tile.meadow);
+            tuft(out, random, at, z, {u, v}, margin(xy, tile.sample, u, v), tile.meadow);
         } else if (dirt(c)) {
             ground += Vec3(c.r, c.g, c.b);
             ++samples;

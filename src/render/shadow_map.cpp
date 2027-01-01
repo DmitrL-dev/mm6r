@@ -1,6 +1,7 @@
 #include "mm6r/render/shadow_map.h"
 
 #include "mm6r/core/log.h"
+#include "mm6r/shaders/cover.h"
 #include "mm6r/shaders/shadow.h"
 #include "mm6r/shaders/shadow_opaque.h"
 #include "mm6r/shaders/skin.h"
@@ -37,7 +38,10 @@ struct ShadowMap::State {
     bgfx::ProgramHandle program = BGFX_INVALID_HANDLE;
     bgfx::ProgramHandle opaque = BGFX_INVALID_HANDLE;
     bgfx::ProgramHandle skin = BGFX_INVALID_HANDLE;
+    bgfx::ProgramHandle cover = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle sampler = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle place = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle air = BGFX_INVALID_HANDLE;
     std::array<bgfx::TextureHandle, kShadowCascades> textures{};
     std::array<bgfx::FrameBufferHandle, kShadowCascades> frames{};
     ShadowLook look;
@@ -73,7 +77,16 @@ core::Result<std::unique_ptr<ShadowMap>> ShadowMap::create() {
         core::logger("render")->warn("Using alpha test for opaque shadows: {} ({})", opaque.error().message,
                                      opaque.error().context);
     }
+    auto cover = loadProgram(shaders::kShader_vs_cover_depth, shaders::kShader_fs_shadow);
+    if (cover) {
+        state->cover = cover.value();
+    } else {
+        core::logger("render")->warn("Keeping the shadows of plants still: {} ({})", cover.error().message,
+                                     cover.error().context);
+    }
     state->sampler = bgfx::createUniform("s_texture", bgfx::UniformType::Sampler);
+    state->place = bgfx::createUniform("u_uvOffset", bgfx::UniformType::Vec4);
+    state->air = bgfx::createUniform("u_water", bgfx::UniformType::Vec4);
     constexpr u64 kFlags = BGFX_TEXTURE_RT | BGFX_SAMPLER_COMPARE_LEQUAL | BGFX_SAMPLER_U_CLAMP |
                            BGFX_SAMPLER_V_CLAMP | BGFX_SAMPLER_W_CLAMP;
     for (std::size_t i = 0; i < kShadowCascades; ++i) {
@@ -90,7 +103,11 @@ ShadowMap::~ShadowMap() {
         bgfx::destroy(m_state->frames[i]);
         bgfx::destroy(m_state->textures[i]);
     }
+    bgfx::destroy(m_state->air);
+    bgfx::destroy(m_state->place);
     bgfx::destroy(m_state->sampler);
+    if (bgfx::isValid(m_state->cover))
+        bgfx::destroy(m_state->cover);
     if (bgfx::isValid(m_state->skin))
         bgfx::destroy(m_state->skin);
     if (bgfx::isValid(m_state->opaque))
@@ -147,6 +164,22 @@ void ShadowMap::submitOpaque(std::size_t cascade, u16 texture) const {
     }
     bgfx::setState(BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS);
     render::submit(static_cast<bgfx::ViewId>(kFirstShadowView + cascade), m_state->opaque);
+}
+
+void ShadowMap::submitCover(std::size_t cascade, u16 texture, Vec4 place, Vec4 air) const {
+    if (!bendsCover()) {
+        bgfx::discard();
+        return;
+    }
+    bgfx::setTexture(0, m_state->sampler, bgfx::TextureHandle{texture});
+    bgfx::setUniform(m_state->place, &place.x);
+    bgfx::setUniform(m_state->air, &air.x);
+    bgfx::setState(BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS);
+    render::submit(static_cast<bgfx::ViewId>(kFirstShadowView + cascade), m_state->cover);
+}
+
+bool ShadowMap::bendsCover() const {
+    return bgfx::isValid(m_state->cover);
 }
 
 ShadowLook ShadowMap::look() const {

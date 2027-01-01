@@ -465,7 +465,7 @@ ModelPart plantVolume(const core::Image& image, Plant kind, u32 variant, bool di
             plant.palette(Vec3(0), Vec3(0), leaves + Vec3(20, 12, 8) + profile.snow * Vec3(19, 26, 35));
         } else {
             plant.palette(leaves * 1.22f + Vec3(5, 7, 2) + profile.snow * Vec3(50, 56, 64), Vec3(0));
-            plant.leafPattern(leaves * Vec3(1.43f, 1.39f, 1.22f) + Vec3(13, 13, 4), profile.snow);
+            plant.leafPattern(leaves * Vec3(1.25f, 1.17f, 1.09f) + Vec3(10, 9, 6), profile.snow);
         }
         plant.tree(width, height, profile);
     } else if (kind == Plant::Cactus) {

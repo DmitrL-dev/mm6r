@@ -101,6 +101,41 @@ struct MovingFingers {
     }
 };
 
+// How the wind and the sky reach one vertex of a plant. The first three are
+// the `give` of plantView in foliage.sh, in the units of the model.
+struct Sway {
+    float stem = 0;
+    float limb = 0;
+    float leaf = 0;
+    float openness = 1; // the share of the sky seen past the rest of the crown
+};
+
+// Every lane but a tree's leaf follows from the place alone, so that parts
+// which touch move as one. A spray is still where it leaves its twig.
+Sway swayAt(assets::Plant plant, Vec3 p, Vec2 uv, float height, float width, bool leafy) {
+    const float up = std::clamp(p.z / height, 0.f, 1.f);
+    const float out = std::clamp(glm::length(Vec2(p)) / width, 0.f, 1.f);
+    if (plant == assets::Plant::Flowers) {
+        return {.stem = .16f * height * up * up,
+                .limb = .05f * height * up,
+                .leaf = .02f * height * up * up,
+                .openness = std::lerp(.55f, 1.f, up)};
+    }
+    Sway sway{.stem = .045f * height * up * up, .limb = .016f * height * out * up};
+    if (!leafy)
+        return sway;
+    // The second tile of the plant atlas holds the sprays (plant_volume.cpp).
+    if (uv.x > .2f && uv.x < .4f) {
+        const float along = std::clamp((uv.y - .04f) / .92f, 0.f, 1.f);
+        const float outer = glm::smoothstep(.15f, .85f, std::max(out, 2.5f * up - 1.5f));
+        sway.leaf = .010f * height * along;
+        sway.openness = std::lerp(.58f, 1.f, along) * std::lerp(.64f, 1.f, outer);
+    } else {
+        sway.openness = 1 - .36f * glm::smoothstep(.22f, .58f, up);
+    }
+    return sway;
+}
+
 // One buffer pair and texture per pose, shared across placements. The
 // actor's position, turn and size are per draw, including the light views.
 struct Volume {
@@ -111,7 +146,7 @@ struct Volume {
     Texture texture;
     std::size_t bytes = 0;
     u64 lastFrame = 0;
-    bool plant = false;
+    std::optional<assets::Plant> plant; // set before upload
     std::optional<assets::Rig> rig;
     float restScale = 1;
     float radius = 0;
@@ -127,6 +162,9 @@ struct Volume {
             bgfx::destroy(indices);
         }
     }
+
+    // A cactus stands as stiff as a post.
+    bool sways() const { return plant && *plant != assets::Plant::Cactus; }
 
     void upload(const assets::ModelPart& mesh, const bgfx::VertexLayout& layout, bool mipmaps = false,
                 std::span<const assets::Binding> skin = {}, std::array<assets::FingerSpan, 2> digits = {}) {
@@ -144,12 +182,28 @@ struct Volume {
         const auto* memory = bgfx::alloc(vertexBytes);
         auto* v = reinterpret_cast<Vertex*>(memory->data);
         float farthest = 0;
+        float tall = 1, wide = 1;
+        bool leafy = false;
+        for (std::size_t i = 0; sways() && i < mesh.positions.size(); ++i) {
+            tall = std::max(tall, mesh.positions[i].z);
+            wide = std::max(wide, glm::length(Vec2(mesh.positions[i])));
+            leafy |= mesh.uvs[i].x > .2f && mesh.uvs[i].x < .4f;
+        }
         for (std::size_t i = 0; i < mesh.positions.size(); ++i) {
             const auto p = mesh.positions[i];
             farthest = std::max(farthest, glm::dot(p, p));
             const auto n = mesh.normals[i];
             const auto uv = mesh.uvs[i];
             v[i] = {p.x, p.y, p.z, uv.x, uv.y, 0, n.x, n.y, n.z};
+            if (sways()) {
+                const auto sway = swayAt(*plant, p, uv, tall, wide, leafy);
+                v[i].darkness = sway.stem;
+                v[i].sector = sway.leaf;
+                // A lower bound past the upper one: no range to keep to.
+                v[i].uMin = v[i].vMin = 1e6f;
+                v[i].uMax = sway.limb;
+                v[i].vMax = sway.openness;
+            }
             // A rigid local mesh passes a_texcoord3 straight to v_range.
             // Its last pair carries the same finish as on an actor.
             if (streams) {
@@ -168,8 +222,9 @@ struct Volume {
             }
         }
         // Enclose all five source views in one turn-invariant bound.
-        // Leave room for reaching limbs, lifted wings and a falling body.
-        radius = std::sqrt(farthest) * (rig ? 1.75f : 1.0f);
+        // Leave room for reaching limbs, lifted wings and a falling body,
+        // and for a plant lying over in a storm.
+        radius = std::sqrt(farthest) * (rig ? 1.75f : sways() ? 1.3f : 1.0f);
         const auto count = mesh.positions.size();
         if (std::ranges::all_of(digits, [count](assets::FingerSpan s) {
                 return s.count && s.first < count && s.count <= count - s.first;
@@ -530,10 +585,45 @@ struct SpriteBillboards::State {
     std::map<std::pair<float, float>, Volume> sculptures;
     assets::GroundCover ground;
     std::optional<IVec2> groundAt;
-    std::map<std::pair<int, int>, GroundPatch> patches;
+    using Ring = std::map<std::pair<int, int>, GroundPatch>;
+    Ring patches; // full tufts round the eye
+    Ring turf;    // low blades between them
+    Ring distant; // clumps beyond them, by blocks of cells
     float aspect = 1;
     float focalLength = 1;
     std::unordered_map<std::size_t, float> restHeights;
+
+    // The rings of the Modern look. The shader fades both by distance, well
+    // inside the squares kept here, so a part may come a few frames late.
+    // Only where there is nothing yet are all of them built at once.
+    template <typename Build>
+    void updateRing(Ring& ring, IVec2 centre, Build build) {
+        constexpr int kReach = 2;
+        std::erase_if(ring, [&](const auto& item) {
+            return std::abs(item.first.first - centre.x) > kReach ||
+                   std::abs(item.first.second - centre.y) > kReach;
+        });
+        int budget = ring.empty() ? std::numeric_limits<int>::max() : 2;
+        for (int y = centre.y - kReach; y <= centre.y + kReach; ++y) {
+            for (int x = centre.x - kReach; x <= centre.x + kReach && budget > 0; ++x) {
+                auto [it, added] = ring.try_emplace(std::pair{x, y});
+                if (added) {
+                    it->second.build(build(IVec2(x, y)), layout);
+                    --budget;
+                }
+            }
+        }
+    }
+
+    void updateRings(bool modern) {
+        if (!modern || !models3D || ground.empty()) {
+            turf.clear();
+            distant.clear();
+            return;
+        }
+        updateRing(turf, assets::GroundCover::cell(eye), [&](IVec2 at) { return ground.turf(at); });
+        updateRing(distant, assets::GroundCover::block(eye), [&](IVec2 at) { return ground.distant(at); });
+    }
 
     void updateGround(IVec2 cell) {
         if (!models3D || ground.empty()) {
@@ -678,7 +768,7 @@ struct SpriteBillboards::State {
                 }
                 views[i] = std::move(view.image);
             }
-            model.plant = plant.has_value();
+            model.plant = plant;
             if (actor) {
                 auto outfit = art ? art->costume(first) : assets::Costume{};
                 if (courtier)
@@ -924,19 +1014,26 @@ void SpriteBillboards::draw(const Camera& camera, std::span<const assets::Sprite
                        model.rig ? m_state->skin : m_state->program);
     };
     const Frustum viewVolume(camera, m_state->aspect);
-    if (!m_state->patches.empty()) {
-        for (const auto& [cell, ground] : m_state->patches) {
+    const auto drawRing = [&](const State::Ring& ring, float kind, float reach) {
+        for (const auto& [cell, ground] : ring) {
             if (!ground.mesh.valid())
                 continue;
             const float radius = ground.radius;
             // Outside the shader's last visible ring, even on a turn.
-            if (glm::length(Vec2(ground.centre - m_state->eye)) > 1490.0f + radius)
+            if (glm::length(Vec2(ground.centre - m_state->eye)) > reach + radius)
                 continue;
             if (!viewVolume.intersects(ground.centre, radius))
                 continue;
             ground.mesh.bind(Vec3(0), 0, 1);
-            submitMesh(ground.mesh, {m_state->eye.x, m_state->eye.y, 0, -2}, kState);
+            submitMesh(ground.mesh, {m_state->eye.x, m_state->eye.y, 0, kind}, kState);
         }
+    };
+    // The distances at which coverDrop has sunk each ring (wind.sh).
+    drawRing(m_state->patches, -2.0f, 1490.0f);
+    if (!reflection) {
+        m_state->updateRings(lighting.modern);
+        drawRing(m_state->turf, -2.25f, 930.0f);
+        drawRing(m_state->distant, -2.5f, 3900.0f);
     }
     struct Transparent {
         float depth;
@@ -1005,12 +1102,9 @@ void SpriteBillboards::draw(const Camera& camera, std::span<const assets::Sprite
                                   !lighting.daylight.on && lighting.uniformDarkness < 0 &&
                                   sprite.kind == assets::SpritePlacement::Kind::Monster &&
                                   sprite.monster == m_state->focus.monster;
-                submitMesh(*model,
-                           {sprite.darkness, sector, host ? -1.0f : 0.0f,
-                            model->rig || model->streams ? -0.75f
-                            : model->plant               ? -1.25f
-                                                         : -1.0f},
-                           kState);
+                const bool bends = lighting.modern && model->sways();
+                const float kind = model->rig || model->streams ? -0.75f : bends ? -1.25f : -1.0f;
+                submitMesh(*model, {sprite.darkness, sector, host ? -1.0f : 0.0f, kind}, kState);
                 if (model->streams) {
                     // Use the existing animated water program on the arcs
                     // only. The sculpture alone goes into the depth maps.
@@ -1207,8 +1301,24 @@ void SpriteBillboards::drawOutline(const Camera& camera, std::size_t index, Vec4
 void SpriteBillboards::drawShadows(const ShadowMap& shadows,
                                    const std::array<ShadowCascade, kShadowCascades>& cascades,
                                    std::span<const assets::SpritePlacement> sprites,
-                                   const data::SpriteFrameTable& frames, double seconds, Vec3 towardsLight) {
+                                   const data::SpriteFrameTable& frames, double seconds, Vec3 towardsLight,
+                                   const ShadowWind& wind) {
     m_state->prepareBones(sprites);
+    const bool bends = wind.on && shadows.bendsCover();
+    const Vec4 air(0.0f, wind.seconds, wind.wind);
+    const auto place = [&](float kind) { return Vec4(Vec2(m_state->eye), 0.0f, kind); };
+    if (bends) {
+        // The finest square alone resolves a tuft. Farther out they sink.
+        constexpr float kTufts = 1100.0f;
+        for (const auto& [cell, ground] : m_state->patches) {
+            if (!ground.mesh.valid() ||
+                glm::length(Vec2(ground.centre - m_state->eye)) > kTufts + ground.radius ||
+                !cascades.front().intersects(ground.centre, ground.radius))
+                continue;
+            ground.mesh.bind(Vec3(0), 0, 1);
+            shadows.submitCover(0, ground.mesh.texture.handle(), place(-2.0f), air);
+        }
+    }
     // Upright, across the light's way over the ground; with the light
     // straight above, any way.
     Vec3 right(-towardsLight.y, towardsLight.x, 0.0f);
@@ -1265,7 +1375,10 @@ void SpriteBillboards::drawShadows(const ShadowMap& shadows,
             }
             if (model) {
                 m_state->bind(*model, sprite, base, image.scale, frames, seconds);
-                shadows.submit(cascade, model->texture.handle(), model->rig.has_value());
+                if (bends && model->sways())
+                    shadows.submitCover(cascade, model->texture.handle(), place(-1.25f), air);
+                else
+                    shadows.submit(cascade, model->texture.handle(), model->rig.has_value());
             } else {
                 bgfx::setVertexBuffer(0, &vertices);
                 bgfx::setIndexBuffer(m_state->quad);

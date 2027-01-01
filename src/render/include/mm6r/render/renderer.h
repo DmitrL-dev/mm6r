@@ -17,6 +17,7 @@
 namespace mm6r::render {
 
 class Camera;
+struct IndoorLighting;
 
 // The graphics APIs mm6r draws with.
 enum class GraphicsApi { Any, Direct3D12, Direct3D11, Vulkan, OpenGL, Metal };
@@ -94,6 +95,10 @@ public:
     // After beginFrame and before drawing the map. Returns false if the
     // device cannot render to the additional colour and depth targets.
     [[nodiscard]] static bool enhanceWorld(const Camera& camera, bool outdoors);
+    // After enhanceWorld for an outdoor map: lets the sun or the moon of
+    // `lighting` stand in the air, with the shafts its shadows and clouds cut
+    // into it. Nothing without shadows, or where the device cannot draw them.
+    static void lightAir(const IndoorLighting& lighting);
     // Submits the frame.
     static void endFrame();
 

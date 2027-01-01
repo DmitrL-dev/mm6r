@@ -16,6 +16,9 @@ namespace mm6r::render {
 inline constexpr std::size_t kShadowCascades = 4;
 // Half the side of each square, map units.
 inline constexpr std::array<float, kShadowCascades> kShadowReach{1200.0f, 4000.0f, 12000.0f, 36000.0f};
+// The outer share of a square's reach over which the world shader passes from
+// its shadows to those of the next one (squareShare in fs_world.sc).
+inline constexpr float kShadowBlend = 0.1f;
 
 // Fraction of the depth-map shadow left as a sun or moon sets or its
 // direct light fades. Zero also skips rendering the cascades.

@@ -196,6 +196,63 @@ TEST_CASE("Ground cover: stones on dirt and no detail on water, shores, walls or
     CHECK(count(batch, dirt) == 0);
 }
 
+TEST_CASE("Ground cover: low turf fills a cell and distant clumps a block in the colours of their cells") {
+    using assets::GroundCover;
+    CHECK(GroundCover::block({-1, 2047, 0}) == IVec2(-1, 0));
+    CHECK(GroundCover::block({2048, -2049, 0}) == IVec2(1, -2));
+    GroundCover cover;
+    cover.add(ground(), solid({102, 133, 58, 255}));
+    auto east = ground();
+    for (auto& p : east.vertices) {
+        p.x += 512;
+        p.z = 0;
+    }
+    cover.add(east, solid({43, 76, 40, 255}));
+    const auto check = [](const assets::ModelPart& part, float west, float side, float tallest) {
+        REQUIRE_FALSE(part.indices.empty());
+        REQUIRE(part.positions.size() == part.normals.size());
+        REQUIRE(part.positions.size() == part.uvs.size());
+        REQUIRE(*std::ranges::max_element(part.indices) < part.positions.size());
+        for (std::size_t i = 0; i < part.positions.size(); ++i) {
+            const auto p = part.positions[i];
+            CHECK((p.x > west - 12 && p.x < west + side + 12 && p.y > -524 && p.y < 12));
+            CHECK(glm::length(part.normals[i]) == doctest::Approx(1.f));
+            // The height over the two slopes of ground(). The cell to the
+            // east of it is level.
+            const float d = west < 0 ? (p.x + 512 + p.y) / 512 : 0;
+            const float h = p.z - (d > 0 ? 64 * d : -128 * d);
+            if (part.uvs[i].y == .75f)
+                CHECK(h < 0);
+            CHECK(h < tallest);
+        }
+    };
+    const auto turf = cover.turf(IVec2(-1));
+    check(turf, -512, 512, 12);
+    CHECK(turf.positions == cover.turf(IVec2(-1)).positions);
+    CHECK(turf.positions.size() <= 32 * 32 * 7);
+    CHECK(turf.indices.size() <= 32 * 32 * 9);
+    CHECK(std::ranges::all_of(turf.uvs, [](auto uv) { return uv.x >= .125f && uv.x <= .375f; }));
+    CHECK(cover.turf(IVec2(4, 4)).indices.empty());
+
+    // The two cells lie in neighbouring blocks. Neither takes the other's.
+    const auto left = cover.distant(IVec2(-1)), right = cover.distant(IVec2(0, -1));
+    check(left, -512, 512, 34);
+    check(right, 0, 512, 34);
+    CHECK(left.positions == cover.distant(IVec2(-1)).positions);
+    CHECK(left.positions.size() <= 8 * 8 * 9);
+    CHECK(left.picture.width() == 64);
+    // North-east corner of its block, then the north-west one.
+    CHECK(std::ranges::all_of(left.uvs, [](auto uv) { return uv.x > 15 / 16.f && uv.x < 1; }));
+    CHECK(std::ranges::all_of(right.uvs, [](auto uv) { return uv.x > 12 / 16.f && uv.x < 13 / 16.f; }));
+    CHECK(left.picture.at(60, 0).g > right.picture.at(48, 0).g + 20);
+    CHECK(left.picture.at(60, 0).g > left.picture.at(60, 1).g);
+
+    GroundCover road;
+    road.add(ground(), solid({130, 85, 54, 255}));
+    CHECK(road.turf(IVec2(-1)).indices.empty());
+    CHECK(road.distant(IVec2(-1)).indices.empty());
+}
+
 TEST_CASE("Ground cover: ripe stems take the place of low leaves on open meadow") {
     auto batch = ground();
     batch.texture = "GrAsTyL";

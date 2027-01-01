@@ -48,10 +48,10 @@ std::array<bool, kShadowCascades> shadowCoverage(const std::array<ShadowCascade,
         const float margin = inset(square, light);
         out[i] = !covered && margin >= -(radius + square.texel);
         if (i + 1 < kShadowCascades) {
-            // sunlit() takes the first match. Keep the 1% border on each
-            // side (0.98 in clip space), and four of the next map's texels
-            // for the change in normal bias (1.5), taps (1) and filtering.
-            const float guard = 0.02f * kShadowReach[i] + 4.0f * cascades[i + 1].texel;
+            // sunlit() blends into the next map over the border of this one.
+            // Add four of the next map's texels for the change in normal
+            // bias (1.5), taps (1) and filtering.
+            const float guard = kShadowBlend * kShadowReach[i] + 4.0f * cascades[i + 1].texel;
             covered = margin > radius + guard;
         }
     }

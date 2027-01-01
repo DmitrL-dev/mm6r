@@ -63,7 +63,8 @@ set(shader_dir ${PROJECT_SOURCE_DIR}/shaders/finish)
 mm6r_add_shaders(mm6r_render
     GROUP finish
     VARYING ${shader_dir}/varying.def.sc
-    SHADERS ${shader_dir}/vs_finish.sc ${shader_dir}/fs_bloom.sc ${shader_dir}/fs_finish.sc
+    SHADERS ${shader_dir}/vs_finish.sc ${shader_dir}/fs_bloom.sc ${shader_dir}/fs_shafts.sc
+        ${shader_dir}/fs_finish.sc
 )
 
 set(shader_dir ${PROJECT_SOURCE_DIR}/shaders/world)
@@ -81,4 +82,9 @@ mm6r_add_shaders(mm6r_render
     GROUP skin
     VARYING ${shader_dir}/varying.def.sc
     SHADERS ${shader_dir}/vs_skin.sc ${shader_dir}/vs_skin_depth.sc ${shader_dir}/vs_skin_fire.sc
+)
+mm6r_add_shaders(mm6r_render
+    GROUP cover
+    VARYING ${shader_dir}/varying.def.sc
+    SHADERS ${shader_dir}/vs_cover_depth.sc
 )

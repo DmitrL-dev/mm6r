@@ -262,6 +262,12 @@ bool Renderer::enhanceWorld(const Camera& camera, bool outdoors) {
     return s.effects->begin(s.size, s.frame, camera, outdoors);
 }
 
+void Renderer::lightAir(const IndoorLighting& lighting) {
+    if (const auto& effects = scene().effects) {
+        effects->light(lighting);
+    }
+}
+
 bool sceneFromBottom() {
     return bgfx::getCaps()->originBottomLeft;
 }
@@ -463,6 +469,9 @@ std::optional<core::Image> Renderer::takeScene() {
 void Renderer::endFrame() {
     auto& capture = sceneCapture();
     const auto& s = scene();
+    if (s.effects) {
+        s.effects->finish();
+    }
     constexpr u64 kReadable = BGFX_CAPS_TEXTURE_BLIT | BGFX_CAPS_TEXTURE_READ_BACK;
     if (std::exchange(capture.asked, false) && !capture.reading && bgfx::isValid(s.colour) &&
         (bgfx::getCaps()->supported & kReadable) == kReadable) {

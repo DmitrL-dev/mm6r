@@ -154,12 +154,13 @@ TEST_CASE("shadowCoverage: keep both maps at a join including receiver bias and 
                 const auto maskAt = [&](float x) {
                     return shadowCoverage(maps, maps[i].centre + Vec3(sign * x, 0, 0), radius);
                 };
-                for (const float x : {reach + radius, reach - radius, 0.98f * reach - radius - 3 * filter}) {
+                const float core = (1 - mm6r::render::kShadowBlend) * reach - radius;
+                for (const float x : {reach + radius, reach - radius, core - 3 * filter}) {
                     const auto mask = maskAt(x);
                     CHECK(mask[i]);
                     CHECK(mask[i + 1]);
                 }
-                CHECK_FALSE(maskAt(0.98f * reach - radius - 5 * filter)[i + 1]);
+                CHECK_FALSE(maskAt(core - 5 * filter)[i + 1]);
                 CHECK_FALSE(maskAt(reach + radius + 2 * maps[i].texel)[i]);
             }
         }

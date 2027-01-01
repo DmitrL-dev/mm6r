@@ -20,5 +20,6 @@ void main()
 	vec2 d = 1.0 / vec2(textureSize(s_worldColour, 0));
 	vec3 colour = bright(p + d) + bright(p - d);
 	colour += bright(p + vec2(d.x, -d.y)) + bright(p + vec2(-d.x, d.y));
-	gl_FragColor = vec4(colour * 0.25, 1.0);
+	// The alpha belongs to the light in the air (fs_shafts.sc): none here.
+	gl_FragColor = vec4(colour * 0.25, 0.0);
 }

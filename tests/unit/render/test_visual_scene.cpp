@@ -18,6 +18,7 @@
 #include <fstream>
 #include <iostream>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -27,6 +28,7 @@
 #include "../../../src/render/views.h"
 #include "support/data_path.h"
 #include "support/object_tables.h"
+#include "visual_meadow.h"
 #include "visual_street.h"
 
 namespace {
@@ -47,6 +49,12 @@ SpriteBillboards::SpritePicture silhouette(std::string_view name, int) {
             for (u32 x = margin; x < 80 - margin; ++x)
                 picture.image.at(x, y) = y < 80 ? core::Rgba8{62, 98, 41, 255} : core::Rgba8{88, 61, 43, 255};
         }
+    } else if (name == "flowers") {
+        picture.image = core::Image(40, 30);
+        for (u32 y = 0; y < 30; ++y)
+            for (u32 x = 0; x < 40; ++x)
+                picture.image.at(x, y) =
+                    y < 10 ? core::Rgba8{206, 112, 148, 255} : core::Rgba8{58, 94, 40, 255};
     } else {
         picture.image = core::Image(72, 130);
         const auto colour = name == "coat" ? core::Rgba8{54, 84, 96, 255} : core::Rgba8{128, 62, 46, 255};
@@ -193,24 +201,40 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
         test::spriteFrameTable({{.group = "coat", .sprite = "coat", .flags = flags},
                                 {.group = "dress", .sprite = "dress", .flags = flags},
                                 {.group = "tree", .sprite = "tree", .flags = flags},
-                                {.group = "drake", .sprite = "drake", .flags = flags}}));
+                                {.group = "drake", .sprite = "drake", .flags = flags},
+                                {.group = "flowers", .sprite = "flowers", .flags = flags}}));
     REQUIRE(frames.ok());
+
+    // What a view may change. The portraits, the street and the coast keep
+    // these defaults.
+    struct Setting {
+        double seconds = 37.0;
+        Vec2 wind{.58f, .24f};
+        std::optional<float> cover{};
+        render::IndoorScene* scene = nullptr; // none: the street
+        SpriteBillboards* actors = nullptr;
+        Vec3 low{-1536, -1536, 0};
+        Vec3 high{1024, 1536, 400};
+    };
+    const rules::SkyRules skyRules{.latitude = 34, .sunrise = 5, .sunset = 21};
 
     // Draw once per view. Advance empty frames while waiting for the
     // asynchronous readback, so neither the clock nor the camera can drift.
     const auto sample = [&](const std::string& name, const render::Camera& camera, float hour,
-                            std::span<const SpritePlacement> sprites) {
+                            std::span<const SpritePlacement> sprites, const Setting& setting = {}) {
         CAPTURE(name);
-        constexpr double seconds = 37.0;
+        const double seconds = setting.seconds;
         render::IndoorLighting light;
         light.modern = true;
         light.eye = camera.position;
+        light.waterSeconds = render::waterSeconds(seconds);
         light.uniformDarkness = assets::outdoorDarkness(hour);
         auto& sky = light.sky;
         sky.modern = true;
-        sky.sun = rules::sunDirection({.latitude = 34, .sunrise = 5, .sunset = 21}, hour);
-        sky.wind = {.58f, .24f};
-        render::driftClouds(sky, .4f, sprites.empty() ? .42f : .16f, sky.wind * 120.f, seconds);
+        sky.sun = rules::sunDirection(skyRules, hour);
+        sky.wind = setting.wind;
+        const float cover = setting.cover.value_or(sprites.empty() ? .42f : .16f);
+        render::driftClouds(sky, .4f, cover, sky.wind * 120.f, seconds);
         light.daylight = assets::modernDaylight(sky.sun, sky.moon, sky.moonLit, sky.cover);
         light.cloudPlane = Vec4(render::kCloudHeight, sky.cloudScale, sky.cloudDrift);
         light.clouds = {sky.cover, sky.cloudSize, sky.wet, static_cast<float>(sky.cloudSeconds)};
@@ -223,18 +247,22 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
         REQUIRE(Renderer::enhanceWorld(camera, true));
         background.value()->draw(camera, viewport, seconds, sky, Vec2(0), brightness);
         if (!sprites.empty()) {
-            auto& actors = *models.value();
+            auto& actors = setting.actors ? *setting.actors : *models.value();
+            auto& scene = setting.scene ? *setting.scene : *street.value();
             actors.beginFrame(camera, viewport, true, false);
             const auto& sun = light.daylight;
             const auto cascades = render::shadowCascades(
-                camera.position, camera.forward(), sun.direction, {-1536, -1536, 0}, {1024, 1536, 400},
+                camera.position, camera.forward(), sun.direction, setting.low, setting.high,
                 render::ShadowMap::kResolution, render::ShadowMap::homogeneousDepth());
             shadows.value()->begin(cascades);
-            street.value()->drawShadows(*shadows.value(), cascades, seconds, true);
-            actors.drawShadows(*shadows.value(), cascades, sprites, frames.value(), seconds, sun.direction);
+            scene.drawShadows(*shadows.value(), cascades, seconds, true);
+            const render::ShadowWind wind{.on = true, .seconds = light.waterSeconds, .wind = sky.wind};
+            actors.drawShadows(*shadows.value(), cascades, sprites, frames.value(), seconds, sun.direction,
+                               wind);
             light.shadows = shadows.value()->look();
             light.shadows.fade = 1 - render::shadowStrength(sun.direction.z, sun.direct, true);
-            street.value()->draw(camera, viewport, {.seconds = seconds, .lighting = light});
+            Renderer::lightAir(light);
+            scene.draw(camera, viewport, {.seconds = seconds, .lighting = light});
             actors.draw(camera, sprites, frames.value(), seconds, {}, light);
             CHECK(actors.drawnVolumes() == sprites.size());
             const auto count =
@@ -253,6 +281,7 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
         saveSample(output / name, *image);
         const auto red = std::ranges::minmax_element(image->pixels(), {}, &core::Rgba8::r);
         CHECK(static_cast<int>(red.max->r) - red.min->r > 40);
+        return std::move(*image);
     };
 
     constexpr float west = std::numbers::pi_v<float>;
@@ -355,6 +384,111 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
     speaker.speaking = 1.f;
     speaker.speechSeconds = .14;
     sample("sculpt-speech.png", close, 8.5f, std::span(&speaker, 1));
+
+    // Open country: grass from the feet to the hills, a grove, flowers and
+    // the wind. It has actors of its own, so no blade grows in the street.
+    const auto land = test::meadowMesh();
+    auto meadow = test::visualMeadow(land);
+    if (!meadow)
+        FAIL(meadow.error().message << " " << meadow.error().context);
+    auto grown = SpriteBillboards::create(silhouette, &art);
+    REQUIRE(grown.ok());
+    test::growMeadow(*grown.value(), land);
+    struct Spot {
+        float ahead, left, size;
+    };
+    constexpr std::array<Spot, 12> grove{{
+        {820, 330, 3.1f},
+        {1130, -460, 2.7f},
+        {1480, 90, 3.4f},
+        {1720, 700, 2.8f},
+        {1930, -240, 3.f},
+        {2400, -1080, 3.3f},
+        {2750, 460, 2.9f},
+        {3300, 1500, 3.2f},
+        {3650, -700, 3.5f},
+        {4300, 260, 3.f},
+        {4700, -2100, 3.1f},
+        {5300, 1300, 3.3f},
+    }};
+    constexpr std::array<Spot, 7> beds{{
+        {150, 62, 1.1f},
+        {205, -48, .9f},
+        {290, 115, 1.2f},
+        {330, -150, 1.f},
+        {420, 20, 1.1f},
+        {510, 190, 1.2f},
+        {640, -230, 1.f},
+    }};
+    // Every view stands at the origin and turns from the bearing of the
+    // real sun. The plants keep their places on the picture.
+    struct Field {
+        const char* name;
+        float hour, turn, pitch, height;
+        bool resident = false;
+        float fieldOfView = render::Camera{}.fieldOfView;
+    };
+    const auto field = [&](const Field& view, Setting setting = {}) {
+        const auto sun = rules::sunDirection(skyRules, view.hour);
+        const float yaw = std::atan2(sun.y, sun.x) + view.turn;
+        const Vec2 ahead(std::cos(yaw), std::sin(yaw)), left(-ahead.y, ahead.x);
+        const auto place = [&](float forward, float aside) {
+            const auto at = ahead * forward + left * aside;
+            return Vec3(at, test::meadowHeight(at));
+        };
+        std::vector<SpritePlacement> sprites;
+        const auto plant = [&](const Spot& spot, std::size_t group, const char* kind) {
+            auto& sprite = sprites.emplace_back();
+            sprite.decoration = sprites.size();
+            sprite.firstFrame = group;
+            sprite.hint = kind;
+            sprite.position = place(spot.ahead, spot.left);
+            sprite.size = spot.size;
+        };
+        for (const auto& spot : grove)
+            plant(spot, 2, "Tree");
+        for (const auto& spot : beds)
+            plant(spot, 4, "Flowers");
+        if (view.resident) {
+            auto person = subject(1, 65539, yaw + west + .42f);
+            person.position = place(215, -6);
+            sprites.push_back(person);
+        }
+        setting.scene = meadow.value().get();
+        setting.actors = grown.value().get();
+        setting.low = land.boundsMin;
+        setting.high = land.boundsMax;
+        const render::Camera camera{.position = place(0, 0) + Vec3(0, 0, view.height),
+                                    .yaw = yaw,
+                                    .pitch = view.pitch,
+                                    .fieldOfView = view.fieldOfView};
+        return sample(view.name, camera, view.hour, sprites, setting);
+    };
+    field({.name = "meadow-near.png", .hour = 10.f, .turn = 1.9f, .pitch = -.34f, .height = 86});
+    field({.name = "meadow-mid.png", .hour = 10.f, .turn = 1.9f, .pitch = -.05f, .height = 160});
+    field({.name = "meadow-far.png", .hour = 11.f, .turn = -2.3f, .pitch = -.13f, .height = 620});
+    field({.name = "meadow-dawn.png", .hour = 6.1f, .turn = .42f, .pitch = .03f, .height = 120});
+    field({.name = "meadow-shafts.png", .hour = 6.5f, .turn = .06f, .pitch = .09f, .height = 150});
+    const auto gust = [&](const char* name, double seconds) {
+        return field({.name = name, .hour = 12.5f, .turn = 2.2f, .pitch = -.16f, .height = 92},
+                     {.seconds = seconds, .wind = {1.05f, .46f}});
+    };
+    const auto before = gust("meadow-wind-a.png", 37.0);
+    const auto after = gust("meadow-wind-b.png", 38.7);
+    std::size_t moved = 0;
+    for (std::size_t i = 0; i < before.pixels().size(); ++i)
+        moved += std::abs(before.pixels()[i].g - after.pixels()[i].g) > 6;
+    CHECK(moved > before.pixels().size() / 100);
+    field({.name = "meadow-dusk.png", .hour = 20.1f, .turn = 2.6f, .pitch = -.02f, .height = 150});
+    field({.name = "meadow-resident.png",
+           .hour = 9.5f,
+           .turn = 2.5f,
+           .pitch = -.16f,
+           .height = 118,
+           .resident = true,
+           .fieldOfView = .74f});
+    field({.name = "meadow-beams.png", .hour = 18.5f, .turn = .1f, .pitch = .17f, .height = 160},
+          {.cover = .52f});
     checkFilmFrame();
 }
 } // namespace

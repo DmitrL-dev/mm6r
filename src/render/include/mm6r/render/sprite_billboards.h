@@ -52,6 +52,15 @@ struct ActorFocus {
     float stance = 0;                    // free hands in an ordinary conversation, eased by the room
 };
 
+// The wind over what grows, for its shadows: the same seconds
+// (render::waterSeconds) and wind as in IndoorLighting. Off, plants cast
+// standing still and the grass casts nothing.
+struct ShadowWind {
+    bool on = false;
+    float seconds = 0;
+    Vec2 wind{0};
+};
+
 // Where a ray from `eye` along `direction` (unit) meets an upright billboard
 // whose bottom edge runs from `left` along `right` (unit, level) for `width`
 // and which is `height` tall: its distance along the ray and the point on it
@@ -135,10 +144,11 @@ public:
     // shows from the light's side, into each square of `cascades` near it
     // (after ShadowMap::begin), so that its shadow on the ground is its
     // outline. With our own light and shadows, `draw` gives each sprite the
-    // shadow of the middle of its picture.
+    // shadow of the middle of its picture. In the `wind` the shadows of the
+    // plants move with them, and the tufts near the eye cast their own.
     void drawShadows(const ShadowMap& shadows, const std::array<ShadowCascade, kShadowCascades>& cascades,
                      std::span<const assets::SpritePlacement> sprites, const data::SpriteFrameTable& frames,
-                     double seconds, Vec3 towardsLight);
+                     double seconds, Vec3 towardsLight, const ShadowWind& wind = {});
 
     // Their shadows round our fires (after FireShadows::begin): each sprite
     // within a fire's reach, but marks and luminous frames, upright and

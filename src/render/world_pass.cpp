@@ -2,8 +2,13 @@
 
 #include "mm6r/assets/detail_map.h"
 #include "mm6r/core/log.h"
+#include "mm6r/render/indoor_scene.h"
 #include "mm6r/shaders/finish.h"
 
+#include <glm/common.hpp>
+#include <glm/geometric.hpp>
+
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -56,6 +61,22 @@ WorldPass::WorldPass() {
     m_depth = bgfx::createUniform("s_worldDepth", bgfx::UniformType::Sampler);
     m_glow = bgfx::createUniform("s_highlights", bgfx::UniformType::Sampler);
     m_view = bgfx::createUniform("u_lens", bgfx::UniformType::Vec4);
+    m_airTint = bgfx::createUniform("u_airTint", bgfx::UniformType::Vec4);
+    if (auto shafts = loadProgram(shaders::kShader_vs_finish, shaders::kShader_fs_shafts)) {
+        m_shafts = shafts.value();
+        m_shaftView = bgfx::createUniform("u_shaftView", bgfx::UniformType::Vec4, 4);
+        m_shaftLight = bgfx::createUniform("u_shaftLight", bgfx::UniformType::Vec4);
+        m_shaftSquares =
+            bgfx::createUniform("u_shaftSquares", bgfx::UniformType::Mat4, static_cast<u16>(kShaftSquares));
+        m_cloudPlane = bgfx::createUniform("u_skyPlane", bgfx::UniformType::Vec4);
+        m_clouds = bgfx::createUniform("u_clouds", bgfx::UniformType::Vec4);
+        m_shadows = {bgfx::createUniform("s_shadow0", bgfx::UniformType::Sampler),
+                     bgfx::createUniform("s_shadow1", bgfx::UniformType::Sampler),
+                     bgfx::createUniform("s_shadow2", bgfx::UniformType::Sampler)};
+    } else {
+        core::logger("render")->warn("Drawing without light shafts: {} ({})", shafts.error().message,
+                                     shafts.error().context);
+    }
     const auto detail = assets::detailMap();
     m_detail = Texture(std::span(&detail, 1), Texture::Filter::Linear, Texture::Wrap::Repeat);
 }
@@ -68,6 +89,16 @@ WorldPass::~WorldPass() {
     drop(m_depth);
     drop(m_glow);
     drop(m_view);
+    drop(m_airTint);
+    drop(m_shafts);
+    drop(m_shaftView);
+    drop(m_shaftLight);
+    drop(m_shaftSquares);
+    drop(m_cloudPlane);
+    drop(m_clouds);
+    for (auto& shadow : m_shadows) {
+        drop(shadow);
+    }
 }
 
 void WorldPass::release() {
@@ -115,31 +146,100 @@ bool WorldPass::begin(IVec2 size, bgfx::FrameBufferHandle destination, const Cam
         }
         return false;
     }
-    // One triangle covers the target. Both passes are texture to texture.
+    // One triangle covers the target. Every pass is texture to texture.
     const float v = sceneFromBottom() ? 0.0f : 1.0f;
     const std::array<float, 12> corners{-1, -1, 0, v, 3, -1, 2, v, -1, 3, 0, 2 - 3 * v};
-    bgfx::TransientVertexBuffer triangle{};
-    bgfx::allocTransientVertexBuffer(&triangle, 3, m_layout);
-    std::memcpy(triangle.data, corners.data(), sizeof(corners));
-    const auto pass = [&](bgfx::ViewId id, const char* name, IVec2 target, bgfx::FrameBufferHandle frame) {
+    Frame frame{.size = size, .destination = destination, .camera = camera, .outdoors = outdoors};
+    bgfx::allocTransientVertexBuffer(&frame.triangle, 3, m_layout);
+    std::memcpy(frame.triangle.data, corners.data(), sizeof(corners));
+    m_frame = frame;
+    m_air.reset();
+    bgfx::setViewFrameBuffer(kWorldView, m_world);
+    return true;
+}
+
+void WorldPass::light(const IndoorLighting& lighting) {
+    const auto& sun = lighting.daylight;
+    const auto& shadows = lighting.shadows;
+    if (!m_frame || !m_frame->outdoors || !bgfx::isValid(m_shafts) || !sun.on || !shadows.on) {
+        return;
+    }
+    const auto& camera = m_frame->camera;
+    const float high = std::tan(0.5f * camera.fieldOfView);
+    const float wide = high * static_cast<float>(m_frame->size.x) / static_cast<float>(m_frame->size.y);
+    const Vec3 forward = camera.forward(), right = camera.right();
+    // The rows of the depth picture run from the top but in OpenGL.
+    const Vec3 up = glm::cross(right, forward) * (sceneFromBottom() ? high : -high);
+    // Low sun lies along the morning and evening damp. Rain leaves more.
+    const float low = 1.0f - glm::smoothstep(0.10f, 0.50f, sun.direction.z);
+    const float mist = std::clamp(lighting.mist.a, 0.0f, 1.0f);
+    const float density = 0.00010f * (1.0f + 0.65f * low + 1.4f * mist + 0.6f * lighting.clouds.z);
+    const bool clouded = lighting.cloudPlane.x > 0.0f;
+
+    Air air;
+    air.view = {Vec4(lighting.eye, density), Vec4(forward, clouded ? 1.0f : 0.0f), Vec4(right * wide, 0.0f),
+                Vec4(up, 0.0f)};
+    air.light = Vec4(sun.direction, shadows.fade);
+    air.tint = Vec4(sun.direct * (0.30f + 0.14f * low), 1.0f);
+    air.cloudPlane = lighting.cloudPlane;
+    air.clouds = lighting.clouds;
+    for (std::size_t i = 0; i < kShaftSquares; ++i) {
+        air.squares[i] = shadows.lookup[i];
+        air.depths[i] = shadows.textures[i];
+    }
+    m_air = air;
+}
+
+// Into the alpha of the highlights, a quarter of the size each way. Nothing
+// blends there, and the two draws write different channels.
+void WorldPass::submitShafts(const Air& air, const std::array<float, 4>& lens) const {
+    bgfx::setVertexBuffer(0, &m_frame->triangle);
+    bgfx::setState(BGFX_STATE_WRITE_A);
+    bgfx::setUniform(m_view, lens.data());
+    bgfx::setUniform(m_shaftView, air.view.data(), static_cast<u16>(air.view.size()));
+    bgfx::setUniform(m_shaftLight, &air.light.x);
+    bgfx::setUniform(m_shaftSquares, air.squares.data(), static_cast<u16>(kShaftSquares));
+    bgfx::setUniform(m_cloudPlane, &air.cloudPlane.x);
+    bgfx::setUniform(m_clouds, &air.clouds.x);
+    bgfx::setTexture(1, m_depth, bgfx::getTexture(m_world, 1));
+    for (std::size_t i = 0; i < kShaftSquares; ++i) {
+        bgfx::setTexture(static_cast<u8>(2 + i), m_shadows[i], bgfx::TextureHandle{air.depths[i]});
+    }
+    render::submit(kBloomView, m_shafts);
+}
+
+void WorldPass::finish() {
+    if (!m_frame) {
+        return;
+    }
+    const auto pass = [&](bgfx::ViewId id, const char* name, IVec2 target, bgfx::FrameBufferHandle frame,
+                          u64 state) {
         bgfx::setViewName(id, name);
         bgfx::setViewFrameBuffer(id, frame);
         bgfx::setViewRect(id, 0, 0, static_cast<u16>(target.x), static_cast<u16>(target.y));
-        bgfx::setVertexBuffer(0, &triangle);
-        bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
+        bgfx::setVertexBuffer(0, &m_frame->triangle);
+        bgfx::setState(state);
         bgfx::setTexture(0, m_colour, bgfx::getTexture(m_world));
     };
-    bgfx::setViewFrameBuffer(kWorldView, m_world);
-    pass(kBloomView, "highlights", quarter(size), m_highlights);
-    render::submit(kBloomView, m_bloom);
-    pass(kFinishView, "world finish", size, destination);
+    const auto& camera = m_frame->camera;
     const std::array<float, 4> lens{camera.nearPlane, camera.farPlane,
-                                    0.5f * static_cast<float>(size.y) / std::tan(0.5f * camera.fieldOfView),
-                                    outdoors ? 1.0f : 0.0f};
+                                    0.5f * static_cast<float>(m_frame->size.y) /
+                                        std::tan(0.5f * camera.fieldOfView),
+                                    m_frame->outdoors ? 1.0f : 0.0f};
+    constexpr u64 kAll = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A;
+    pass(kBloomView, "highlights", quarter(m_frame->size), m_highlights, m_air ? BGFX_STATE_WRITE_RGB : kAll);
+    render::submit(kBloomView, m_bloom);
+    if (m_air) {
+        submitShafts(*m_air, lens);
+    }
+    pass(kFinishView, "world finish", m_frame->size, m_frame->destination, kAll);
+    const Vec4 tint = m_air ? m_air->tint : Vec4(0);
     bgfx::setUniform(m_view, lens.data());
+    bgfx::setUniform(m_airTint, &tint.x);
     bgfx::setTexture(1, m_depth, bgfx::getTexture(m_world, 1));
     bgfx::setTexture(2, m_glow, bgfx::getTexture(m_highlights));
     render::submit(kFinishView, m_finish);
-    return true;
+    m_frame.reset();
+    m_air.reset();
 }
 } // namespace mm6r::render

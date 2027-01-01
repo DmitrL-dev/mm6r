@@ -9,37 +9,30 @@ $output v_texcoord0, v_world, v_shade, v_face, v_range
 
 #include <bgfx_shader.sh>
 #include "clue.sh"
+#include "foliage.sh"
 
 uniform vec4 u_uvOffset; // xy: added to the texture coordinates (flowing water), z: depth push (terrain)
 uniform vec4 u_water; // y: seconds, zw: the wind
 
 void main()
 {
-	// w = -2: a ground patch in world coordinates. Lower its edge out of
-	// sight before replacing the outer ring three terrain cells away.
 	vec3 position = a_position;
 	vec4 face = a_texcoord2;
 	if (u_uvOffset.w > 6.5 && u_uvOffset.w < 7.5)
 	{
 		position = clueVertex(position, a_texcoord3, u_water.y, face);
 	}
+	// w = -2 and below: a ground patch in world coordinates.
 	if (u_uvOffset.w < -1.5)
 	{
-		if (a_texcoord0.x < 0.5)
-		{
-			// Wind bends the tips and leaves the roots in the terrain.
-			float height = 1.5 - 2.0 * a_texcoord0.y;
-			vec2 wind = u_water.zw;
-			float t = u_water.y * 1.5707963;
-			float gust = sin(dot(position.xy, vec2(0.012, 0.019)) + t) + 0.43 * sin(t * 2.0 - position.x * 0.033);
-			position.xy += height * height * (wind * 4.5 + (vec2(0.91, 0.56) + wind) * gust * 2.35);
-		}
-		float clump = sin(position.x * 0.013) * sin(position.y * 0.023);
-		// Delay short grass without steepening the fastest descent or shifting stones.
-		float start = a_texcoord0.x < 0.5 ? 850.0 + clump * 100.0 : 630.0 + clump * 320.0;
-		position.z -= 40.0 * smoothstep(start, 1490.0, length(position.xy - u_uvOffset.xy));
+		position = coverVertex(position, a_texcoord0, u_uvOffset, u_water);
 	}
 	vec4 view = mul(u_modelView, vec4(position, 1.0));
+	// w = -1.25: a tree or flowers, swaying about a root that stays put.
+	if (u_uvOffset.w < -1.2 && u_uvOffset.w > -1.4)
+	{
+		view = plantView(view, vec3(a_texcoord1, a_texcoord3.z, a_texcoord2.w), u_water);
+	}
 	// Terrain is pushed away from the eye by a fraction of its distance, so
 	// that faces lying on it win the depth test, as when drawn after it.
 	gl_Position = mul(u_proj, vec4(view.xyz * (1.0 + u_uvOffset.z), 1.0));

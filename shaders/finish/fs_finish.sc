@@ -6,6 +6,7 @@ SAMPLER2D(s_worldColour, 0);
 SAMPLER2D(s_worldDepth, 1);
 SAMPLER2D(s_highlights, 2);
 uniform vec4 u_lens; // near, far, focal length in pixels, outdoors
+uniform vec4 u_airTint; // rgb: the light in the air where it is thickest, w: 1 with any (fs_shafts.sc)
 
 vec3 sourceAt(vec2 uv)
 {
@@ -168,6 +169,32 @@ vec3 glow(vec2 p)
 	return c * 0.0625;
 }
 
+// The light in the air from the alpha of the small picture. Nine texels
+// take out the pattern of its march. Leave out those of another distance:
+// a trunk before a bright field must not get a halo.
+float airLight(vec2 p, float z)
+{
+	vec2 size = vec2(textureSize(s_highlights, 0));
+	vec2 at = p * size;
+	vec2 middle = floor(at) + 0.5;
+	float sum = 0.0;
+	float total = 0.0;
+	for (int j = -1; j <= 1; ++j)
+	{
+		for (int i = -1; i <= 1; ++i)
+		{
+			vec2 texel = middle + vec2(float(i), float(j));
+			vec2 uv = texel / size;
+			vec2 tent = max(1.5 - abs(texel - at), vec2_splat(0.0));
+			float other = depthAt(uv);
+			float weight = tent.x * tent.y / (1.0 + 30.0 * abs(other - z) / max(min(other, z), 1.0)) + 0.00001;
+			sum += weight * texture2DLod(s_highlights, uv, 0.0).a;
+			total += weight;
+		}
+	}
+	return sum / total;
+}
+
 void main()
 {
 	vec2 p = v_texcoord0;
@@ -180,6 +207,12 @@ void main()
 	// and masonry. Only opaque rock in the main world marks alpha above 1.
 	float bank = clamp(centre.a - 1.0, 0.0, 1.0);
 	c *= 1.0 - occlusion(p, d, z) * (1.0 - 0.84 * bank);
+	if (u_airTint.w > 0.5)
+	{
+		// Most of it where the picture is dark. Around the sun the sky
+		// already holds the same glow.
+		c += u_airTint.rgb * (airLight(p, z) * (1.0 - 0.7 * clamp(luma(c), 0.0, 1.0)));
+	}
 	c += glow(p) * mix(0.38, 0.22, u_lens.w);
 	// The existing palette and sky are display-referred. Preserve midtones
 	// and gently roll off the extra range of sunlit surfaces and fire.

@@ -33,8 +33,16 @@ public:
     void add(const MeshBatch& batch, const core::Image& tile, const MeadowCells* meadow = nullptr);
     [[nodiscard]] bool empty() const { return m_cells.empty(); }
     [[nodiscard]] static IVec2 cell(Vec3 eye);
+    // The side in cells of a square of the distant ring, and the one at the eye.
+    static constexpr int kBlock = 4;
+    [[nodiscard]] static IVec2 block(Vec3 eye);
     // Exactly one terrain cell, stable while neighbouring cells stream in.
     [[nodiscard]] ModelPart patch(IVec2 tile) const;
+    // The low turf of one cell, between and under the tufts of patch().
+    [[nodiscard]] ModelPart turf(IVec2 tile) const;
+    // Coarse clumps over a whole block, for where the tufts have ended.
+    // Its picture holds the colours of its cells side by side.
+    [[nodiscard]] ModelPart distant(IVec2 block) const;
 
 private:
     struct Cell {
@@ -43,6 +51,8 @@ private:
         bool meadow;
     };
     static constexpr u32 kSide = 16;
+    // How far inside the grass a point of a cell lies: 0 at its edge, 1 within.
+    [[nodiscard]] float margin(IVec2 tile, std::size_t sample, float u, float v) const;
     std::vector<std::array<core::Rgba8, kSide * kSide>> m_samples;
     std::map<std::pair<int, int>, Cell> m_cells;
 };

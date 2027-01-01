@@ -35,6 +35,7 @@ $input v_texcoord0, v_world, v_shade, v_face, v_range
 #include "clue.sh"
 #include "room_window.sh"
 #include "ground.sh"
+#include "wind.sh"
 
 // A lookup with the screen's slopes given. For OpenGL (GLSL 1.20) shaderc
 // names it textureGradARB, which no driver knows, and the shader does not
@@ -448,10 +449,15 @@ vec4 fireLight(vec3 world, vec3 face, vec3 normal, float reach, Brdf material)
 // How much of the rest of the light stays deep in a fire's shadow.
 #define FIRE_SHADOW_KEEPS 0.3
 
-bool withinSquare(vec4 at)
+// How much of a point's shadow its square gives: all of it inside, none past
+// its edge. In Modern the last tenth of the square's reach hands over to the
+// next, coarser one (kShadowBlend), so no line crosses the grass where the
+// shadows change their sharpness.
+float squareShare(vec4 at)
 {
-	const float edge = 0.01;
-	return at.x > edge && at.x < 1.0 - edge && at.y > edge && at.y < 1.0 - edge && at.z < 1.0;
+	vec2 inset = min(at.xy, 1.0 - at.xy);
+	float band = u_direct.w > 0.5 ? 0.05 : 0.0101;
+	return at.z < 1.0 ? smoothstep(0.01, band, min(inset.x, inset.y)) : 0.0;
 }
 
 #define SHADOW_TAPS(s, at, d) mix(0.25 * ( \
@@ -479,27 +485,48 @@ float sunlit(vec3 world, vec3 normal)
 	vec3 n = dot(normal, normal) > 0.0001 ? normalize(normal) : vec3_splat(0.0);
 	vec3 towards = u_daylight.xyz;
 	float d = u_shadow.y;
-	vec4 at = mul(frameShadowMtx(0), vec4(world + (n * 1.5 + towards * 1.5) * u_shadowTexel.x, 1.0));
-	if (withinSquare(at))
+	vec3 lift = (n + towards) * 1.5;
+	float lit = 0.0;
+	float left = 1.0; // the share of the answer still to be found
+	vec4 at = mul(frameShadowMtx(0), vec4(world + lift * u_shadowTexel.x, 1.0));
+	float share = squareShare(at);
+	if (share > 0.0)
 	{
-		return SHADOW_TAPS(s_shadow0, at, d);
+		lit = share * SHADOW_TAPS(s_shadow0, at, d);
+		left = 1.0 - share;
 	}
-	at = mul(frameShadowMtx(1), vec4(world + (n * 1.5 + towards * 1.5) * u_shadowTexel.y, 1.0));
-	if (withinSquare(at))
+	if (left > 0.0)
 	{
-		return SHADOW_TAPS(s_shadow1, at, d);
+		at = mul(frameShadowMtx(1), vec4(world + lift * u_shadowTexel.y, 1.0));
+		share = squareShare(at);
+		if (share > 0.0)
+		{
+			lit += left * share * SHADOW_TAPS(s_shadow1, at, d);
+			left *= 1.0 - share;
+		}
 	}
-	at = mul(frameShadowMtx(2), vec4(world + (n * 1.5 + towards * 1.5) * u_shadowTexel.z, 1.0));
-	if (withinSquare(at))
+	if (left > 0.0)
 	{
-		return SHADOW_TAPS(s_shadow2, at, d);
+		at = mul(frameShadowMtx(2), vec4(world + lift * u_shadowTexel.z, 1.0));
+		share = squareShare(at);
+		if (share > 0.0)
+		{
+			lit += left * share * SHADOW_TAPS(s_shadow2, at, d);
+			left *= 1.0 - share;
+		}
 	}
-	at = mul(frameShadowMtx(3), vec4(world + (n * 1.5 + towards * 1.5) * u_shadowTexel.w, 1.0));
-	if (withinSquare(at))
+	if (left > 0.0)
 	{
-		return SHADOW_TAPS(s_shadow3, at, d);
+		at = mul(frameShadowMtx(3), vec4(world + lift * u_shadowTexel.w, 1.0));
+		share = squareShare(at);
+		if (share > 0.0)
+		{
+			lit += left * share * SHADOW_TAPS(s_shadow3, at, d);
+			left *= 1.0 - share;
+		}
 	}
-	return 1.0;
+	// Past the last square nothing is known to stand in the light.
+	return lit + left;
 }
 
 // Where over s_shore the point `at` of the terrain lies.
@@ -745,9 +772,17 @@ void main()
 	bool surface = physical && u_uvOffset.w > -0.5;
 #if MM6R_WAVES || MM6R_FOUNTAIN
 	bool skinnedMesh = false;
+	bool blades = false;
+	bool canopy = false;
 #else
 	bool skinnedMesh = u_uvOffset.w < -0.5 && u_uvOffset.w > -0.875;
+	// Grass of any ring (foliage.sh), not the stones of a ground patch.
+	bool blades = physical && u_uvOffset.w < -1.5 && (v_texcoord0.x < 0.5 || u_uvOffset.w < -2.4);
+	bool canopy = physical && u_uvOffset.w < -1.2 && u_uvOffset.w > -1.4;
 #endif
+	// The share of the open sky a blade or a leaf sees past its neighbours:
+	// little at the root and inside the crown, all of it at the tips.
+	float openness = canopy ? clamp(v_range.w, 0.0, 1.0) : 1.0;
 	vec3 normal = dot(v_face.xyz, v_face.xyz) > 0.0001 ? normalize(v_face.xyz) : vec3(0.0, 0.0, 1.0);
 	vec3 detailNormal = normal;
 	float roughness = skinnedMesh ? v_range.z : 0.76;
@@ -878,6 +913,12 @@ void main()
 				height += amount * (stone.x * 2.6 + stone.y * 1.8 + stone.z * stone.x);
 			}
 			color.rgb *= 1.0 + fine.b * (0.29 - 0.17 * polish) + coarse.b * 0.17 + coarse.a * 0.095;
+			// Past the last blades the same gusts still cross the meadow: a
+			// bent sward shows its paler backs (see the blades below).
+			if (grass > 0.001)
+			{
+				color.rgb *= 1.0 + grass * 0.17 * (windGust(v_world.xy, u_water.y) - 0.5) * min(length(u_water.zw), 1.0);
+			}
 			grainSlope *= 1.0 - 0.42 * polish;
 			roughness = (mapped ? roughness : 0.88) - 0.16 * path - 0.29 * wet;
 			// Rain collects between stones and in shallow ruts. Filled
@@ -971,6 +1012,24 @@ void main()
 			bumped = mix(bumped, normal, 0.85 * grass * grazing * unresolved);
 		}
 		detailNormal = normalize(bumped);
+	}
+	if (blades)
+	{
+		// The broad swaths of the meadow tint its blades as they do the
+		// soil, so no ring of grass stands out round the eye.
+		float tip = clamp(1.5 - 2.0 * v_texcoord0.y, 0.0, 1.0);
+		vec4 coarse = gradLookup(s_detail, v_world.xy / 1750.0, sideX / 1750.0, sideY / 1750.0) * 2.0 - 1.0;
+		vec4 fine = gradLookup(s_detail, v_world.xy / 270.0, sideX / 270.0, sideY / 270.0) * 2.0 - 1.0;
+		float dry = smoothstep(-0.64, 0.57, coarse.a + fine.a * 0.42);
+		color.rgb *= mix(vec3(0.72, 0.86, 0.84), vec3(1.15, 1.08, 0.87), dry);
+		color.rgb *= 1.0 + fine.b * 0.12 + coarse.b * 0.17 + coarse.a * 0.095;
+		color.rgb *= 1.0 + 0.17 * tip * (windGust(v_world.xy, u_water.y) - 0.5) * min(length(u_water.zw), 1.0);
+		// Little light finds its way down between the stems. From afar a
+		// clump is seen from above, its dark foot hidden by the next one.
+		float away = distance(v_world, u_eye.xyz);
+		float foot = mix(0.34, 0.72, smoothstep(500.0, 2400.0, away));
+		openness = mix(foot, 1.0, smoothstep(0.0, 0.85, tip));
+		roughness = 0.60 - 0.18 * u_clouds.z;
 	}
 	if (surface && u_uvOffset.w > 6.5 && u_uvOffset.w < 7.5)
 	{
@@ -1140,13 +1199,20 @@ void main()
 		if (daylit)
 		{
 			facing = dot(v_face.xyz, v_face.xyz) > 0.0001 ? max(dot(detailNormal, u_daylight.xyz), 0.0) : 0.6;
-			if (facing > 0.0 || (physical && (leaves || skinnedMesh)))
+			if (facing > 0.0 || (physical && (leaves || skinnedMesh || blades)))
 			{
 				visible = sunlit(v_world, v_face.xyz);
 				if (u_shadow.z > 0.5)
 				{
 					visible *= cloudLight(v_world);
 				}
+			}
+			if (grass > 0.001 && u_shadow.x > 0.5)
+			{
+				// The tufts near the eye shade the soil between them. Past
+				// the last of them keep the average of that shade.
+				float past = smoothstep(850.0, 1490.0, distance(v_world, u_eye.xyz));
+				visible *= 1.0 - 0.13 * grass * past * (1.0 - u_shadow.w);
 			}
 		}
 		vec4 fire = fireLight(v_world, v_face.xyz, physical ? detailNormal : v_face.xyz, 0.0, material);
@@ -1192,7 +1258,7 @@ void main()
 					diffuseSky = outdoorFill(normal, u_ambient.rgb, diffuseSky);
 					reflectedSun = groundSunlight(detailNormal.z);
 				}
-				vec3 outdoor = indirect * linearLight(diffuseSky) + material.diffuse * reflectedSun;
+				vec3 outdoor = (indirect * linearLight(diffuseSky) + material.diffuse * reflectedSun) * openness;
 				vec3 sunResponse = directResponse(material, detailNormal, u_daylight.xyz, facing, strand);
 				if (complexion)
 				{
@@ -1203,7 +1269,8 @@ void main()
 					vec3 film = directResponse(oil, detailNormal, u_daylight.xyz, facing, strand);
 					sunResponse = mix(sunResponse, film, 0.28);
 				}
-				outdoor += sunlight * sunResponse;
+				// The depth map is too coarse for the lowest inch of a tuft.
+				outdoor += sunlight * sunResponse * (blades ? 0.25 + 0.75 * openness : 1.0);
 				// Red light travels farther beneath skin. Broaden its diffuse
 				// lobe most at the terminator, normalising the integral of
 				// each wrapped cosine so the lit cheek doesn't bleach out.
@@ -1223,14 +1290,25 @@ void main()
 				// Sun through the thin leaf sprays in the second atlas tile.
 				if (leaves)
 				{
+					// A leaf scatters most of it onward: dim from the side,
+					// glowing between the eye and the sun.
 					float through = max(dot(-material.viewDir, u_daylight.xyz), 0.0);
+					through *= through;
 					vec3 leafTint = vec3(1.0, 0.92, 0.44);
-					outdoor += material.diffuse * leafTint * sunlight * (0.08 + 0.26 * through * through);
+					outdoor += material.diffuse * leafTint * sunlight * (0.06 + 0.62 * through * through);
 					// Diffuse sky also filters through the underside in shade.
 					// Gamma 2 gives the half-depth tint directly. Add only its
 					// excess over the diffuse term, bounded by peak transmission.
 					float back = max(-viewCosine, 0.0);
-					outdoor += (color.rgb - material.diffuse) * leafTint * linearLight(diffuseSky) * (0.34 * back);
+					outdoor += (color.rgb - material.diffuse) * leafTint * linearLight(diffuseSky) * (0.34 * back * openness);
+				}
+				else if (blades)
+				{
+					// A low sun barely touches an upright blade's face, yet
+					// shines through it: the meadow lights up towards the sun.
+					float through = max(dot(-material.viewDir, u_daylight.xyz), 0.0);
+					through *= through;
+					outdoor += material.diffuse * vec3(1.0, 0.93, 0.46) * sunlight * (openness * (0.12 + 0.74 * through));
 				}
 				radiance = max(radiance, outdoor);
 			}

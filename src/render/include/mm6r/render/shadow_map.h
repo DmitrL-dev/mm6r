@@ -48,6 +48,10 @@ public:
     // Rigid geometry with every mip opaque. Keep the texture for the
     // regular shader if the depth-only variant could not be loaded.
     void submitOpaque(std::size_t cascade, u16 texture) const;
+    // What grows, bent by the wind as the world shader bends it (foliage.sh):
+    // `place` and `air` are its u_uvOffset and u_water. Only where bendsCover().
+    void submitCover(std::size_t cascade, u16 texture, Vec4 place, Vec4 air) const;
+    [[nodiscard]] bool bendsCover() const;
     // The squares of the last begin, for the world shader.
     [[nodiscard]] ShadowLook look() const;
     // Whether the depth runs -1..1 (OpenGL), for shadowCascades.

@@ -1388,11 +1388,15 @@ void MapView::draw(const Camera& current, IVec2 viewport, double seconds, float 
         m_shadows->begin(cascades);
         m_scene->drawShadows(*m_shadows, cascades, seconds, modern);
         if (options.sprites && m_billboards) {
+            const ShadowWind wind{.on = modern, .seconds = light.waterSeconds, .wind = options.sky.wind};
             m_billboards->drawShadows(*m_shadows, cascades, m_drawList, m_catalog->frames(), seconds,
-                                      sun.direction);
+                                      sun.direction, wind);
         }
         light.shadows = m_shadows->look();
         light.shadows.fade = 1.0f - strength;
+    }
+    if (modern && outdoor()) {
+        Renderer::lightAir(light);
     }
     // The world mirrored under the water, at half the size, for the water
     // to mirror; drawn first, so that what the pointer is on stays the
