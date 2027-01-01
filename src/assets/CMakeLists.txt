@@ -29,6 +29,7 @@ mm6r_add_module(assets
         cgltf.cpp
         detail_map.cpp
         font_atlas.cpp
+        head_sculpt.cpp
         indoor_lighting.cpp
         indoor_mesh.cpp
         indoor_sprites.cpp
@@ -69,5 +70,5 @@ target_link_libraries(mm6r_assets PRIVATE stb::stb)
 # cgltf reads the models of the art pack (model.cpp).
 target_link_libraries(mm6r_assets PRIVATE cgltf::cgltf)
 
-# nlohmann/json reads the art pack's manifest (art_pack.cpp).
+# nlohmann/json reads the art pack manifest and the resident head mesh.
 target_link_libraries(mm6r_assets PRIVATE nlohmann_json::nlohmann_json)

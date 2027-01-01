@@ -6,6 +6,7 @@
 #include <glm/mat4x4.hpp>
 
 #include <array>
+#include <iosfwd>
 #include <map>
 #include <vector>
 
@@ -146,6 +147,16 @@ struct Actor {
     // Full mesh only. Left, then right. Vertex order matches curlFingers.
     std::array<FingerSpan, 2> fingers{};
 };
+// The neutral head in the same local axes as the facial rig, in
+// thousandths of standing height. The open boundary is inside the neck.
+struct HeadSculpt {
+    std::vector<Vec3> points;
+    std::vector<std::array<u16, 4>> quads;
+
+    // A missing or malformed sculpt leaves the generated head in use.
+    [[nodiscard]] static HeadSculpt read(std::istream& input);
+};
+
 struct ResidentArt {
     core::Image faces;                  // 4 x 2 tiles
     core::Image extraFaces;             // 4 x 2 tiles with their own landmarks
@@ -153,6 +164,7 @@ struct ResidentArt {
     std::map<std::size_t, Body> groups; // standing frame -> outfit
     std::map<std::size_t, u32> variants;
     std::map<std::size_t, Costume> costumes;
+    HeadSculpt head{};
     [[nodiscard]] Costume costume(std::size_t first) const {
         const auto entry = costumes.find(first);
         return entry == costumes.end() ? Costume{} : entry->second;

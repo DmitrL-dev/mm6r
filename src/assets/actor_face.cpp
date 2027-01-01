@@ -8,6 +8,8 @@
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <utility>
+#include <vector>
 
 #include "actor_lids.h"
 #include "actor_neck.h"
@@ -1290,11 +1292,28 @@ void hairstyle(Actor& actor, const Face& face, u32 variant) {
                       ActorMaterial::Hair};
     });
 }
+
+#include "actor_head.inc"
 } // namespace
 
 void buildFace(Actor& actor, bool skirt, u32 variant, Vec3 skin, Vec3 hair, const ResidentArt* art,
                u32 tile) {
     const Face face(skirt, variant, skin, hair);
+    if (art && usable(art->head)) {
+        const auto& portraits = tile < 8 ? art->faces : art->extraFaces;
+        // The bilinear portrait sampler leaves a texel on each side of
+        // a tile. An undersized sheet cannot provide those margins.
+        const bool hasTiles = portraits.width() >= 12 && portraits.height() >= 6;
+        AnatomicalHead head{actor,
+                            art->head,
+                            face,
+                            hasTiles ? &portraits : nullptr,
+                            tile,
+                            variant,
+                            hasHeadwear(actor.rig.costume.style)};
+        head.build();
+        return;
+    }
     paintAtlas(actor.surface.picture, face, art, tile);
     portrait(actor, face);
     for (float side : {-1.0f, 1.0f}) {

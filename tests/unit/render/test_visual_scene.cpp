@@ -8,6 +8,7 @@
 #include "mm6r/render/sprite_billboards.h"
 #include "mm6r/rules/sky.h"
 
+#include <bgfx/bgfx.h>
 #include <doctest/doctest.h>
 
 #include <algorithm>
@@ -15,14 +16,17 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <numbers>
 #include <span>
+#include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
+#include "../../../src/render/views.h"
 #include "support/data_path.h"
 #include "support/object_tables.h"
-#include "support/temp_dir.h"
 #include "visual_street.h"
 
 namespace {
@@ -73,9 +77,9 @@ void saveSample(const std::filesystem::path& path, const core::Image& image) {
     REQUIRE(out.good());
 }
 
-// The canvas is composited after captureScene(). Read the actual window
-// to exercise both texture uploads, the resampling kernel and alpha blend.
-void checkFilmFrame(Renderer& renderer, IVec2 viewport) {
+// captureScene() precedes the UI. Read back the actual canvas target in
+// the next view, independently of how a hidden window is presented.
+void checkFilmFrame() {
     using render::Canvas;
     using render::Texture;
     auto layer = Canvas::create();
@@ -98,26 +102,42 @@ void checkFilmFrame(Renderer& renderer, IVec2 viewport) {
     REQUIRE(front.update(image));
     CHECK(front.handle() == handle);
     CHECK_FALSE(front.update(core::Image(160, 119)));
-    const test::TempDir temp;
-    const auto path = temp.path() / "film.png";
-    renderer.beginFrame(0x000000ff);
-    layer.value()->begin(viewport);
+    constexpr u16 width = 960, height = 540;
+    constexpr auto format = bgfx::TextureFormat::BGRA8;
+    auto target = bgfx::createTexture2D(width, height, false, 1, format, BGFX_TEXTURE_RT);
+    REQUIRE(bgfx::isValid(target));
+    auto back = bgfx::createTexture2D(width, height, false, 1, format,
+                                      BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_READ_BACK);
+    REQUIRE(bgfx::isValid(back));
+    auto frame = bgfx::createFrameBuffer(1, &target, false);
+    REQUIRE(bgfx::isValid(frame));
+    bgfx::setViewFrameBuffer(render::kCanvasView, frame);
+    bgfx::setViewClear(render::kCanvasView, BGFX_CLEAR_COLOR, 0x000000ff);
+    layer.value()->begin({width, height});
+    layer.value()->fill({32, 30}, {64, 480}, 0x606060ff);
     layer.value()->film(front, {.position = {160, 30}, .size = {640, 480}});
     layer.value()->film(next, {.position = {160, 30}, .size = {640, 120}}, 0xffffff80);
-    Renderer::captureFrame(path);
-    Renderer::endFrame();
-    for (int i = 0; i < 12 && !Renderer::frameCaptured(); ++i)
-        renderer.clearFrame(0x000000ff);
-    REQUIRE(Renderer::frameCaptured());
-    auto window = assets::readPngFile(path);
-    REQUIRE(window.has_value());
-    REQUIRE(window->width() == 960);
-    REQUIRE(window->height() == 540);
+    bgfx::blit(render::kCanvasView + 1, back, 0, 0, target);
+    std::vector<u8> pixels(std::size_t{width} * height * 4);
+    const auto ready = bgfx::readTexture(back, pixels.data());
+    auto rendered = bgfx::frame();
+    for (int i = 0; i < 12 && rendered < ready; ++i)
+        rendered = bgfx::frame();
+    bgfx::setViewFrameBuffer(render::kCanvasView, BGFX_INVALID_HANDLE);
+    bgfx::setViewClear(render::kCanvasView, BGFX_CLEAR_NONE);
+    bgfx::destroy(frame);
+    bgfx::destroy(back);
+    bgfx::destroy(target);
+    REQUIRE(rendered >= ready);
     const auto expect = [&](u32 x, u32 y, int shade) {
+        const int value = pixels.at((y * width + x) * 4 + 2);
         CAPTURE(x);
         CAPTURE(y);
-        CHECK(std::abs(static_cast<int>(window->at(x, y).r) - shade) <= 2);
+        CAPTURE(value);
+        CAPTURE(shade);
+        CHECK(std::abs(value - shade) <= 2);
     };
+    expect(64, 270, 96); // plain canvas control
     expect(159, 270, 0);
     expect(160, 270, 40);
     expect(799, 270, 200);
@@ -178,7 +198,7 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
 
     // Draw once per view. Advance empty frames while waiting for the
     // asynchronous readback, so neither the clock nor the camera can drift.
-    const auto sample = [&](const char* name, const render::Camera& camera, float hour,
+    const auto sample = [&](const std::string& name, const render::Camera& camera, float hour,
                             std::span<const SpritePlacement> sprites) {
         CAPTURE(name);
         constexpr double seconds = 37.0;
@@ -237,14 +257,38 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
 
     constexpr float west = std::numbers::pi_v<float>;
     const render::Camera close{.position = {62, 0, 112}, .yaw = west, .fieldOfView = .48f};
-    auto man = subject(0, 0, .28f);
-    sample("portrait.png", close, 8.5f, std::span(&man, 1));
-    man.seconds = 1.15; // the closed phase of the first blink for identity zero
-    sample("blink.png", close, 8.5f, std::span(&man, 1));
-    auto woman = subject(1, 65539, -.65f);
-    sample("profile.png", close, 10.f, std::span(&woman, 1));
-    man = subject(0, 0, .3f);
-    woman.yaw = -.41f;
+    const auto portraits = [&](const std::string& prefix) {
+        auto man = subject(0, 0, .28f);
+        sample(prefix + "portrait.png", close, 8.5f, std::span(&man, 1));
+        man.seconds = 1.15; // the closed phase of the first blink for identity zero
+        sample(prefix + "blink.png", close, 8.5f, std::span(&man, 1));
+        const auto woman = subject(1, 65539, -.65f);
+        sample(prefix + "profile.png", close, 10.f, std::span(&woman, 1));
+    };
+    // Record the same complete resident at each drawing distance. These
+    // are uncompressed CPU mesh and image sizes before GPU upload.
+    const auto reportSize = [&](const char* name) {
+        assets::SpriteViews views;
+        views[0] = silhouette("coat", 0).image;
+        const auto actor = assets::bindActor(views, assets::Body::Human, 0, &art);
+        for (auto detail :
+             {assets::ActorDetail::Close, assets::ActorDetail::Middle, assets::ActorDetail::Far}) {
+            auto reduced = actor;
+            assets::reduceActor(reduced, detail);
+            const auto& mesh = reduced.surface;
+            const auto geometry = mesh.positions.size() * sizeof(Vec3) + mesh.normals.size() * sizeof(Vec3) +
+                                  mesh.uvs.size() * sizeof(Vec2) + mesh.indices.size() * sizeof(u32) +
+                                  reduced.skin.size() * sizeof(assets::Binding);
+            std::cout << "Resident " << name << " LOD " << static_cast<int>(detail) << " vertices "
+                      << mesh.positions.size() << " triangles " << mesh.indices.size() / 3 << " mesh bytes "
+                      << geometry << " atlas bytes " << mesh.picture.pixels().size() * sizeof(core::Rgba8)
+                      << '\n';
+        }
+    };
+    reportSize("generated");
+    portraits("");
+    const auto man = subject(0, 0, .3f);
+    auto woman = subject(1, 65539, -.41f);
     woman.position = {-9, 63, 0};
     SpritePlacement tree;
     tree.firstFrame = 2;
@@ -280,15 +324,37 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
         {"faces-8.png", 796121, 797875, 9.5f, -.34f},
     }};
     const render::Camera pairView{.position = {78, 0, 112}, .yaw = west, .fieldOfView = .48f};
-    for (const auto& pair : pairs) {
-        // Aim towards the camera from either side before turning.
-        auto left = subject(0, pair.coat, .24f + pair.turn);
-        auto right = subject(1, pair.dress, -.24f - pair.turn);
-        left.position = {0, -19, 0};
-        right.position = {0, 19, 0};
-        const std::array people{left, right};
-        sample(pair.name, pairView, pair.hour, people);
-    }
-    checkFilmFrame(*renderer.value(), viewport);
+    const auto groupPortraits = [&](const std::string& prefix) {
+        for (const auto& pair : pairs) {
+            // Aim towards the camera from either side before turning.
+            auto left = subject(0, pair.coat, .24f + pair.turn);
+            auto right = subject(1, pair.dress, -.24f - pair.turn);
+            left.position = {0, -19, 0};
+            right.position = {0, 19, 0};
+            const std::array people{left, right};
+            sample(prefix + pair.name, pairView, pair.hour, people);
+        }
+    };
+    groupPortraits("");
+
+    // Give the fitted heads a fresh model cache. Keep the IDs, clocks,
+    // projection and illumination identical across both sets of portraits.
+    models.value().reset();
+    std::ifstream head(images.parent_path() / "models" / "resident_head.json");
+    art.head = assets::HeadSculpt::read(head);
+    REQUIRE_FALSE(art.head.points.empty());
+    auto fitted = SpriteBillboards::create(silhouette, &art);
+    REQUIRE(fitted.ok());
+    models.value() = std::move(fitted.value());
+    reportSize("fitted");
+    portraits("sculpt-");
+    groupPortraits("sculpt-");
+    const auto side = subject(1, 65539, -1.37f);
+    sample("sculpt-turn.png", close, 10.f, std::span(&side, 1));
+    auto speaker = subject(0, 0, .28f);
+    speaker.speaking = 1.f;
+    speaker.speechSeconds = .14;
+    sample("sculpt-speech.png", close, 8.5f, std::span(&speaker, 1));
+    checkFilmFrame();
 }
 } // namespace

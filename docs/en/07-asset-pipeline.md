@@ -20,6 +20,10 @@ The macOS package requires both sheets. The app reads them from `mm6r.app/Conten
 
 The renderer builds the eyes, eyelids and lower jaw as movable geometry. The face code sets the blink timing. During conversation the [speech animation](../../src/assets/actor_speech.cpp) moves the jaw, head and hands.
 
+The Windows visual test also draws those residents with a fitted head. It compares the same people at the same time, distance and viewing angle. The `sculpt-` files in the `mm6r-views` artifact show this experimental mesh. The regular game still uses the generated head.
+
+[`resident_head.json`](../../ui/models/resident_head.json) is derived from the [MakeHuman neutral mesh](https://github.com/makehumancommunity/mpfb2/blob/113dd36d0fc07068651ce4a9b12e9afd437e0f8e/src/mpfb/data/3dobjs/base.obj) (Data Collection AB, Joel Palmius and Jonas Hauquier, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)). It retains the body quads above the neck cut at source Y = 6.08. The positions are rescaled to thousandths of standing height, with X forward and Z up, and fitted to the eyes and jaw of the resident rig. Only the 4,225 positions and 4,200 quads are used. The open lower edge sits inside the neck.
+
 The eyelids follow the curve of each cornea. The neck follows the head under the chin and widens toward the collarbones. The garment, shoulder strap, cuffs and fingers use the posed body as their reference. In conversation a hand can turn over, catch a drop and lower again without resetting the wrist between replies.
 
 For genies, [the mesh builder](../../src/assets/actor_elemental.cpp) fits both shoulders into openings in the chest. Edge positions, normals and joint weights agree along the seam. Three groups of fingers open during a cast. The smoke under the sash follows the waist during a turn.

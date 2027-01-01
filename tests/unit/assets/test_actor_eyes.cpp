@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 
 namespace {
 using namespace mm6r;
@@ -23,6 +25,7 @@ Actor resident(Body body, u32 face, Outfit style = Outfit::Resident, const Resid
 
 struct HeadSample {
     float depth, roughness;
+    ActorMaterial finish;
 };
 
 // Cast a ray towards the head, in its local coordinates. Test the nearest
@@ -39,6 +42,7 @@ HeadSample headAt(const Actor& actor, const BonePalette& bones, float y, float z
         return Vec3(toHead * world) * (1000 / actor.rig.height);
     };
     float nearest = 0, material = 1;
+    auto finish = ActorMaterial::Default;
     for (std::size_t i = 0; i < m.indices.size(); i += 3) {
         const auto ia = m.indices[i], ib = m.indices[i + 1], ic = m.indices[i + 2];
         if (skipHair && m.uvs[ia].y * 512 < 160)
@@ -54,12 +58,13 @@ HeadSample headAt(const Actor& actor, const BonePalette& bones, float y, float z
         const float x = a.x + u * b.x + v * c.x;
         if (x > nearest) {
             nearest = x;
+            finish = actor.skin[ia].material;
             material = actor.skin[ia].roughness * (1 - u - v) + actor.skin[ib].roughness * u +
                        actor.skin[ic].roughness * v;
         }
     }
     REQUIRE(nearest > 35);
-    return {nearest, material};
+    return {nearest, material, finish};
 }
 
 float roughnessAt(const Actor& actor, const BonePalette& bones, float y, float z) {
@@ -255,6 +260,30 @@ TEST_CASE("Resident: the ear bowl clears the cheekbone on narrow and broad faces
                 REQUIRE(cheek > 40);
                 CHECK(bowl > cheek + .3f);
                 CHECK(bowl < cheek + 1.2f);
+            }
+        }
+    }
+}
+
+TEST_CASE("Resident head: a blink replaces visible cornea with skin across both pupils") {
+    std::ifstream input(std::filesystem::path(MM6R_UI_DIR) / "models" / "resident_head.json");
+    ResidentArt art;
+    art.head = HeadSculpt::read(input);
+    REQUIRE_FALSE(art.head.points.empty());
+    for (const auto body : {Body::Human, Body::Skirt}) {
+        CAPTURE(static_cast<int>(body));
+        const auto actor = resident(body, 0, Outfit::Resident, &art);
+        const auto open = animate(actor.rig, Pose::Standing, .16, 1);
+        const auto closed = animate(actor.rig, Pose::Standing, 1.15, 1);
+        for (float side : {-1.f, 1.f}) {
+            for (float off : {-2.f, 0.f, 2.f}) {
+                const float y = side * (16.57f + off);
+                CAPTURE(y);
+                CHECK(headAt(actor, open, y, 910).finish == ActorMaterial::Cornea);
+                for (float z : {908.5f, 910.f, 911.5f}) {
+                    CAPTURE(z);
+                    CHECK(headAt(actor, closed, y, z).finish == ActorMaterial::Skin);
+                }
             }
         }
     }

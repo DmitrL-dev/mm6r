@@ -7,7 +7,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <sstream>
+#include <string>
 
 #include "support/data_path.h"
 
@@ -39,6 +43,79 @@ bool valid(const Actor& actor) {
             blended = true;
     }
     return blended;
+}
+
+TEST_CASE("Resident head: incomplete geometry never becomes a partial sculpt") {
+    for (const char* source : {
+             "",
+             R"({"schema":1,"points":[],"quads":[]})",
+             R"({"schema":1,"points":[[0,0,900],[0,1,900],[0,1,901],[0,0,901]],"quads":[[0,1,2,3]]})",
+         }) {
+        std::istringstream input(source);
+        const auto result = HeadSculpt::read(input);
+        CHECK(result.points.empty());
+        CHECK(result.quads.empty());
+    }
+
+    // Corrupt just the final quad of the full asset. Every preceding
+    // position and face must be discarded on the first invalid index.
+    std::ifstream file(std::filesystem::path(MM6R_UI_DIR) / "models" / "resident_head.json");
+    REQUIRE(file.is_open());
+    std::ostringstream data;
+    data << file.rdbuf();
+    const auto json = data.str();
+    const auto last = json.rfind('[');
+    REQUIRE(last != std::string::npos);
+    for (const char* bad : {"4225", "0", "1", "-1", "3.5", "4294967296"}) {
+        CAPTURE(bad);
+        std::istringstream input(json.substr(0, last) + "[0,1,2," + bad + "]]}");
+        const auto result = HeadSculpt::read(input);
+        CHECK(result.points.empty());
+        CHECK(result.quads.empty());
+    }
+}
+
+TEST_CASE("Resident head: the fitted and fallback meshes keep the same rig") {
+    ResidentArt art;
+    std::ifstream input(std::filesystem::path(MM6R_UI_DIR) / "models" / "resident_head.json");
+    REQUIRE(input.is_open());
+    art.head = HeadSculpt::read(input);
+    REQUIRE(art.head.points.size() == 4225);
+    REQUIRE(art.head.quads.size() == 4200);
+    // The first sheet is absent, the second is too small to filter.
+    art.extraFaces = block(4, 2);
+    SpriteViews views;
+    views[0] = block(40, 120);
+    for (auto body : {Body::Human, Body::Skirt}) {
+        for (u32 id : {0u, kFaceCount - 1}) {
+            CAPTURE(static_cast<int>(body));
+            CAPTURE(id);
+            const auto fallback = bindActor(views, body, id);
+            auto fitted = bindActor(views, body, id, &art);
+            REQUIRE(valid(fitted));
+            CHECK(fitted.surface.picture.width() == 1024);
+            CHECK(fitted.surface.picture.height() == 1024);
+            CHECK(fitted.rig.pivots == fallback.rig.pivots);
+            CHECK(fitted.surface.positions != fallback.surface.positions);
+            CHECK(std::ranges::any_of(fitted.skin,
+                                      [](const Binding& b) { return b.material == ActorMaterial::Cornea; }));
+            for (Joint joint : {Neck, Tip}) {
+                CHECK(std::ranges::any_of(fitted.skin, [joint](const Binding& b) {
+                    return (b.first == joint && b.blend < 1) || (b.second == joint && b.blend > 0);
+                }));
+            }
+            const auto count = fitted.surface.indices.size();
+            for (auto detail : {ActorDetail::Far, ActorDetail::Middle}) {
+                auto reduced = fitted;
+                reduceActor(reduced, detail);
+                CHECK(valid(reduced));
+                CHECK(reduced.surface.indices.size() < count);
+                const u32 side = detail == ActorDetail::Far ? 128 : 256;
+                CHECK(reduced.surface.picture.width() == side);
+                CHECK(reduced.surface.picture.height() == side);
+            }
+        }
+    }
 }
 
 TEST_CASE("Actor: shared bind pose, opposing strides and continuous death") {

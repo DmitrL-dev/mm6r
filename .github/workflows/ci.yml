@@ -153,15 +153,16 @@ jobs:
       - name: Test
         if: env.FULL == 'true'
         run: ctest --preset ci
-      # Use a fresh graphics context. Only project-owned art and synthetic
+      # Use a fresh graphics context. Only bundled art and synthetic
       # placements go through the renderer; no installation or saves needed.
       - name: Render the visual test scene
+        id: views
         if: env.FULL == 'true' && runner.os == 'Windows'
         env:
           MM6R_RENDER_SAMPLES: ${{ runner.temp }}/mm6r-views
         run: ./build/ci/tests/mm6r_tests.exe --test-case="Visual scene:*"
       - name: Keep the test views
-        if: env.FULL == 'true' && runner.os == 'Windows'
+        if: ${{ !cancelled() && (steps.views.outcome == 'success' || steps.views.outcome == 'failure') }}
         uses: actions/upload-artifact@v4
         with:
           name: mm6r-views
