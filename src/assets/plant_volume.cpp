@@ -255,8 +255,60 @@ struct PlantMesh {
         }
     }
 
-    // Rings follow a crooked centre line. A flared base melts into curved
-    // roots and the crown forks at uneven heights along the upper trunk.
+    void rootedTrunk(float r, float twist, const auto& trunk) {
+        // The ridges of the trunk run right down to the toes of the roots.
+        // Both meshes keep each ridge and its two flanks. Only the close
+        // mesh adds a sample in the hollow between neighbouring roots.
+        std::array<float, 5> roots{};
+        for (auto& reach : roots)
+            reach = 0.93f + 1.33f * random();
+        const float sweep = (random() - 0.5f) * 0.32f;
+        const float phase = random() * kTurn;
+        const int step = distant ? 3 : 4;
+        const int sides = static_cast<int>(roots.size()) * step;
+        constexpr std::array<float, 11> kRings{0,     0.012f, 0.035f, 0.075f, 0.13f, 0.235f,
+                                               0.34f, 0.46f,  0.58f,  0.70f,  0.83f};
+        const auto start = mesh.positions.size();
+        for (std::size_t j = 0; j < kRings.size(); j += distant ? 2 : 1) {
+            const float t = kRings[j];
+            const float flare = std::exp(-32 * t);
+            const float collar = std::exp(-12 * t);
+            for (int i = 0; i <= sides; ++i) {
+                const float u = static_cast<float>(i) / static_cast<float>(sides);
+                const int slot = i % sides;
+                const int rib = slot % step;
+                const float toe = rib == 0 ? roots[static_cast<std::size_t>(slot / step)] : 0.0f;
+                const float flank = rib == 1 ? 1.0f : (rib == step - 1 ? -1.0f : 0.0f);
+                const float azimuth = i == sides ? 0.0f : kTurn * u;
+                const float pulled = azimuth - flank * (distant ? 0.25f : 0.15f) * flare;
+                const float angle =
+                    twist + pulled + 0.11f * std::sin(2 * pulled + phase) + t * 0.54f + sweep * flare;
+                const float radius =
+                    r * (1.14f - t + 0.08f * std::cos(5 * azimuth) + 0.24f * collar + toe * flare);
+                const auto dir = radial(angle);
+                const auto id = vertex(trunk(t) + dir * radius, dir, Bark, u, t / 0.83f);
+                if (i && t > 0) {
+                    quad(id - sides - 2, id - sides - 1, id, id - 1);
+                }
+            }
+        }
+        // Let light wrap around each buttress, including across the UV seam.
+        const auto ring = static_cast<std::size_t>(sides);
+        const auto stride = ring + 1;
+        const auto end = mesh.positions.size();
+        for (auto row = start; row < end; row += stride) {
+            const auto lower = row == start ? row : row - stride;
+            const auto upper = row + stride == end ? row : row + stride;
+            for (std::size_t i = 0; i < ring; ++i) {
+                const auto previous = row + (i + ring - 1) % ring;
+                const auto around = mesh.positions[row + i + 1] - mesh.positions[previous];
+                const auto along = mesh.positions[upper + i] - mesh.positions[lower + i];
+                mesh.normals[row + i] = glm::normalize(glm::cross(around, along));
+            }
+            mesh.normals[row + ring] = mesh.normals[row];
+        }
+    }
+
     void tree(float w, float h, const TreeProfile& profile) {
         const bool spire = profile.width[0] < profile.width[3] * 0.49f;
         const float r = w * (w < h * 0.55f ? 0.063f : 0.040f);
@@ -265,33 +317,8 @@ struct PlantMesh {
         const auto trunk = [&](float t) {
             return Vec3(lean * t + w * 0.027f * std::sin(9 * t), 0.03f * w * std::sin(6 * t), t * h);
         };
-        // Save the distant triangles for the silhouette. Keep alternate
-        // rings, including the foot and the junction with the leader.
-        const int sides = distant ? 9 : 17;
-        constexpr std::array<float, 9> kRings{0, 0.035f, 0.13f, 0.235f, 0.34f, 0.46f, 0.58f, 0.70f, 0.83f};
-        for (std::size_t j = 0; j < kRings.size(); j += distant ? 2 : 1) {
-            const float t = kRings[j];
-            for (int i = 0; i <= sides; ++i) {
-                const float u = static_cast<float>(i) / static_cast<float>(sides);
-                const float angle = u * kTurn + twist + t * 0.54f;
-                const float flute = 0.52f + 0.48f * std::cos(7 * angle);
-                const float swell = std::exp(-22 * t) * flute;
-                const float radius = r * (1.06f - t + 0.17f * flute + 1.32f * swell);
-                const auto dir = radial(angle);
-                const auto id =
-                    vertex(trunk(t) + dir * radius, dir + kUp * (swell * 0.51f), Bark, u, t / 0.83f);
-                if (i && t > 0) {
-                    quad(id - sides - 2, id - sides - 1, id, id - 1);
-                }
-            }
-        }
-        for (int i = 0; i < 7; ++i) {
-            const auto dir = radial(i * kTurn / 7 + twist);
-            const auto reach = r * (2.1f + 1.65f * random());
-            const auto bend = dir * r * 1.54f + kUp * r * 0.47f;
-            branch(trunk(0.10f), bend, r * 0.57f, r * 0.40f, Bark, distant ? 3 : 6);
-            branch(bend, dir * reach + kUp * r * 0.025f, r * 0.40f, r * 0.032f, Bark, distant ? 3 : 6);
-        }
+        rootedTrunk(r, twist, trunk);
+
         // A slim base leaves a clear bole. Lower tiers of a conifer reach
         // out and down, while the forks of a high canopy ascend together.
         const float skirt =
@@ -306,18 +333,27 @@ struct PlantMesh {
             const float taper =
                 (0.17f + 0.89f * profile.span(z + (spire ? 0.05f : 0.16f))) * (1 - 0.25f * t * t);
             const float reach = w * (0.247f + 0.134f * random()) * taper;
-            const auto elbow = base + dir * reach * 0.41f + kUp * h * (0.044f + 0.046f * random());
+            const float bend = std::sin(2 * angle + twist);
+            const auto bow = glm::cross(kUp, dir) * (reach * 0.11f * bend);
+            const auto elbow = base + dir * reach * 0.41f + bow + kUp * h * (0.044f + 0.046f * random());
             const float lift = spire ? -0.060f + 0.076f * t : 0.047f + 0.087f * random();
-            const auto tip = elbow + dir * reach * 0.59f + kUp * h * lift;
+            const auto tip = elbow + dir * reach * 0.59f - bow + kUp * h * lift;
             branch(base, elbow, r * 0.50f * taper, r * 0.29f * taper, Bark, distant ? 5 : 7);
             branch(elbow, tip, r * 0.32f * taper, r * 0.068f * taper, Bark, distant ? 5 : 7);
             const float size = w * taper * (0.14f + random() * 0.058f);
             const float depth = h * (spire ? 0.064f : 0.104f);
             crown(tip, {size, size, depth}, dir, profile);
+            // A spreading lower limb leaves before the bend. A narrower
+            // fork grows from the other side, further along the leader.
             for (int j : {-1, 1}) {
-                const auto side = radial(angle + j * 0.98f);
-                const auto fork = elbow + side * size * 1.06f + kUp * h * (lift + random() * 0.09f - 0.045f);
-                branch(elbow, fork, r * 0.23f * taper, r * 0.05f * taper, Bark, distant ? 4 : 5);
+                const float bud = random() - 0.5f;
+                const bool lower = (j > 0) == (bend > 0);
+                const auto joint = elbow + ((lower ? base : tip) - elbow) * (0.25f + 0.18f * bud);
+                const auto side = radial(angle + j * ((lower ? 1.17f : 0.79f) + 0.34f * bud));
+                const auto fork = Vec3(joint.x, joint.y, elbow.z) + side * size * (1.06f + 0.26f * bud) +
+                                  kUp * h * (lift + bud * 0.09f);
+                branch(joint, fork, r * (lower ? 0.29f : 0.20f) * taper, r * 0.05f * taper, Bark,
+                       distant ? 4 : 5);
                 crown(fork, {size * 0.74f, size * 0.74f, depth * 0.86f}, side, profile);
             }
         }

@@ -200,5 +200,34 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
     const render::Camera coast{.position = {1200, 0, 240}, .yaw = west, .pitch = .05f};
     sample("noon.png", coast, 13.f, {});
     sample("sunset.png", coast, 20.36f, {});
+
+    // The two sheets each have four columns. Pair the lower and upper
+    // portraits in each column and vary the cut, jaw width and angle to
+    // the sun. Keep the original views above stable for image comparisons.
+    struct Pair {
+        const char* name;
+        u32 coat, dress;
+        float hour, turn;
+    };
+    constexpr std::array<Pair, 8> pairs{{
+        {"faces-1.png", 12108, 13938, 9.f, .23f},
+        {"faces-2.png", 124047, 126217, 8.5f, -.47f},
+        {"faces-3.png", 236318, 237988, 15.f, .38f},
+        {"faces-4.png", 348505, 349835, 13.f, -.21f},
+        {"faces-5.png", 460344, 461910, 10.f, -.63f},
+        {"faces-6.png", 572139, 573953, 16.5f, .04f},
+        {"faces-7.png", 684562, 685868, 12.f, .54f},
+        {"faces-8.png", 796121, 797875, 9.5f, -.34f},
+    }};
+    const render::Camera pairView{.position = {78, 0, 112}, .yaw = west, .fieldOfView = .48f};
+    for (const auto& pair : pairs) {
+        // Aim towards the camera from either side before turning.
+        auto left = subject(0, pair.coat, .24f + pair.turn);
+        auto right = subject(1, pair.dress, -.24f - pair.turn);
+        left.position = {0, -19, 0};
+        right.position = {0, 19, 0};
+        const std::array people{left, right};
+        sample(pair.name, pairView, pair.hour, people);
+    }
 }
 } // namespace

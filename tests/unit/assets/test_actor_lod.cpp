@@ -60,12 +60,20 @@ TEST_CASE("Distant actor meshes keep the silhouette, UVs and skeleton across pos
             REQUIRE(m.indices.size() % 3 == 0);
             REQUIRE(*std::ranges::max_element(m.indices) < model.skin.size());
             REQUIRE_FALSE(m.picture.empty());
-            bool face = false, neck = false, hair = false;
+            bool face = false, neck = false, hair = false, cornea = false;
             for (std::size_t i = 0; i < model.skin.size(); ++i) {
                 const auto& b = model.skin[i];
                 if (b.material == ActorMaterial::Default)
                     continue;
                 const auto uv = m.uvs[i] * 512.f;
+                if (b.material == ActorMaterial::Cornea) {
+                    if (b.second != Head || (b.first != Tip && b.first != Head) || uv.x < 164 ||
+                        (uv.x >= 327 && uv.x < 349) || uv.y < 452 || uv.y >= 512 || b.metalness != 0 ||
+                        b.roughness >= .57f)
+                        FAIL("Cornea lost its eye panel or binding");
+                    cornea = true;
+                    continue;
+                }
                 if (b.material == ActorMaterial::Hair) {
                     if (uv.x < 42 || uv.x > 512 || uv.y < 64 || uv.y >= 160 || b.metalness > 0 ||
                         b.roughness < .6f)
@@ -88,6 +96,8 @@ TEST_CASE("Distant actor meshes keep the silhouette, UVs and skeleton across pos
             CHECK(face == human);
             CHECK(neck == human);
             CHECK(hair == human);
+            if (!human || detail == ActorDetail::Close)
+                CHECK(cornea == human);
             for (std::size_t i = 0; i < m.indices.size(); i += 3) {
                 const auto material = model.skin[m.indices[i]].material;
                 if (model.skin[m.indices[i + 1]].material != material ||

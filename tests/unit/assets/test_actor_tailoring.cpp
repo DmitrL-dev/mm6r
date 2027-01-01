@@ -152,6 +152,49 @@ TEST_CASE("Actor: the folded linen clears both bound edges of the bodice") {
     }
 }
 
+TEST_CASE("Actor: the upper belt edge turns into the shirt at the front and back") {
+    for (auto body : {Body::Human, Body::Skirt}) {
+        const auto actor = tailored(body, 7u, Outfit::Druid);
+        for (float side : {-1.f, 1.f}) {
+            CAPTURE(static_cast<int>(body));
+            CAPTURE(side);
+            Vec3 rim(0);
+            float outside = 0;
+            std::vector<Vec3> shirt;
+            for (std::size_t i = 0; i < actor.skin.size(); ++i) {
+                const auto& bind = actor.skin[i];
+                if (bind.first != Pelvis || bind.second != Spine)
+                    continue;
+                const auto p = actor.surface.positions[i] / actor.rig.height;
+                if (std::abs(p.y) > .0001f || side * p.x <= 0 || p.z < .52f || p.z > .60f)
+                    continue;
+                const auto uv = actor.surface.uvs[i] * 512.f;
+                if (uv.x > 320 && uv.x < 448 && uv.y < 64) {
+                    outside = std::max(outside, side * p.x);
+                    if (p.z > rim.z)
+                        rim = p;
+                } else if (uv.y > 160 && uv.y < 290)
+                    shirt.push_back(p);
+            }
+            // The belt and the shirt do not share rows. Interpolate the
+            // shirt edge crossing the top of the leather on this meridian.
+            Vec3 below(0), above(1);
+            for (const auto& p : shirt) {
+                if (p.z <= rim.z && p.z > below.z)
+                    below = p;
+                if (p.z > rim.z && p.z < above.z)
+                    above = p;
+            }
+            REQUIRE(below.z > .52f);
+            REQUIRE(above.z < .60f);
+            const float f = (rim.z - below.z) / (above.z - below.z);
+            const float depth = side * (below.x + f * (above.x - below.x));
+            CHECK(depth > side * rim.x + .0005f);
+            CHECK(outside > depth + .002f);
+        }
+    }
+}
+
 TEST_CASE("Actor: the courier strap crosses the shoulder and the buckle has two rails and a pin") {
     for (auto body : {Body::Human, Body::Skirt}) {
         for (u32 id : {3u, 11u}) {

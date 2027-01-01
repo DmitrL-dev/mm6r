@@ -209,9 +209,40 @@ TEST_CASE("Facade: lime follows the depth and spacing of the timber around each 
     CHECK(window.at(128, 349).r + 6 < plain.at(128, 349).r);
     CHECK(window.at(128, 349).r + 12 < window.at(128, 378).r);
     CHECK(window.at(80, 160).b == 96);
+    CHECK(window.at(80, 64).b < window.at(80, 160).b);
+    CHECK(window.at(80, 313).b < window.at(80, 160).b);
+    CHECK(window.at(30, 160).b == window.at(225, 160).b);
+    CHECK(window.at(30, 160).b < window.at(80, 160).b);
+    CHECK(window.at(60, 356).r + 12 < window.at(76, 356).r);
+    CHECK(window.at(60, 356).r == window.at(195, 356).r);
     const auto finish = streetSurfaceMap(StreetFinish::Window, window);
     CHECK(finish.at(80, 160).a > 210);
     CHECK(finish.at(128, 349).a == 1);
+}
+
+TEST_CASE("Facade: the bevels turn into each pointed light and stay opaque") {
+    // A uniform cool swatch has no pre-existing normal or painted shadow.
+    core::Image colour(256, 512);
+    std::ranges::fill(colour.pixels(), core::Rgba8{48, 64, 76, 255});
+    const auto glass = streetSurfaceMap(StreetFinish::Window, colour);
+    REQUIRE(glass.width() == 256);
+    REQUIRE(glass.height() == 512);
+    for (const auto x : {80u, 175u}) {
+        CHECK(glass.at(x, 74).g > 160);
+        CHECK(glass.at(x, 74).a == 1);
+        CHECK(glass.at(x, 301).g < 96);
+        CHECK(glass.at(x, 301).a == 1);
+        const auto pane = glass.at(x, 160);
+        CHECK(pane.a == 255);
+        CHECK(pane.r == 128);
+        CHECK(pane.g == 128);
+    }
+    CHECK(glass.at(40, 160).r > 160);
+    CHECK(glass.at(215, 160).r < 96);
+    CHECK(glass.at(40, 160).a == 1);
+    CHECK(glass.at(215, 160).a == 1);
+    CHECK(glass.at(36, 160).r < 128);
+    CHECK(glass.at(219, 160).r > 128);
 }
 
 TEST_CASE("Facade: only glass transmits room light and coverage survives mip generation") {

@@ -15,6 +15,6 @@ void main()
 	v_shade = vec2(-view.z, u_uvOffset.x);
 	v_face = vec4(normalize(n), u_uvOffset.y);
 	// Keep x above any roughness to bypass UV clamping. Only the skin
-	// program passes the material in y (skin +1, hair -1).
+	// program passes the material in y (cornea +2, skin +1, hair -1).
 	v_range = vec4(2.0, a_texcoord3.w, a_texcoord3.yz);
 }

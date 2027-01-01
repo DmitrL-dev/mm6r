@@ -225,11 +225,34 @@ vec3 directResponse(Brdf m, vec3 n, vec3 lightDir, float noL, vec3 strand)
 
 // A low-frequency environment for maps without reflection probes. Polished
 // surfaces see the brighter upper hemisphere along their reflection ray.
-vec3 indirectResponse(Brdf m, vec3 n, float roughness)
+vec3 indirectResponse(Brdf m, vec3 n, float roughness, bool cornea)
 {
 	vec3 edge = max(vec3_splat(1.0 - roughness), m.f0);
 	vec3 fresnel = m.f0 + (edge - m.f0) * schlickWeight(m.noV);
-	float sky = 0.5 + 0.5 * reflect(-m.viewDir, n).z;
+	vec3 ray = reflect(-m.viewDir, n);
+	if (cornea && u_daylight.w > 0.5)
+	{
+		// The tear film sees a dark strip of land and the bright sky above
+		// it. Filter their boundary over the projected curvature of the eye.
+		// Direct highlights still come from the shadowed light, never the iris.
+		float blur = 0.055 + 1.25 * sqrt(m.alpha2);
+		float upper = smoothstep(-blur, blur, ray.z);
+		float cloud = smoothstep(0.18, 0.9, u_clouds.x);
+		vec3 dome = mix(vec3(0.85, 1.19, 1.68), vec3(1.17, 1.21, 1.25), cloud);
+		float horizon = 1.0 - smoothstep(0.04, 0.70, ray.z);
+		float forward = max(0.0, dot(ray, u_daylight.xyz));
+		forward *= forward;
+		dome += vec3(0.94, 0.78, 0.51) * (horizon + forward * (1.0 - cloud));
+		// The bright haze around the sun gives each cornea its catchlight,
+		// placed by the curvature of the eye and lost under an overcast sky.
+		float halo = forward * forward;
+		halo *= halo;
+		halo *= halo;
+		dome += vec3(7.2, 6.6, 5.7) * (halo * (1.0 - cloud));
+		vec3 reflection = mix(vec3(0.18, 0.14, 0.11), dome, upper);
+		return (1.0 - fresnel) * m.diffuse + fresnel * reflection;
+	}
+	float sky = 0.5 + 0.5 * ray.z;
 	float environment = mix(0.32 + 1.26 * sky, 0.48, roughness);
 	return (1.0 - fresnel) * m.diffuse + fresnel * environment;
 }
@@ -611,7 +634,7 @@ void main()
 	vec3 still = vec3_splat(0.0);
 	if (stillFace)
 	{
-		still = stillWater(v_world.xy, u_water.y);
+		still = stillWater(v_world.xy, u_water.y, u_direct.w > 0.5);
 		uv += still.xy * 8.0 / vec2(textureSize(s_texture, 0));
 	}
 	vec2 materialUV = uv;
@@ -759,7 +782,7 @@ void main()
 			{
 				// Foot traffic polishes the high faces, leaving the joints rough.
 				polish = smoothstep(0.22, 0.53, value) * (0.64 + 0.32 * coarse.a);
-				color.rgb *= vec3(1.02, 1.0, 0.98) + vec3(0.061, 0.013, -0.041) * coarse.a;
+				color.rgb = pavingTint(color.rgb, bed, coarse.a, fine.a, value, footprint);
 				value = dot(color.rgb, vec3(0.27, 0.61, 0.12));
 				finish.b -= 0.12 * polish;
 				vec2 stone = (finish.rg * 255.0 - 128.0) / 127.0;
@@ -783,7 +806,7 @@ void main()
 				}
 				else
 				{
-					grit = pavingWear(v_shade.y, v_texcoord0, coarse.a, fine.b, value);
+					grit = pavingWear(v_shade.y, v_texcoord0, coarse.a, fine.a, value);
 				}
 				if (grit > 0.001)
 				{
@@ -902,14 +925,17 @@ void main()
 					float moss = smoothstep(0.01, 0.085, soil.g - max(soil.r, soil.b));
 					float frost = smoothstep(0.52, 0.80, soil.b) * smoothstep(0.40, 0.66, soil.g);
 					float up = smoothstep(0.25, 0.91, normal.z);
-					float ridge = -v_face.w + 0.22 * (0.57 - up) + 0.42 * fold.a + 0.24 * coarse.a + 0.23 * fine.a;
+					// On a cliff the projected ground detail stretches into vertical
+					// stripes. Carry the cracks of the underlying stone into the sod.
+					float strataGrain = mix(stoneValue - 0.465, fine.a, up);
+					float ridge = -v_face.w + 0.22 * (0.57 - up) + 0.42 * fold.a + 0.24 * coarse.a + 0.23 * strataGrain;
 					float exposure = smoothstep(0.28, 0.81, ridge - frost * up * 0.45);
 					vec3 tint = mix(soil, vec3_splat(0.38), 0.75 * moss + 0.40 * frost);
 					float shade = max(0.055, (stoneValue - 0.465) * 1.53 + 0.41);
 					vec3 stone = shade * clamp(0.36 + 1.35 * tint, vec3_splat(0.51), vec3_splat(1.16));
 					stone *= 0.94 + 0.21 * fold.b + 0.16 * fold.a;
 					stone *= 1.0 - u_clouds.z * 0.17 * (1.0 - smoothstep(0.18, 0.52, stone.g));
-					vec3 cover = soil * (0.99 + 0.20 * fold.b + 0.13 * coarse.a + 0.17 * fine.b);
+					vec3 cover = soil * (0.99 + 0.20 * fold.b + 0.13 * coarse.a + 0.17 * mix(stoneValue - 0.465, fine.b, up));
 					cover *= mix(vec3_splat(1.0), vec3(0.88, 1.07, 0.65), moss);
 					color.rgb = mix(color.rgb, mix(cover, stone, exposure), bank);
 					roughness = mix(roughness, mix(0.86, rough, exposure) - 0.23 * u_clouds.z, bank);
@@ -950,6 +976,41 @@ void main()
 	{
 		clueSurface(v_world, v_range, u_water.y, color.rgb, detailNormal, roughness, metalness);
 	}
+	// A carved fountain shares the roughness and metalness lanes. Only
+	// vs_skin marks the separate finishes with x = 2 (ActorMaterial).
+	bool fitted = skinnedMesh && v_range.x > 1.5;
+	bool cornea = fitted && v_range.y > 1.5;
+	bool complexion = fitted && v_range.y > 0.5 && !cornea;
+	if (physical && complexion)
+	{
+		// Attach the relief to the rest UVs. At portrait range the normal
+		// breaks up highlights without painting dirt into the skin colour.
+		float texels = 512.0 * max(length(slopeX), length(slopeY));
+		float resolved = 1.0 - smoothstep(0.72, 2.4, texels);
+		if (resolved > 0.0)
+		{
+			vec4 pores = gradLookup(s_detail, 3.0 * uv, 3.0 * slopeX, 3.0 * slopeY) * 2.0 - 1.0;
+			detailNormal = mappedNormal(normal, dx, dy, slopeX, slopeY, pores.xy * (0.072 * resolved));
+			roughness += resolved * (0.072 * pores.a + 0.048 * pores.b);
+		}
+	}
+	bool hair = fitted && v_range.y < -0.5;
+	if (physical && hair)
+	{
+		// Fibres finer than the atlas split the highlight along each lock.
+		// Stretch the shared field along V, which follows the comb stroke.
+		roughness *= 0.82;
+		float texels = 512.0 * max(length(slopeX), length(slopeY));
+		float resolved = 1.0 - smoothstep(0.8, 2.8, texels);
+		if (resolved > 0.0)
+		{
+			vec2 stretch = vec2(7.0, 0.8);
+			vec4 fibre = gradLookup(s_detail, stretch * uv, stretch * slopeX, stretch * slopeY) * 2.0 - 1.0;
+			vec2 tilt = vec2(0.19, 0.055) * fibre.xy * resolved;
+			detailNormal = mappedNormal(normal, dx, dy, slopeX, slopeY, tilt);
+			roughness += 0.05 * resolved * fibre.a;
+		}
+	}
 	bool leaves = u_uvOffset.w < -1.2 && u_uvOffset.w > -1.4 && v_texcoord0.x > 0.2 && v_texcoord0.x < 0.4;
 	float viewCosine = 1.0;
 	Brdf material;
@@ -969,10 +1030,8 @@ void main()
 		material.noV = clamp(leaves ? abs(viewCosine) : viewCosine, 0.01, 1.0);
 		vec3 albedo = linearLight(clamp(color.rgb, vec3_splat(0.0), vec3_splat(1.0)));
 		material.diffuse = albedo * (1.0 - metalness);
-		// A carved fountain shares the roughness and metalness lanes, but
-		// only vs_skin sends x = 2. Skin reflects less white light than cloth.
-		bool complexion = skinnedMesh && v_range.x > 1.5 && v_range.y > 0.5;
-		material.f0 = mix(vec3_splat(complexion ? 0.028 : 0.04), albedo, metalness);
+		float reflectance = cornea ? 0.021 : (complexion ? 0.028 : 0.04);
+		material.f0 = mix(vec3_splat(reflectance), albedo, metalness);
 		// Broaden highlights when the normals vary within a pixel. Compute
 		// the derivatives before the alpha test or reflection clip.
 		vec3 nx = dFdx(detailNormal);
@@ -981,8 +1040,10 @@ void main()
 		roughness = clamp(roughness, 0.22, 1.0);
 		float alpha = roughness * roughness;
 		material.alpha2 = min(1.0, alpha * alpha + variance);
-		if (skinnedMesh && v_range.x > 1.5 && v_range.y < -0.5)
+		if (hair)
 		{
+			// Light leaving through the back of a fibre takes up its dye.
+			material.f0 += 0.07 * albedo;
 			// A line of constant U follows V along a lock. Only squared
 			// projections matter, so no division by the UV determinant.
 			vec3 t = dy * slopeX.x - dx * slopeY.x;
@@ -996,6 +1057,11 @@ void main()
 	if (color.a < 0.5)
 	{
 		discard;
+	}
+	// The cut ends of the hair are tested, never blended.
+	if (hair)
+	{
+		color.a = 1.0;
 	}
 	// The mirrored world: nothing under the water.
 	if (u_clip.x > 0.5 && v_world.z < u_clip.y - 1.0)
@@ -1088,7 +1154,7 @@ void main()
 		if (physical)
 		{
 			// Keep a broad fill for walls with a light on their own plane.
-			vec3 indirect = indirectResponse(material, detailNormal, roughness);
+			vec3 indirect = indirectResponse(material, detailNormal, roughness, cornea);
 			vec3 radiance = indirect * (near * near);
 			// A room host gets more of the light from the actual fixtures.
 			// At portrait range the depth falloff alone leaves little shade.
@@ -1127,10 +1193,28 @@ void main()
 					reflectedSun = groundSunlight(detailNormal.z);
 				}
 				vec3 outdoor = indirect * linearLight(diffuseSky) + material.diffuse * reflectedSun;
-				outdoor += sunlight * directResponse(material, detailNormal, u_daylight.xyz, facing, strand);
-				// Broad diffuse response at the terminator for rough cloth,
-				// skin and fur. Keep the original lobe on metal and eyes.
-				if (skinnedMesh)
+				vec3 sunResponse = directResponse(material, detailNormal, u_daylight.xyz, facing, strand);
+				if (complexion)
+				{
+					// Skin reflects in two lobes. A thin film of oil adds a
+					// tighter one to the broad sheen of the dry surface.
+					Brdf oil = material;
+					oil.alpha2 = max(0.16 * material.alpha2, 0.012);
+					vec3 film = directResponse(oil, detailNormal, u_daylight.xyz, facing, strand);
+					sunResponse = mix(sunResponse, film, 0.28);
+				}
+				outdoor += sunlight * sunResponse;
+				// Red light travels farther beneath skin. Broaden its diffuse
+				// lobe most at the terminator, normalising the integral of
+				// each wrapped cosine so the lit cheek doesn't bleach out.
+				if (complexion)
+				{
+					vec3 width = vec3(0.32, 0.135, 0.072);
+					vec3 divisor = 1.0 + width;
+					vec3 wrapped = max(vec3_splat(0.0), dot(normal, u_daylight.xyz) + width) / (divisor * divisor);
+					outdoor += material.diffuse * sunlight * (1.0 - material.f0) * (wrapped - facing) * 0.57;
+				}
+				else if (skinnedMesh && !cornea)
 				{
 					float scatter = (1.0 - metalness) * smoothstep(0.24, 0.55, roughness);
 					float wrap = max(0.0, dot(detailNormal, u_daylight.xyz) + 0.22) / 1.22;
@@ -1250,7 +1334,7 @@ void main()
 				}
 				vec4 waves = seaWaves(v_world.xy, sideX, sideY, down, river);
 				// A fountain's water falling into its pool.
-				vec3 splash = splashes(v_world);
+				vec3 splash = splashes(v_world, waves.xy, max(length(sideX), length(sideY)));
 				waves.xy += splash.xy;
 				foam = max(foam, splash.z);
 				vec3 normal = wavesNormal(waves);

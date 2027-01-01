@@ -1,18 +1,37 @@
-// Wind the granite courses across the street, keeping the original sett
-// density. Two shorter bends vary joint spacing, the long one moves both
-// axes together. Stay in continuous world space for slopes and mip choice.
+// Let the courses drift over several cells. Tighten the turn along one
+// axis as the other opens out, keeping both the stone and its normal on
+// the same continuous UVs through each bend.
 vec2 pavingCourses(vec2 at)
 {
 	vec2 p = at * vec2(1.0, -1.0) / 512.0;
-	vec3 bow = sin(vec3(dot(p, vec2(3.31, 4.72)), dot(p, vec2(2.55, -3.29)), dot(p, vec2(-0.08, 2.60))));
+	vec3 bow = sin(vec3(dot(p, vec2(3.31, 4.72)), dot(p, vec2(2.55, -3.29)), dot(p, vec2(-0.57, 1.22))));
 	return vec2(1.625 * p.x + 0.555 * p.y, 1.47 * p.y - 0.50 * p.x)
-	       + vec2(0.055, 0.045) * bow.xy + vec2(0.08, -0.06) * bow.z;
+	       + (vec2(0.055, 0.045) + vec2(0.023, -0.018) * bow.z) * bow.xy
+	       + vec2(0.18, -0.15) * bow.z;
+}
+
+vec3 pavingTint(vec3 granite, vec2 bed, float coarse, float fine, float value, float footprint)
+{
+	granite *= vec3(1.02, 1.0, 0.98) + vec3(0.061, 0.013, -0.041) * coarse;
+	// The swatch has nine courses. Centre a soft band of colour on each,
+	// offset along successive rows and continuing past the texture wrap.
+	// As a pixel spans a sett, leave only the broader patches of patina.
+	vec2 course = vec2(5.37 * bed.x + 1.83 * bed.y, 9.0 * bed.y - 0.5);
+	float mineral = 2.0 * noise(course) - 1.0;
+	float detail = 1.0 - smoothstep(4.0, 17.0, footprint);
+	float face = smoothstep(0.24, 0.46, value);
+	float warmth = 0.42 * coarse + detail * (mineral + 0.45 * fine);
+	float moss = smoothstep(0.06, 0.71, -coarse + 0.42 * fine);
+	// Ochre and blue-grey on the high faces, lichen in sheltered joints.
+	// Both tint directions preserve the shader's (0.27, 0.61, 0.12) value.
+	return granite + value * mix(vec3(-0.056, 0.048, -0.118) * moss,
+	                             vec3(0.116, -0.024, -0.139) * warmth, face);
 }
 
 // On paved cells the unused sector darkness carries the eight missing
 // neighbours (assets::markPavingEdges). A missing diagonal rounds the inside
 // corner of a bend even when both of its adjoining edges are shared.
-float pavingWear(float darkness, vec2 uv, float coarse, float grain, float value)
+float pavingWear(float darkness, vec2 uv, float coarse, float fine, float value)
 {
 	float mask = floor(0.5 - darkness);
 	if (mask <= 0.0)
@@ -28,8 +47,9 @@ float pavingWear(float darkness, vec2 uv, float coarse, float grain, float value
 	vec4 nearCorner = mix(vec4_splat(1.0), d + d.yzwx, corners);
 	vec4 nearest = min(nearEdge, nearCorner);
 	float radius = sqrt(min(min(nearest.x, nearest.y), min(nearest.z, nearest.w)));
-	// Ground detail is continuous in map space. Let dirt creep further
-	// along the darker joints, leaving the stone faces readable.
-	float wear = clamp(0.16 + coarse * 0.09 + grain * 0.13 + (0.42 - value) * 0.18, 0.07, 0.32);
-	return 1.0 - smoothstep(0.008, wear, radius);
+	// Ground detail is continuous in map space. Let grit reach another
+	// two courses down recessed joints before it covers the stone faces.
+	float shoulder = clamp(0.14 + coarse * 0.105 + fine * 0.085, 0.075, 0.27);
+	float joint = 1.0 - smoothstep(0.22, 0.46, value);
+	return 1.0 - smoothstep(0.008, shoulder + 0.135 * joint, radius);
 }

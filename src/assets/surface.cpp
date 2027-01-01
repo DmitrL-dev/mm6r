@@ -419,14 +419,21 @@ std::optional<WallTiles> wallTiles(const MeshBatch& source, std::span<const u32>
     return tiles;
 }
 
-void windows(Edges& edges, u16 sector, const MeshBatch& source, std::span<const u32> lines, Vec3 normal) {
+void windows(Edges& edges, u16 sector, const MeshBatch& source, std::span<const u32> lines, Vec3 normal,
+             std::span<const DoorPanel> entrances) {
     const auto tiles = wallTiles(source, lines);
     if (!tiles)
         return;
     const auto& face = source.vertices[lines.front()];
-    const Vec3 up(0, 0, 1), across = glm::normalize(tiles->step);
-    const auto beam = [&](Vec3 a, Vec3 b, float half, float depth, Finish finish = Wood) {
-        edges[sector].push_back({a, b, normal, face.darkness, face.sector, half, depth, finish});
+    // Run the mouldings left to right even on mirrored bays. BelowCoping
+    // then omits the top face, never the visible underside of the course.
+    const Vec3 half = tiles->step * (glm::cross(normal, tiles->step).z > 0 ? .405f : -.405f);
+    const Vec3 across = glm::normalize(half), out = glm::cross(across, kUp);
+    const Vec3 rise = kUp * (tiles->height * .505f);
+    const float reach = glm::length(half) + 8;
+    const auto beam = [&](Vec3 a, Vec3 b, float radius, float depth, Finish finish, Mount mount) -> Edge& {
+        return edges[sector].emplace_back(
+            Edge{a, b, out, face.darkness, face.sector, radius, depth, finish, false, mount});
     };
     // Match streetMap's opening. Keep all members outside the glass except
     // the narrow mullion along the painted meeting stile.
@@ -438,19 +445,40 @@ void windows(Edges& edges, u16 sector, const MeshBatch& source, std::span<const 
             if (u + 0.02f < tiles->left) {
                 continue;
             }
-            const Vec3 a = tiles->at(u + 0.095f, v + 0.62f), b = tiles->at(u + 0.905f, v + 0.62f);
-            const Vec3 rise = up * (tiles->height * 0.505f);
-            beam(a - across * 7.0f - up * 4.0f, b + across * 7.0f - up * 4.0f, 4, 16, Stone);
-            beam(a + rise - across * 6.0f + up * 4.0f, b + rise + across * 6.0f + up * 4.0f, 4, 11);
-            beam(a + rise - across * 8.0f + up * 9.5f, b + rise + across * 8.0f + up * 9.5f, 1.5f, 14);
-            const auto centre = (a + b) * 0.5f;
-            beam(centre, centre + rise, 1.7f, 6);
+            const auto centre = tiles->at(u + .5f, v + .62f);
+            // The added entrance and its projecting door head arrive after
+            // the trim. Only skip the affected bay on a multi-storey wall.
+            if (std::ranges::any_of(entrances, [&](const DoorPanel& door) {
+                    const auto d = door.centre - centre;
+                    return glm::dot(out, door.outward) > .99f && std::abs(glm::dot(d, out)) < 16 &&
+                           std::abs(glm::dot(d, across)) < reach + .5f * door.width + 18 &&
+                           d.z + .5f * door.height + 15 > -28 && d.z - .5f * door.height < rise.z + 11;
+                }))
+                continue;
+
+            const auto a = centre - half, b = centre + half;
+            // A projecting drip on a narrower stone bed. Its flat top runs
+            // 10.24 units out from the wall, enough to seat both jambs.
+            beam(a - across * 4.f - kUp * 6.5f, b + across * 4.f - kUp * 6.5f, 1.5f, 10, Stone,
+                 Mount::BelowCoping);
+            beam(a - across * 7.f - kUp * 2.5f, b + across * 7.f - kUp * 2.5f, 2.5f, 16, Stone, Mount::Wall);
+            beam(a + rise - across * 7.f + kUp * 4.f, b + rise + across * 7.f + kUp * 4.f, 4, 12, Wood,
+                 Mount::BelowCoping);
+            beam(a + rise - across * 8.f + kUp * 9.f, b + rise + across * 8.f + kUp * 9.f, 2, 14, Wood,
+                 Mount::Wall);
+            beam(centre, centre + rise, 1.7f, 6, Wood, Mount::Housed);
             for (const float sign : {-1.0f, 1.0f}) {
                 const Vec3 edge = sign < 0 ? a : b;
                 const Vec3 jamb = edge + across * (sign * 3.0f);
-                beam(jamb, jamb + rise, 3, 10);
+                beam(jamb, jamb + rise + kUp * 1.5f, 3, 10, Wood, Mount::Housed);
+                // House the knee in a wall block at its foot and in the
+                // underside of the drip at its head. Leave the planter clear.
                 const Vec3 support = edge - across * (sign * 12.0f);
-                beam(support - up * 26.0f, support - up * 7.0f + normal * 10.0f, 4, 5);
+                auto& block = beam(support - kUp * 28.f, support - kUp * 7.f, 4.6f, 5.5f, Wood, Mount::Wall);
+                block.buriedEnd = true;
+                auto& knee = beam(support - kUp * 24.f + out * .5f, support - kUp * 2.5f + out * 8.f, 3.5f,
+                                  4.5f, Wood, Mount::Bracket);
+                knee.buriedStart = true;
             }
         }
     }
@@ -1619,7 +1647,7 @@ void cottageChimneys(std::vector<Spire>& towers, const BuildingFaces& faces, con
 // The mesh builder records every closed polygon as a run of line pairs.
 // Work on original edges only, independent of the triangle fan inside.
 void mould(Edges& edges, u16 sector, const MeshBatch& source, std::span<const u32> lines, bool outdoors,
-           bool window, HipRoofs* roofs = nullptr) {
+           bool window, HipRoofs* roofs = nullptr, std::span<const DoorPanel> entrances = {}) {
     if (lines.size() < 6) {
         return;
     }
@@ -1634,7 +1662,7 @@ void mould(Edges& edges, u16 sector, const MeshBatch& source, std::span<const u3
     }
     if (window && std::abs(normal.z) < 0.001f &&
         !std::ranges::binary_search(source.clickableFaces, lines.front())) {
-        windows(edges, sector, source, lines, normal);
+        windows(edges, sector, source, lines, normal, entrances);
         return;
     }
     float low = first.z, high = first.z;
@@ -1960,7 +1988,8 @@ std::size_t addArchitecture(WorldMesh& mesh, std::span<const data::DlvDoor> door
                         }
                     }
                     if (!fitted)
-                        mould(edges, range.sector, source, outline, mesh.faces.empty(), glazed);
+                        mould(edges, range.sector, source, outline, mesh.faces.empty(), glazed, nullptr,
+                              timber.entrances);
                 }
                 first = j + 1;
             }

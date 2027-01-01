@@ -88,3 +88,69 @@ float cloudDensity(vec2 at)
 	float threshold = cloudThreshold();
 	return smoothstep(threshold, threshold + mix(0.12, 0.3, u_clouds.y), d);
 }
+
+// Value and change towards the light in one cell. Work out all four
+// corners together. The two permutations of lattice(x,y) reduce to
+// 34 * (x*x + (x+y)*(x+y)) + x+y modulo 289 since 34*34 is a multiple
+// of 289. Even the far corner (289,289) is below 2^24.
+vec2 cloudCell(vec2 p, vec2 light)
+{
+	vec2 i = mod(floor(p), 289.0);
+	float s = i.x + i.y;
+	float a = 34.0 * (i.x * i.x + s * s) + s;
+	float up = 68.0 * s + 35.0;
+	float right = up + 68.0 * i.x + 34.0;
+	vec4 h = mod(vec4(a, a + right, a + up, a + right + up + 68.0), 289.0) / 289.0;
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	vec2 rows = mix(h.xz, h.yw, u.x);
+	vec2 slope = vec2(mix(h.y - h.x, h.w - h.z, u.y), rows.y - rows.x);
+	return vec2(mix(rows.x, rows.y, u.y), 6.0 * dot(light, slope * f * (1.0 - f)));
+}
+
+vec2 cloudTurn(vec2 p)
+{
+	return vec2(2.0 * p.x - p.y, p.x + 2.0 * p.y);
+}
+
+// First two terms of fbm. Turn the light with each octave. Its horizontal
+// length tends to zero as the light passes overhead.
+vec2 cloudBody(vec2 p, vec2 light)
+{
+	return 0.5 * cloudCell(p, light) + 0.25 * cloudCell(cloudTurn(p), cloudTurn(light));
+}
+
+// Low pass for the rough reflection. Keep the same base as the sky.
+vec2 cloudRelief(vec2 p, vec3 sun, vec3 moon)
+{
+	vec2 light = mix(moon.xy, sun.xy, smoothstep(-0.11, 0.02, sun.z));
+	vec2 body = cloudBody(p, light);
+	return vec2(body.x, 0.18 - 0.48 * body.x - 0.72 * body.y);
+}
+
+// Two sections of the same bank along the sight line. The underside
+// keeps the five octaves that cast the shadow. The upper section is
+// smoother and farther away. Limit the slant distance at low elevation
+// so its crests stay attached to their bases.
+void cloudSections(vec2 at, vec3 ray, vec2 light, out vec2 base, out vec2 crest)
+{
+	vec2 cell = at * u_skyPlane.y + u_skyPlane.zw;
+	vec2 p = cell + vec2(0.0, u_clouds.w * 0.002);
+	vec2 body = cloudBody(p, light);
+	vec2 q = cloudTurn(cloudTurn(p));
+	vec2 lobe = cloudCell(q, cloudTurn(cloudTurn(light)));
+	q = cloudTurn(q);
+	float fine = 0.0625 * noise(q) + 0.03125 * noise(cloudTurn(q));
+	float detail = fbm(cell * 3.0 - vec2(u_clouds.w * 0.004, 0.0), 2);
+	base.x = 0.75 * ((body.x + 0.125 * lobe.x + fine) / 0.96875) + 0.25 * detail;
+	// Filter the slope more than the silhouette. Tiny ripples break up
+	// the edge but do not cast dark bands across the whole cloud.
+	base.y = body.y + 0.052 * lobe.y;
+	crest = base;
+	if (u_clouds.x > 0.105)
+	{
+		float rise = mix(0.255, 0.16, u_clouds.y) * inversesqrt(ray.z * ray.z + 0.16);
+		vec2 top = cloudBody(p + ray.xy * rise, light) / 0.75;
+		crest = mix(base, top, 0.73);
+	}
+}

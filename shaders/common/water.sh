@@ -211,19 +211,35 @@ vec3 waterSky(vec3 ray, vec2 origin)
 // world shows (`near` rgb, as much as w), it, not the sky.
 vec3 waterSurface(vec3 base, vec3 at, vec3 towardsEye, vec3 normal, vec4 haze, vec4 near)
 {
+	bool modern = u_sun.w > 0.5;
 	vec3 mirrored = reflect(-towardsEye, normal);
-	// A wave cannot mirror what lies below the horizon: the sky just above it.
-	mirrored.z = max(abs(mirrored.z), 0.01);
+	// A downward ray meets another wave. Use the horizon there rather
+	// than folding a second image of bright clouds over the crest.
+	mirrored.z = max(modern ? mirrored.z : abs(mirrored.z), 0.01);
 	vec3 sky = mix(waterSky(normalize(mirrored), at.xy), haze.rgb, haze.w);
-	sky = mix(sky, near.rgb, near.a);
 	float facing = clamp(dot(normal, towardsEye), 0.0, 1.0);
-	if (u_sun.w > 0.5)
+	if (modern)
 	{
+		// The half-resolution mirror is cleared to transparent black.
+		// Filtering across a silhouette already weights its RGB by coverage.
+		sky = near.rgb + sky * (1.0 - near.a);
 		// At grazing angles a trough is masked by neighbouring crests.
 		// Blend towards the mean normal before evaluating Fresnel.
 		float below = clamp(towardsEye.z, 0.0, 1.0);
 		facing = mix(below, facing, mix(0.26, 0.84, smoothstep(0.0, 0.55, below)));
+		// Sun-facing wave slopes admit more light into the water. Keep
+		// the response in the lit body colour, including the shallow banks.
+		float flank = clamp(dot(normal.xy, u_sun.xy), -0.28, 0.28) *
+		              smoothstep(0.0, 0.2, u_sun.z) * (1.0 - u_clouds.x);
+		vec3 body = base * (0.75 + vec3(0.22, 0.57, 0.48) * flank);
+		// Fresnel apportions light. The scene and the mirror both use
+		// the world's display transfer (gamma 2).
+		float grazing = 1.0 - facing;
+		float g2 = grazing * grazing;
+		float reflected = 0.02 + 0.98 * g2 * g2 * grazing;
+		return sqrt(mix(body * body, sky * sky, reflected));
 	}
+	sky = mix(sky, near.rgb, near.a);
 	float share = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
 	return mix(base * 0.75, sky, share);
 }
@@ -285,15 +301,16 @@ vec3 sunOnWater(vec3 towardsEye, vec4 waves, float light)
 // Where a fountain's water falls into its pool (u_splashes) at `at`: rings
 // of ripples running out from the line it falls along, both ways, fading as
 // they go, and foam broken along that line. xy: the slope they add, z: the
-// foam.
-vec3 splashes(vec3 at)
+// foam. Bend the crests with the resolved water slope. Suppress rings
+// shorter than two pixels using the footprint from before the alpha test.
+vec3 splashes(vec3 at, vec2 slope, float footprint)
 {
 	vec3 sum = vec3_splat(0.0);
 	for (int i = 0; i < 8; ++i)
 	{
 		vec4 splash = u_splashes[i];
 #ifdef MM6R_FRAME_DATA_SH
-		// Only the world pass sees carved fountains. Outside, the indoor
+		// Only the Modern world pass sees carved fountains. Outside, the indoor
 		// drop texels hold each jet's impact, radius and phase. No reads
 		// over the sea or beyond the reach of the outgoing ripples.
 		if (splash.z < 0.0 && abs(at.z - splash.w) < 8.0)
@@ -304,17 +321,25 @@ vec3 splashes(vec3 at)
 				for (int j = 0; j < 4; ++j)
 				{
 					vec4 jet = frameDrop(4 * i + j);
-					vec2 p = (at.xy - jet.xy) / max(jet.z, 0.001);
+					float radius = max(jet.z, 0.001);
+					vec2 p = (at.xy - jet.xy) / radius;
 					float r = length(p);
 					if (r < 36.0)
 					{
 						float fade = 1.0 - r / 36.0;
-						float crest = cos(0.94 * r - 12.56637 * u_water.y + jet.w);
-						sum.xy += p / max(r, 1.0) * (0.23 * fade * fade * crest);
-						float foam = 0.085 * fade * smoothstep(0.65, 1.0, crest);
+						vec2 radial = p / max(r, 1.0);
+						float resolved = 1.0 - smoothstep(1.0, 3.2, footprint / radius);
+						float bend = clamp(4.0 * dot(radial, slope), -1.0, 1.0);
+						float crest = cos(0.94 * r - 12.56637 * fract(u_water.y) + jet.w + bend);
+						float ripple = fade * fade * resolved;
+						sum.xy += radial * (0.23 * ripple * crest);
+						// The impact aerates the pool. Only short arcs of the
+						// outward ripples carry bubbles away from the jet.
+						float foam = 0.060 * ripple * smoothstep(0.42, 0.98, crest) * (0.5 + 0.5 * bend);
 						if (r < 8.0)
 						{
-							float churn = noise(p * 0.44 + vec2(1.4, -1.8) * u_water.y + vec2_splat(jet.w));
+							vec2 drift = vec2(18.0, -22.0) * (u_water.y * (289.0 / 3600.0));
+							float churn = mix(0.5, noise(p * 0.44 + drift + vec2_splat(jet.w)), resolved);
 							foam += (0.35 + 0.54 * churn) * (1.0 - smoothstep(1.0, 4.0 + 4.0 * churn, r));
 						}
 						sum.z = max(sum.z, foam);
@@ -335,8 +360,26 @@ vec3 splashes(vec3 at)
 				const float speed = 23.0; // map units a second
 				vec2 way = (d > 0.001 ? off / d : vec2(1.0, 0.0)) * (ring < 0.0 ? -1.0 : 1.0);
 				float fade = exp(-away / 50.0);
-				sum.xy += way * (0.25 * fade * cos(k * (away - speed * u_water.y)));
-				float broken = 0.55 + 0.45 * noise(at.xy / 6.0 + vec2(u_water.y * 3.0, u_water.y * -2.0));
+				float phase = k * (away - speed * u_water.y);
+				vec2 drift = vec2(u_water.y * 3.0, u_water.y * -2.0);
+				float detail = 1.0;
+				if (u_sun.w > 0.5)
+				{
+					// Sprite fountains use the same filtering. Fit full cycles
+					// of both the ripple and the noise lattice into the hour.
+					float turns = floor(k * speed * 3600.0 / 6.2831853 + 0.5);
+					phase = k * away - 6.2831853 * fract(u_water.y * (turns / 3600.0));
+					phase += clamp(4.0 * dot(way, slope), -1.0, 1.0);
+					drift = vec2(37.0, -25.0) * (u_water.y * (289.0 / 3600.0));
+					detail = 1.0 - smoothstep(2.0, 6.0, footprint);
+					fade *= detail;
+				}
+				sum.xy += way * (0.25 * fade * cos(phase));
+				float broken = 0.55 + 0.45 * noise(at.xy / 6.0 + drift);
+				if (u_sun.w > 0.5)
+				{
+					broken = mix(0.775, broken, detail);
+				}
 				sum.z = max(sum.z, (1.0 - smoothstep(3.0, 18.0, away)) * broken);
 			}
 		}

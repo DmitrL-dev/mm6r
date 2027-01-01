@@ -179,6 +179,32 @@ TEST_CASE("Volume: plant geometry is repeatable and occupies all three axes") {
     }
 }
 
+void checkTreeRoots(const assets::ModelPart& close, const assets::ModelPart& far) {
+    const auto roots = [](const assets::ModelPart& mesh) {
+        std::vector<Vec2> toes;
+        float narrowest = 80;
+        for (std::size_t i = 0; i < mesh.positions.size(); ++i) {
+            const auto p = mesh.positions[i];
+            if (p.z > 0.001f || mesh.uvs[i].x >= 0.2f)
+                continue;
+            const float radius = glm::length(Vec2(p));
+            narrowest = std::min(narrowest, radius);
+            // On the 80-wide tree, count ground contacts beyond two trunk radii.
+            // The first and last vertices coincide at the bark texture seam.
+            if (radius > 6.4f && std::ranges::find(toes, Vec2(p)) == toes.end())
+                toes.emplace_back(p);
+        }
+        CHECK(narrowest < 5);
+        CHECK(toes.size() >= 4u);
+        return toes;
+    };
+    const auto high = roots(close);
+    const auto low = roots(far);
+    REQUIRE(low.size() == high.size());
+    for (const auto p : high)
+        CHECK(std::ranges::any_of(low, [p](Vec2 q) { return glm::length(p - q) < 0.001f; }));
+}
+
 TEST_CASE("Volume: leafy tips use the cutout and distant sprays stay on the same branches") {
     const auto midribs = [](const assets::ModelPart& mesh) {
         std::vector<Vec3> points;
@@ -201,6 +227,7 @@ TEST_CASE("Volume: leafy tips use the cutout and distant sprays stay on the same
         const auto far = assets::plantVolume(image, assets::Plant::Tree, variant, true);
         CHECK(close.indices.size() <= 3u * 12424u);
         CHECK(far.indices.size() <= 3u * 2064u);
+        checkTreeRoots(close, far);
         const auto high = midribs(close);
         const auto low = midribs(far);
         REQUIRE(high.size() == 40u * 19u);

@@ -17,10 +17,15 @@ float luma(vec3 c)
 	return dot(c, vec3(0.24, 0.66, 0.10));
 }
 
-float depthAt(vec2 uv)
+float depthRatio(vec2 uv)
 {
 	float z = texture2DLod(s_worldDepth, uv, 0.0).r;
-	return u_lens.x / max(1.0 - z * (1.0 - u_lens.x / u_lens.y), 0.00001);
+	return max(1.0 - z * (1.0 - u_lens.x / u_lens.y), 0.00001);
+}
+
+float depthAt(vec2 uv)
+{
+	return u_lens.x / depthRatio(uv);
 }
 
 // Estimate the direction of high contrast edges and integrate along them.
@@ -115,7 +120,10 @@ vec3 smoothEdges(vec2 p, vec2 d, float z, vec3 centre)
 // silhouettes and cap the screen radius when close to a wall.
 float horizon(vec2 p, vec2 stepUV, float radius, float centre)
 {
-	vec2 delta = vec2(centre - depthAt(p + stepUV), centre - depthAt(p - stepUV));
+	// Inverse depth is affine across a projected plane. Measure both
+	// slopes at the centre depth so even a steep ramp cancels exactly.
+	vec2 ratio = vec2(depthRatio(p + stepUV), depthRatio(p - stepUV));
+	vec2 delta = (ratio * (centre / u_lens.x) - 1.0) * centre;
 	vec2 slopes = delta * inversesqrt(delta * delta + vec2_splat(radius * radius));
 	// Close to an indoor surface the pixel cap shrinks each sample's
 	// reach in world space. Match its depth range to that shorter reach
@@ -185,7 +193,8 @@ void main()
 	c += outside * shadow * (vec3(0.011, 0.018, 0.022) - c * 0.062);
 	c = max(vec3_splat(0.0), c * 1.075 - 0.012);
 	vec3 high = max(c - 0.72, vec3_splat(0.0));
-	c = min(c, vec3_splat(0.72)) + 0.28 * high / (high + 0.23);
+	// Match the slope of the linear segment at the start of the shoulder.
+	c = min(c, vec3_splat(0.72)) + 0.28 * high / (high + 0.28);
 	vec2 corner = p - 0.5;
 	c *= 1.0 - 0.10 * smoothstep(0.09, 0.48, dot(corner, corner));
 	gl_FragColor = vec4(c, 1.0);

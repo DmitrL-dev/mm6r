@@ -209,111 +209,78 @@ vec3 northernLights(vec3 ray, bool reflected)
 	return tint * (share * sheet * rays);
 }
 
-// Cirrus sits above the weather layer. Bend the projection towards
-// the horizon and shear the coordinates with whole coefficients so the
-// wind can wrap by 289 cells without the streaks jumping.
-vec3 cirrus(vec3 colour, vec3 ray, vec2 origin, vec3 sun, float day)
+// High ice still catches the sun after it has left the lower banks.
+// Intersect a curved shell so even low rays cross successive wisps.
+vec3 cirrus(vec3 colour, vec3 ray, vec2 origin, vec3 sun)
 {
-	float visible = smoothstep(0.035, 0.23, ray.z) * (1.0 - u_clouds.x) * day;
+	float highDay = smoothstep(-0.165, 0.045, sun.z);
+	float visible = smoothstep(0.018, 0.21, ray.z) * (1.0 - u_clouds.x) * highDay;
 	if (visible > 0.001)
 	{
-		vec2 p = origin * 0.000037 + ray.xy * (1.32 * inversesqrt(ray.z * ray.z + 0.072)) + u_skyPlane.zw;
-		// The fibres shear even in still air. Advance their shape on the
-		// same game clock as the weather layer, once around the lattice.
+		float reach = 2.72 / (ray.z + sqrt(ray.z * ray.z + 0.17));
+		vec2 p = origin * 0.000037 + ray.xy * reach + u_skyPlane.zw;
+		// Broad curls gather and comb the fine fibres. All transforms of
+		// drift and phase are integral at the 289-cell wrap.
 		float phase = u_clouds.w * 0.002;
-		vec2 streak = vec2(p.x + p.y + phase, 3.0 * p.y - p.x);
-		float field = fbm(streak + 0.24 * noise(p * 2.0 - vec2(0.0, phase)), 4);
-		float veil = smoothstep(0.43, 0.79, field);
-		vec3 tint = mix(vec3(0.943, 0.495, 0.322), vec3(0.925, 0.931, 0.948), smoothstep(0.01, 0.32, sun.z));
-		colour = mix(colour, tint, veil * visible * 0.34);
+		float curl = fbm(p - vec2(0.0, phase), 2);
+		vec2 streak = vec2(p.x + p.y + phase, 5.0 * p.y - 3.0 * p.x + 1.55 * curl);
+		float fibres = fbm(streak, 3);
+		float veil = smoothstep(0.32, 0.71, curl) * smoothstep(0.27, 0.75, fibres);
+		float facing = 0.5 + 0.5 * dot(ray.xy, sun.xy);
+		vec3 blush = mix(vec3(0.682, 0.455, 0.528), vec3(1.08, 0.598, 0.32), facing);
+		vec3 tint = mix(blush, vec3(0.925, 0.931, 0.948), smoothstep(0.01, 0.32, sun.z));
+		colour = mix(colour, tint, veil * visible * 0.44);
 	}
 	return colour;
 }
 
-// Value and change towards the light in one cell. Work out all four
-// corners together. The two permutations of lattice(x,y) reduce to
-// 34 * (x*x + (x+y)*(x+y)) + x+y modulo 289 since 34*34 is a multiple
-// of 289. Even the far corner (289,289) is below 2^24.
-vec2 cloudCell(vec2 p, vec2 light)
-{
-	vec2 i = mod(floor(p), 289.0);
-	float s = i.x + i.y;
-	float a = 34.0 * (i.x * i.x + s * s) + s;
-	float up = 68.0 * s + 35.0;
-	float right = up + 68.0 * i.x + 34.0;
-	vec4 h = mod(vec4(a, a + right, a + up, a + right + up + 68.0), 289.0) / 289.0;
-	vec2 f = fract(p);
-	vec2 u = f * f * (3.0 - 2.0 * f);
-	vec2 rows = mix(h.xz, h.yw, u.x);
-	vec2 slope = vec2(mix(h.y - h.x, h.w - h.z, u.y), rows.y - rows.x);
-	return vec2(mix(rows.x, rows.y, u.y), 6.0 * dot(light, slope * f * (1.0 - f)));
-}
-
-vec2 cloudTurn(vec2 p)
-{
-	return vec2(2.0 * p.x - p.y, p.x + 2.0 * p.y);
-}
-
-// First two terms of fbm, shared by the sky and its rough reflection.
-// Turn the light with each octave. Keep its horizontal length so that
-// the two sides meet smoothly in brightness as the light passes overhead.
-vec2 cloudRelief(vec2 p, vec3 sun, vec3 moon)
-{
-	vec2 light = mix(moon.xy, sun.xy, smoothstep(-0.11, 0.02, sun.z));
-	vec2 body = 0.5 * cloudCell(p, light) + 0.25 * cloudCell(cloudTurn(p), cloudTurn(light));
-	// Thick centres receive less light from above. The side on which
-	// the density falls towards the light is brighter.
-	return vec2(body.x, 0.18 - 0.48 * body.x - 0.72 * body.y);
-}
-
-// The base is the same field that casts shadows on the ground. Probe
-// the broader shapes higher on the ray for the crowns.
+// Composite the shaded underside in front of the higher sunlit lobes.
 vec3 weatherClouds(vec3 colour, vec3 ray, vec2 at, vec3 sun, vec3 moon, float moonlight)
 {
 	float cover = u_clouds.x;
-	float visibility = smoothstep(0.062, 0.32, ray.z) * smoothstep(0.0, 0.14, cover);
+	float visibility = smoothstep(0.023, 0.18, ray.z) * smoothstep(0.0, 0.14, cover);
 	if (visibility <= 0.0)
 	{
 		return colour;
 	}
-	// Keep all five octaves of the body. The smaller detail field starts
-	// at triple frequency, so two octaves already resolve its edges.
-	vec2 cell = at * u_skyPlane.y + u_skyPlane.zw;
-	vec2 p = cell + vec2(0.0, u_clouds.w * 0.002);
-	vec2 relief = cloudRelief(p, sun, moon);
-	vec2 q = cloudTurn(cloudTurn(p));
-	float body = relief.x + 0.125 * noise(q);
-	q = cloudTurn(q);
-	body += 0.0625 * noise(q);
-	body += 0.03125 * noise(cloudTurn(q));
-	float field = 0.75 * (body / 0.96875) + 0.25 * fbm(cell * 3.0 - vec2(u_clouds.w * 0.004, 0.0), 2);
+	visibility *= 0.57 + 0.43 * smoothstep(0.09, 0.35, ray.z);
+	vec2 base, crest;
+	vec2 light = mix(moon.xy, sun.xy, smoothstep(-0.11, 0.02, sun.z));
+	cloudSections(at, ray, light, base, crest);
 	float edge = cloudThreshold();
-	float base = smoothstep(edge - 0.062, edge + mix(0.085, 0.22, u_clouds.y), field);
-	float crown = 0.0;
-	if (cover > 0.105)
-	{
-		float top = fbm(p + ray.xy * 0.38, 2);
-		crown = smoothstep(edge - 0.02, edge + 0.17, mix(top, field, 0.42)) * smoothstep(0.105, 0.19, cover);
-	}
-	float density = base + (1.0 - base) * crown * 0.84;
+	float low = smoothstep(edge - 0.049, edge + mix(0.064, 0.19, u_clouds.y), base.x);
+	float high = smoothstep(edge - 0.014, edge + mix(0.119, 0.20, u_clouds.y), crest.x);
+	high *= (1.0 - low) * smoothstep(0.105, 0.19, cover);
+	float density = low + high;
 	if (density > 0.001)
 	{
-		float depth = smoothstep(0.30, 0.80, field);
-		// Keep unit contrast in the midtones. Roll off both ends so the
-		// sunlit rims retain their gradients where crown and slope add up.
-		float lit = 0.65 + relief.y + 0.16 * (crown - base);
-		lit = smoothstep(-0.25, 1.25, lit + 0.24 * (1.0 - base) - 0.22 * depth);
+		// Estimate the density a short way towards the light from the
+		// local slope. A falling density opens the flank to direct light.
+		// In overcast skies keep some relief inside the unbroken layer.
+		float middle = max(edge, 0.36);
+		float under = 1.0 - smoothstep(middle - 0.105, middle + 0.225, base.x + 0.46 * base.y);
+		float above = 1.0 - smoothstep(middle - 0.065, middle + 0.29, crest.x + 0.34 * crest.y);
+		float depth = smoothstep(0.27, 0.8, base.x);
+		under = 0.10 + 0.70 * under + 0.16 * (1.0 - depth) + 0.10 * (1.0 - low);
+		above = 0.46 + 0.54 * above;
+		float topShare = high / density;
+		float lit = mix(under, above, topShare);
 		float rain = smoothstep(0.57, 1.0, cover);
 		float warm = smoothstep(-0.02, 0.31, sun.z);
-		vec3 shade = mix(vec3(0.262, 0.201, 0.292), vec3(0.391, 0.48, 0.593), warm);
-		vec3 white = mix(vec3(1.0, 0.547, 0.29), vec3(1.01, 0.984, 0.932), warm);
-		float glare = 1.0 / (1.0 + 20.0 * max(1.0 - dot(ray, sun), 0.0));
+		vec3 shade = mix(vec3(0.275, 0.197, 0.317), vec3(0.35, 0.448, 0.588), warm);
+		vec3 white = mix(vec3(1.06, 0.517, 0.251), vec3(1.04, 1.016, 0.973), warm);
+		// Forward scattering peaks on thin edges facing the sun. Rain
+		// diffuses the narrow lobe before it reaches the viewer.
+		float glare = 1.0 / (1.0 + 17.0 * max(1.0 - dot(ray, sun), 0.0));
 		vec3 bright = mix(shade, white, lit);
-		bright += white * (glare * (1.0 - density) * 0.43);
+		bright += white * ((0.11 * lit + 0.72 * glare) * (1.0 - density) * (1.0 - rain));
 		bright *= 1.0 - rain * 0.415 - 0.13 * u_atmosphere.x;
 		bright = mix(bright, vec3(0.725, 0.781, 0.839), u_atmosphere.y * 0.53);
 		vec3 dark = vec3(0.021, 0.035, 0.07) + vec3(0.094, 0.129, 0.187) * (moonlight * lit);
-		vec3 cloud = mix(dark, bright, smoothstep(-0.115, 0.152, sun.z));
+		// At dusk the last light retreats from the base to the crest.
+		float day = smoothstep(-0.115, 0.152, sun.z);
+		float last = smoothstep(-0.148, 0.024, sun.z);
+		vec3 cloud = mix(dark, bright, mix(day, last, 0.28 * lit + 0.72 * topShare));
 		colour = mix(colour, cloud, density * visibility);
 	}
 	return colour;
@@ -510,7 +477,7 @@ vec3 skyColour(vec3 ray, vec2 origin, bool modern)
 		eclipse *= smoothstep(-0.056, 0.044, sun.z);
 		colour = skyLights(colour, ray, sun, moon, moonlight, day, behindMoon, eclipse);
 		colour = mix(colour, background, smoothstep(0.74, 0.97, u_clouds.x));
-		colour = cirrus(colour, ray, origin, sun, day);
+		colour = cirrus(colour, ray, origin, sun);
 		colour = weatherClouds(colour, ray, at, sun, moon, moonlight);
 		colour *= 1.0 - 0.68 * eclipse * smoothstep(0.0, 0.24, ray.z);
 		colour = rainbows(colour, ray, sun);

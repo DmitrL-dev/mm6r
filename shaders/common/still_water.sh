@@ -19,10 +19,25 @@
 
 // The surface at `at` (map units on the floor) `seconds` on: xy how it leans
 // (a slope each way), z the glint on the rings' crests.
-vec3 stillWater(vec2 at, float seconds)
+vec3 stillWater(vec2 at, float seconds, bool modern)
 {
-	vec2 lean = 0.06 * vec2(sin(at.x * 0.006 + seconds * 0.5 + 1.7 * sin(at.y * 0.004 + seconds * 0.3)),
-		sin(at.y * 0.007 - seconds * 0.45 + 1.7 * sin(at.x * 0.005 - seconds * 0.35)));
+	// All four rates are multiples of 0.05 radians/s. Round that
+	// fundamental to 29 turns so the sway joins across the hourly wrap.
+	float t = modern ? seconds * (29.0 * 6.2831853 / (0.05 * 3600.0)) : seconds;
+	vec2 lean = 0.06 * vec2(sin(at.x * 0.006 + t * 0.5 + 1.7 * sin(at.y * 0.004 + t * 0.3)),
+		sin(at.y * 0.007 - t * 0.45 + 1.7 * sin(at.x * 0.005 - t * 0.35)));
+	float resolved = 1.0;
+	if (modern)
+	{
+		// The long sway survives at a grazing angle. Fade the short
+		// rings before the pixel spans half a cycle, then skip the drops.
+		float pixel = max(length(dFdx(at)), length(dFdy(at)));
+		resolved = 1.0 - smoothstep(0.9, 3.0, pixel * STILL_CRESTS);
+		if (resolved <= 0.0)
+		{
+			return vec3(lean, 0.0);
+		}
+	}
 	float glint = 0.0;
 	for (int i = 0; i < STILL_DROPS; ++i)
 	{
@@ -41,6 +56,12 @@ vec3 stillWater(vec2 at, float seconds)
 		}
 		// A train of crests behind the front, the rings fading as they go.
 		float train = exp(-x * x / 2400.0);
+		if (modern)
+		{
+			// Taper the leading slope to zero at the cutoff and soften
+			// its direction change through the centre of impact.
+			train *= resolved * (1.0 - smoothstep(0.0, 30.0, x)) * smoothstep(0.0, 6.0, d);
+		}
 		float fade = exp(-age * 0.8) * smoothstep(0.0, 0.15, age) * 80.0 / (80.0 + d) * drop.w;
 		lean += (off / d) * cos(x * STILL_CRESTS) * train * fade * 1.2;
 		glint += max(sin(x * STILL_CRESTS), 0.0) * train * fade * 0.5;

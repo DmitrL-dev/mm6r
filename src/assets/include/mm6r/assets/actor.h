@@ -91,9 +91,9 @@ enum Joint : u8 {
     JointCount
 };
 
-// Passed in v_range.y by vs_skin. The wet eye surfaces and equipment
-// keep their own ordinary roughness and metalness response.
-enum class ActorMaterial : i8 { Hair = -1, Default = 0, Skin = 1 };
+// Passed in v_range.y by vs_skin. A wet eye reflects the environment
+// differently from equipment, even when both have the same roughness.
+enum class ActorMaterial : i8 { Hair = -1, Default = 0, Skin = 1, Cornea = 2 };
 
 struct Binding {
     Joint first, second;

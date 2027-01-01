@@ -1465,7 +1465,9 @@ TEST_CASE("Surface: exterior window trim follows tiled UVs and leaves both panes
     auto single = wall(1);
     const auto one = addArchitecture(single, {}, window);
     REQUIRE(one > 0);
+    CHECK(one <= 160);
     const auto& frame = single.batches.back();
+    CHECK(frame.vertices.size() <= 288);
     CHECK(std::ranges::all_of(frame.vertices, [](const auto& p) { return p.v < 1; }));
     constexpr float sill = 256 * (1 - 0.62f), head = 256 * (1 - 0.115f);
     CHECK(std::ranges::any_of(frame.vertices, [](auto p) { return p.y < -15 && p.z < sill; }));
@@ -1474,6 +1476,68 @@ TEST_CASE("Surface: exterior window trim follows tiled UVs and leaves both panes
         const bool clear = p.z <= sill + 0.01f || p.z >= head - 0.01f || p.x <= 12.17f || p.x >= 115.83f ||
                            std::abs(p.x - 64) <= 1.71f;
         REQUIRE(clear);
+    }
+    auto mirrored = wall(1, true);
+    REQUIRE(addArchitecture(mirrored, {}, window) == one);
+    for (const auto* trim : {&single.batches.back(), &mirrored.batches.back()}) {
+        unsigned blocks = 0, knees = 0;
+        bool bed = false, drip = false, underside = false;
+        for (const auto& p : trim->vertices) {
+            CHECK(p.y <= 0);
+            CHECK(p.y >= -16.01f);
+            if (onStrip(p.v, kStone)) {
+                bed |= p.ny < -.99f && std::abs(p.y + 10) < .01f && p.z < sill - 5;
+                drip |= p.ny < -.99f && std::abs(p.y + 16) < .01f && p.z > sill - 5;
+                underside |= p.nz < -.99f && std::abs(p.z - (sill - 8)) < .01f;
+                if (p.nz > .99f)
+                    CHECK(std::abs(p.z - sill) < .01f);
+            } else if (p.z < sill - 1) {
+                // Each knee starts inside its wall block and ends inside
+                // the cap. Keep the central 68 units for a hanging box.
+                CHECK(std::abs(p.x - 64) > 34);
+                const auto bit = p.x < 64 ? 1u : 2u;
+                if (p.y == 0 && std::abs(p.z - (sill - 28)) < .01f)
+                    blocks |= bit;
+                if (p.ny < -.9f && p.nz < -.3f) {
+                    if (p.z < sill - 20 && p.y > -5.5f)
+                        knees |= bit;
+                    if (p.z > sill - 5 && p.y < -10)
+                        knees |= bit << 2;
+                }
+            }
+        }
+        CHECK(blocks == 3);
+        CHECK(knees == 15);
+        CHECK(bed);
+        CHECK(drip);
+        CHECK(underside);
+    }
+    auto entrance = wall(2, true);
+    for (auto& p : entrance.batches.front().vertices) {
+        p.z *= 2;
+        p.v *= 2;
+    }
+    const std::array doors{DoorPanel{{64, 0, 112}, {0, -1, 0}, 80, 224}};
+    REQUIRE(addArchitecture(entrance, {}, window, nullptr, nullptr, {{}, doors}) == 3 * one);
+    for (const auto& p : entrance.batches.back().vertices)
+        CHECK((p.x > 128 || p.z > 256));
+    CHECK(entrance.batches.back().clickableFaces.empty());
+
+    // A narrow bay at a corner can lose a little plaster on all four
+    // sides. The cap and the feet must still stay inside the source wall.
+    auto corner = wall(1, true);
+    for (auto& p : corner.batches.front().vertices) {
+        p.u = .019f + .962f * p.u;
+        p.v = .049f + .722f * p.v;
+        p.x *= 113 * .962f / 128;
+        p.z *= 193 * .722f / 256;
+    }
+    REQUIRE(addArchitecture(corner, {}, window) == one);
+    for (const auto& p : corner.batches.back().vertices) {
+        CHECK(p.x > 0);
+        CHECK(p.x < 113 * .962f);
+        CHECK(p.z > 0);
+        CHECK(p.z < 193 * .722f);
     }
     auto repeated = wall(2.125f, true);
     REQUIRE(addArchitecture(repeated, {}, window) == 2 * one);

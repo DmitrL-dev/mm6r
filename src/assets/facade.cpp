@@ -12,14 +12,38 @@ namespace mm6r::assets {
 namespace {
 constexpr float kWindowLeft = 0.095f, kWindowTop = 0.115f, kWindowWidth = 0.81f, kWindowHeight = 0.505f;
 
-float paneCoverage(float u, float v, core::Rgba8 c) {
-    // Two pointed lights. The geometric opening excludes the sill,
-    // mullion and reveals even when they have a cool weathered finish.
+float windowPane(float u, float v, core::Rgba8 c, core::Rgba8& material) {
+    // Use the same two pointed openings for the carved glazing beads and
+    // transmission. Measure the bevel across the curve in a 128 x 256 bay.
     const float x = (u - kWindowLeft) / kWindowWidth;
     const float y = (v - kWindowTop) / kWindowHeight;
-    const float d = std::abs(std::abs(x - 0.5f) - 0.225f);
-    if (d > 0.192f || y < 0.070f + d * (0.25f + 4.6f * d) || y > 0.932f)
+    const float across = x - (x < .5f ? .275f : .725f);
+    const float d = std::abs(across);
+    if (d > .225f || y < 0 || y > 1)
         return 0;
+    const float crown = .070f + d * (.25f + 4.6f * d);
+    if (d > .192f || y < crown || y > .932f) {
+        constexpr float width = 128 * kWindowWidth, height = 256 * kWindowHeight;
+        const float side = std::copysign(1.f, across);
+        const Vec2 inward = glm::normalize(Vec2(-side * (.25f + 9.2f * d) * height / width, 1));
+        const float arch = (crown - y) * height * inward.y;
+        const float jamb = (d - .192f) * width, sill = (y - .932f) * height;
+        const float offset = std::max({arch, jamb, sill});
+        if (offset < 3) {
+            const Vec2 direction = offset == arch ? inward : offset == jamb ? Vec2(-side, 0) : Vec2(0, -1);
+            // The inner face slopes down to the glass. The outer arris
+            // turns back into the surround, retaining the grain underneath.
+            const float weight = 1 - glm::smoothstep(2.f, 3.f, offset);
+            const float bevel = .48f - .82f * glm::smoothstep(1.2f, 2.f, offset);
+            const auto channel = [&](u8 grain, float axis) {
+                const float slope = (grain - 128.f) * (1 - .6f * weight) + 127 * weight * bevel * axis;
+                return static_cast<u8>(std::clamp(std::round(128 + slope), 0.f, 255.f));
+            };
+            material.r = channel(material.r, direction.x);
+            material.g = channel(material.g, direction.y);
+        }
+        return 0;
+    }
 
     // The cool glass is crossed by dark or neutral lead strips. Compute
     // their coverage before filtering so the lattice survives at distance.
@@ -246,9 +270,16 @@ core::Image streetMap(StreetFinish finish, const core::Image& base, const Archit
         // Keep studs and lintels dark against the lime-render infill.
         if (v > 0.868f)
             return sample(art.detail, 0, 0, u, 0.25f + (v - 0.868f) * 1.78f) * Vec3(0.59f, 0.68f, 0.77f);
-        if (finish == Window && side > kWindowLeft && v > kWindowTop && v < kWindowTop + kWindowHeight)
-            return sample(art.street, 1, 0, (u - kWindowLeft) / kWindowWidth,
-                          (v - kWindowTop) / kWindowHeight);
+        if (finish == Window && side > kWindowLeft && v > kWindowTop && v < kWindowTop + kWindowHeight) {
+            // Diffuse contact inside the recess. Match the projection of
+            // the jambs, meeting stile, head and sill in windows().
+            const float gap =
+                std::min({(side - kWindowLeft) * width / 10, (std::abs(u - .5f) * width - 1.7f) / 6,
+                          (v - kWindowTop) * height / 12, (kWindowTop + kWindowHeight - v) * height / 16});
+            const auto frame =
+                sample(art.street, 1, 0, (u - kWindowLeft) / kWindowWidth, (v - kWindowTop) / kWindowHeight);
+            return frame * (.76f + .24f * glm::smoothstep(0.f, 1.3f, gap));
+        }
         const float railGap = std::abs(v - .637f) - .019f;
         const float braceGap = std::abs(v - (.61f - .53f * u)) - .041f;
         const bool rail = v < .069f || v > .826f || railGap < 0;
@@ -279,6 +310,12 @@ core::Image streetMap(StreetFinish finish, const core::Image& base, const Archit
                       (below ? .27f : .21f) * contact(railGap * height, depth);
         if (finish == Timber)
             shade += .25f * contact(braceGap * braceScale, 8);
+        if (finish == Window && below) {
+            // The two knee blocks bear directly against the lime.
+            const float dx = std::abs((side - kWindowLeft) * width - 12) - 4.6f;
+            const float dy = (v - kWindowTop - kWindowHeight) * height - 28;
+            shade += .22f * contact(glm::length(glm::max(Vec2(dx, dy), Vec2(0))), 5.5f);
+        }
         return (coarse + fine) * (.45f * (1.f - std::min(.43f, shade))) * Vec3(.98f, 1.f, 1.03f);
     };
     for (u32 y = 0; y < out.height(); ++y) {
@@ -326,7 +363,7 @@ core::Image streetSurfaceMap(StreetFinish finish, const core::Image& colour) {
         else if (finish == Window) {
             const float u = (i % colour.width() + 0.5f) / colour.width();
             const float v = (i / colour.width() + 0.5f) / colour.height();
-            const float pane = paneCoverage(u, v, colour.pixels()[i]);
+            const float pane = windowPane(u, v, colour.pixels()[i], p);
             roughness -= 92 * flat * pane;
             // Only the window variant uses the metallic channel for
             // transmission. As for other surfaces, reserve zero for alpha.

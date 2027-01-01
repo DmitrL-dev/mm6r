@@ -570,6 +570,25 @@ struct Figure {
         return depth * ramp(.62f, .69f, z) * ramp(.805f, .777f, z) * ramp(0, .25f, c);
     }
 
+    float beltWidth() const { return cut == Bodice ? .024f : cut == Mantle ? .038f : .032f; }
+
+    float beltLevel(float c, float s) const { return .541f + (.0045f * s * handed - .002f * c); }
+
+    // Excess cloth hangs over the belt, with the deepest gathers at
+    // the flanks. The fitted waistcoat takes up most of this fullness.
+    float waistFolds(float c, float s, float z) const {
+        const float rise = z - beltLevel(c, s) - .5f * beltWidth();
+        if (rise <= 0 || rise >= .112f || pauldron(1))
+            return 0;
+        const float bias = s * handed;
+        const float overhang = (.005f + .002f * s * s) * ridge((rise - .018f) / .022f);
+        const float dart = rise - .022f - .031f * c * c - .008f * bias;
+        const float tuck = .0045f * foldLip(dart / .014f) +
+                           .0032f * foldLip((std::abs(s) - .69f + 1.9f * rise + .06f * bias) / .14f);
+        const float slack = cut == Bodice ? .28f : cut == Doublet ? .52f : 1.f;
+        return slack * ramp(0, .015f, rise) * ramp(.112f, .066f, rise) * (overhang + tuck);
+    }
+
     // Sample the same chest profile for the shirt, fitted panels and straps.
     Vec3 chest(float t, float z, float ease = 0) const {
         const float waist = (skirt ? 0.071f : 0.082f) + build * 0.012f;
@@ -602,7 +621,8 @@ struct Figure {
             0.002f * ridge((dart - 0.651f) / 0.011f) - 0.0014f * ridge((dart - 0.666f) / 0.015f);
         const float pinch =
             0.0018f * ridge((z - 0.73f) / 0.063f) * std::sin(89 * z - 7 * std::abs(s)) * s * s;
-        const float crease = slack * (ridge((z - 0.565f) / 0.069f) * tuck + pleat + pinch);
+        const float crease =
+            slack * (ridge((z - 0.565f) / 0.069f) * tuck + pleat + pinch) + waistFolds(c, s, z);
         const float bust =
             skirt ? 0.006f * ridge((std::abs(s) - 0.46f) / 0.46f) * ridge((z - 0.713f) / 0.035f) : 0;
         const float notch = cut == Bodice && c > 0 ? .005f * ridge(s / .27f) : 0;
@@ -692,7 +712,11 @@ struct Figure {
             const float pull =
                 .0048f * ridge((tension - .05f) / .09f) - .004f * ridge((tension + .057f) / .064f);
             const float padding = .0065f * ridge((std::abs(s) - .9f) / .30f) * ridge((v - .40f) / .34f);
-            const float gather = ramp(0, .57f, c) * pull + padding;
+            // The clasp draws the cloth in at the sternum. Two ridges
+            // spread towards the shoulders and flatten under the collar.
+            const float line = std::abs(s) - .12f - .78f * (v - .2f) + .06f * handed * s;
+            const float fan = .005f * foldLip(line / .16f) * ramp(.15f, .39f, v) * ramp(.89f, .64f, v);
+            const float gather = ramp(0, .57f, c) * (pull + fan) + padding;
             const float fold = (.0045f * waves - .009f * roll) * (1 - v) + gather + ease;
             const float width = (skirt ? 0.141f : 0.151f) + 0.007f * build;
             const float w = width - (width - 0.047f) * sweep * sweep * sweep * sweep;
@@ -1085,17 +1109,23 @@ struct Figure {
     // punched holes follow the same curvature as the leather underneath.
     void belt() {
         const float waist = (skirt ? 0.073f : 0.082f) + 0.012f * build;
-        const float width = cut == Bodice ? 0.024f : cut == Mantle ? 0.038f : 0.032f;
+        const float width = beltWidth();
         const auto strap = [&](float t, float v, float lift) {
             const float c = std::cos(t), s = std::sin(t);
-            const float drop = 0.0045f * s * handed - 0.002f * c;
-            const float z = 0.541f + drop + width * (v - 0.5f);
+            const float z = beltLevel(c, s) + width * (v - 0.5f);
             const float radial = lift - 0.0025f * std::pow(std::min(1.f, std::abs(2 * v - 1)), 8.0f);
             return Vec3(c * (0.084f - 0.006f * v + radial), s * (0.106f + (waist - 0.092f) * v + radial), z);
         };
         panel(
             cut == Bodice ? Hem : Leather, 52, 8,
-            [&](float u, float v) { return strap(kTurn * (u - 0.5f), v, 0); }, false, 0.72f, 4, true);
+            [&](float u, float v) {
+                const float t = kTurn * (u - .5f);
+                const auto p = strap(t, v, 0);
+                // Turn the top edge into the shirt beyond the stitching.
+                // It follows the waist even on a narrow or twisted torso.
+                return v == 1 ? chest(t, p.z, -.003f) : p;
+            },
+            false, 0.72f, 4, true);
         for (float line : {0.126f, 0.874f}) {
             panel(
                 Dark, 52, 1,

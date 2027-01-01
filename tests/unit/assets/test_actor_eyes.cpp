@@ -99,6 +99,79 @@ TEST_CASE("Resident: cheeks widen towards the arch without erasing different jaw
     }
 }
 
+TEST_CASE("Resident: the jaw narrows ahead of its angle on every width") {
+    for (auto body : {Body::Human, Body::Skirt}) {
+        for (u32 id : {0u, 3u}) {
+            CAPTURE(static_cast<int>(body));
+            CAPTURE(id);
+            const auto actor = resident(body, id);
+            float angle = 0, front = 0;
+            for (std::size_t i = 0; i < actor.skin.size(); ++i) {
+                const auto& b = actor.skin[i];
+                if (b.material != ActorMaterial::Skin || b.first == Spine)
+                    continue;
+                const auto uv = actor.surface.uvs[i] * 512.f;
+                const auto p = actor.surface.positions[i] * (1000 / actor.rig.height);
+                if (uv.x < 164 || std::abs(p.z - 874) > .8f)
+                    continue;
+                angle = std::max(angle, std::abs(p.y));
+                if (p.x > 32)
+                    front = std::max(front, std::abs(p.y));
+            }
+            // The original elliptical section hardly narrowed this far
+            // forward, which left the cheeks as full as the jaw angle.
+            REQUIRE(front > 20);
+            CHECK(front < angle - 2.8f);
+            CHECK(front > angle * .75f);
+        }
+    }
+}
+
+TEST_CASE("Resident: the resting lower lid uncovers the iris almost to its edge") {
+    for (auto body : {Body::Human, Body::Skirt}) {
+        for (u32 id : {0u, kFaceCount - 1}) {
+            CAPTURE(static_cast<int>(body));
+            CAPTURE(id);
+            const auto actor = resident(body, id);
+            const auto rest = animate(actor.rig, Pose::Standing, 0, 1);
+            for (float y : {-18.f, 18.f}) {
+                CHECK(roughnessAt(actor, rest, y, 907.75f) < .4f);
+                // No white shows beneath it with the gaze straight ahead.
+                CHECK(roughnessAt(actor, rest, y, 905.9f) > .45f);
+            }
+        }
+    }
+}
+
+TEST_CASE("Resident: hair ends in separate strands over an opaque crown") {
+    struct Style {
+        Body body;
+        u32 id;
+    };
+    for (const auto [body, id] : {Style{Body::Human, 433200}, Style{Body::Human, 46347},
+                                  Style{Body::Skirt, 849430}, Style{Body::Skirt, 541752}}) {
+        CAPTURE(id);
+        const auto bare = resident(body, id);
+        const auto& atlas = bare.surface.picture;
+        int ends = 0;
+        for (u32 x = 229; x < 319; ++x)
+            ends += (atlas.at(x, 75).a < 128) != (atlas.at(x + 1, 75).a < 128);
+        CHECK(ends >= 6);
+        bool solid = true;
+        for (u32 x = 0; x < 512; ++x) {
+            for (u32 y = 92; y < 160; ++y)
+                solid = solid && atlas.at(x, y).a == 255;
+            // The skin and the eyes share this atlas and are never cut.
+            for (u32 y = 160; y < 512; ++y)
+                solid = solid && atlas.at(x, y).a == 255;
+        }
+        CHECK(solid);
+        const auto helmet = resident(body, id, Outfit::Guard);
+        CHECK(std::ranges::all_of(helmet.surface.picture.pixels(),
+                                  [](const core::Rgba8& p) { return p.a == 255; }));
+    }
+}
+
 TEST_CASE("Resident: the ear bowl clears the cheekbone on narrow and broad faces") {
     for (auto body : {Body::Human, Body::Skirt}) {
         // The third setting controls cheek width.
@@ -306,6 +379,54 @@ TEST_CASE("Resident: a second portrait sheet follows the same jaw and never repl
     const auto neither = resident(Body::Skirt, 2, Outfit::Resident, &art);
     CHECK(neither.surface.positions == both.surface.positions);
     CHECK(neither.surface.indices == both.surface.indices);
+}
+
+TEST_CASE("Resident: only the two globe patches reflect as corneas and both irises face forward") {
+    for (const auto body : {Body::Human, Body::Skirt}) {
+        const auto actor = resident(body, body == Body::Human ? 0u : kFaceCount - 1);
+        const auto& m = actor.surface;
+        std::array<float, 2> apex{}, nasal{}, temporal{};
+        std::array<float, 2> leastTravel{1, 1}, mostTravel{};
+        for (std::size_t i = 0; i < actor.skin.size(); ++i) {
+            const auto uv = m.uvs[i] * 512.f;
+            // The palate and teeth share the bottom rows between the eyes.
+            const bool globe = uv.y >= 452 && uv.x >= 164 && (uv.x < 327 || uv.x >= 349);
+            if ((actor.skin[i].material == ActorMaterial::Cornea) != globe)
+                FAIL("Cornea material mismatch at vertex " << i << ", texel " << uv.x << ", " << uv.y);
+            if (!globe)
+                continue;
+            const auto p = m.positions[i] * (1000 / actor.rig.height);
+            REQUIRE((p.y > 0) == (uv.x > 338));
+            const std::size_t side = p.y > 0 ? 1 : 0;
+            // Compare the front of each meridian, ignoring the cut edges
+            // under the lids. The limbus is about 30 texels from the axis.
+            const float offset = std::abs(uv.x - 338) - 87;
+            if (std::abs(offset) < 2) {
+                apex[side] = std::max(apex[side], p.x);
+                // A sideways glance must not pull the top of the pupil
+                // farther than its centre. Both follow the same Tip joint.
+                if (uv.y >= 482 && uv.y < 494) {
+                    REQUIRE(actor.skin[i].first == Tip);
+                    const float travel = 1 - actor.skin[i].blend;
+                    leastTravel[side] = std::min(leastTravel[side], travel);
+                    mostTravel[side] = std::max(mostTravel[side], travel);
+                }
+            }
+            if (std::abs(offset + 30) < 3)
+                nasal[side] = std::max(nasal[side], p.x);
+            if (std::abs(offset - 30) < 3)
+                temporal[side] = std::max(temporal[side], p.x);
+        }
+        for (std::size_t side = 0; side < 2; ++side) {
+            REQUIRE(nasal[side] > 35);
+            REQUIRE(temporal[side] > 35);
+            CHECK(apex[side] > std::max(nasal[side], temporal[side]) + .5f);
+            CHECK(std::abs(nasal[side] - temporal[side]) < .3f);
+            CHECK(leastTravel[side] > .15f);
+            CHECK(mostTravel[side] >= leastTravel[side]);
+            CHECK(mostTravel[side] - leastTravel[side] < .025f);
+        }
+    }
 }
 
 TEST_CASE("Resident: either side light can reflect above each unpainted pupil") {
