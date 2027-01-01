@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <cmath>
 #include <set>
+#include <utility>
+#include <vector>
 
 namespace mm6r::assets {
 namespace {
@@ -83,6 +85,53 @@ void joinEdges(core::Image& image, bool vertical) {
             }
         }
     }
+}
+
+// The broad tones of a tile without its joints and scratches. Opposite edges
+// which differ little are brought together, so that no line marks the repeat.
+// Where a road runs out through only one of them they stay apart.
+core::Image broadTone(const core::Image& base) {
+    std::vector<Vec3> tone(base.pixels().size()), next(tone.size());
+    std::ranges::transform(base.pixels(), tone.begin(), rgb);
+    // `length` texels a line, each `step` from the last, and `lines` of them.
+    const auto blur = [&](u32 length, u32 step, u32 lines, u32 stride) {
+        const u32 reach = std::max(1u, length / 16);
+        for (u32 line = 0; line < lines; ++line) {
+            for (u32 i = 0; i < length; ++i) {
+                const u32 first = i > reach ? i - reach : 0, last = std::min(length - 1, i + reach);
+                Vec3 sum(0);
+                for (u32 j = first; j <= last; ++j)
+                    sum += tone[line * stride + j * step];
+                next[line * stride + i * step] = sum / static_cast<float>(last - first + 1);
+            }
+        }
+        std::swap(tone, next);
+    };
+    const auto join = [&](u32 length, u32 step, u32 lines, u32 stride) {
+        const u32 band = length / 5;
+        for (u32 line = 0; line < lines; ++line) {
+            const u32 first = line * stride, last = first + (length - 1) * step;
+            const Vec3 gap = tone[last] - tone[first];
+            const float apart = std::max({std::abs(gap.r), std::abs(gap.g), std::abs(gap.b)});
+            const Vec3 half = gap * (.5f * (1 - glm::smoothstep(20.f, 48.f, apart)));
+            for (u32 i = 0; i < band; ++i) {
+                const float share = glm::smoothstep(0.f, 1.f, 1 - static_cast<float>(i) / band);
+                tone[first + i * step] += half * share;
+                tone[last - i * step] -= half * share;
+            }
+        }
+    };
+    const auto width = base.width(), height = base.height();
+    blur(width, 1, height, width);
+    blur(height, width, width, 1);
+    join(width, 1, height, width);
+    join(height, width, width, 1);
+    core::Image out(width, height);
+    std::ranges::transform(tone, out.pixels().begin(), [](Vec3 c) {
+        c = glm::clamp(glm::round(c), Vec3(0), Vec3(255));
+        return core::Rgba8{static_cast<u8>(c.r), static_cast<u8>(c.g), static_cast<u8>(c.b), 255};
+    });
+    return out;
 }
 } // namespace
 
@@ -330,14 +379,20 @@ core::Image streetMap(StreetFinish finish, const core::Image& base, const Archit
     }
     if (finish == Gravel) {
         // Only the grit repeats. A road can end on one side of a tile
-        // without also emerging from the opposite side.
+        // without also emerging from the opposite side. Of the finer marks
+        // keep the grain alone: a joint or a rut that ends at the edge of
+        // the tile would rule the whole street into squares.
+        const auto broad = broadTone(base);
         const float du = 0.5f / base.width(), dv = 0.5f / base.height();
         for (u32 y = 0; y < out.height(); ++y) {
             const float v = std::clamp((y + 0.5f) / out.height(), dv, 1 - dv);
             for (u32 x = 0; x < out.width(); ++x) {
                 const float u = std::clamp((x + 0.5f) / out.width(), du, 1 - du);
+                const float rim = glm::smoothstep(0.f, .07f, std::min({u, v, 1 - u, 1 - v}));
                 auto& pixel = out.at(x, y);
-                const Vec3 c = rgb(pixel) + 0.70f * (repeat(base, u, v) - Vec3(112, 72, 56));
+                const Vec3 tone = repeat(broad, u, v);
+                const Vec3 grain = glm::clamp(repeat(base, u, v) - tone, Vec3(-13), Vec3(13));
+                const Vec3 c = rgb(pixel) + 0.70f * (tone - Vec3(112, 72, 56)) + (0.55f * rim) * grain;
                 pixel = {byte(c.r), byte(c.g), byte(c.b), 255};
             }
         }

@@ -128,29 +128,59 @@ vec2 cloudRelief(vec2 p, vec3 sun, vec3 moon)
 	return vec2(body.x, 0.18 - 0.48 * body.x - 0.72 * body.y);
 }
 
-// Two sections of the same bank along the sight line. The underside
-// keeps the five octaves that cast the shadow. The upper section is
-// smoother and farther away. Limit the slant distance at low elevation
-// so its crests stay attached to their bases.
-void cloudSections(vec2 at, vec3 ray, vec2 light, out vec2 base, out vec2 crest)
+#define CLOUD_SLICES 5
+// The field has to stand this much above the threshold to reach the crest.
+#define CLOUD_RISE 0.27
+
+// A bank of clouds along the sight line, from its flat base to its domed
+// crests. x: how much of the sky it hides, y: how much of the light reaches
+// what is seen of it, z: how high that lies, 0 at the base and 1 at the crest.
+// The slices share the field that casts the shadow on the ground. Each takes
+// its three broad octaves where the ray meets it, so the flanks of a cloud
+// stand over its base. The finer curls are worked out once.
+vec3 cloudBank(vec2 at, vec3 ray, vec2 light)
 {
 	vec2 cell = at * u_skyPlane.y + u_skyPlane.zw;
 	vec2 p = cell + vec2(0.0, u_clouds.w * 0.002);
-	vec2 body = cloudBody(p, light);
-	vec2 q = cloudTurn(cloudTurn(p));
-	vec2 lobe = cloudCell(q, cloudTurn(cloudTurn(light)));
-	q = cloudTurn(q);
-	float fine = 0.0625 * noise(q) + 0.03125 * noise(cloudTurn(q));
+	// Limit the slant distance at low elevation, so that the crests stay
+	// attached to their bases.
+	vec2 climb = ray.xy * (mix(0.34, 0.24, u_clouds.y) * inversesqrt(ray.z * ray.z + 0.16));
+	vec2 q = cloudTurn(cloudTurn(cloudTurn(p + 0.4 * climb)));
+	vec2 r = cloudTurn(q);
+	float finer = noise(r);
+	float fine = 0.0625 * noise(q) + 0.03125 * finer;
 	float detail = fbm(cell * 3.0 - vec2(u_clouds.w * 0.004, 0.0), 2);
-	base.x = 0.75 * ((body.x + 0.125 * lobe.x + fine) / 0.96875) + 0.25 * detail;
-	// Filter the slope more than the silhouette. Tiny ripples break up
-	// the edge but do not cast dark bands across the whole cloud.
-	base.y = body.y + 0.052 * lobe.y;
-	crest = base;
-	if (u_clouds.x > 0.105)
+	// Round heads with sharp folds between them. Towards the horizon they
+	// would be smaller than a pixel, the smallest first.
+	float curls = 0.075 * (abs(2.0 * finer - 1.0) - 0.33) * smoothstep(0.06, 0.30, ray.z);
+	curls += 0.055 * (abs(2.0 * noise(cloudTurn(r)) - 1.0) - 0.33) * smoothstep(0.17, 0.58, ray.z);
+
+	vec2 turned = cloudTurn(cloudTurn(light));
+	float edge = cloudThreshold() - 0.03;
+	float soft = mix(0.07, 0.17, u_clouds.y);
+	float left = 1.0;
+	float bright = 0.0;
+	float high = 0.0;
+	for (int i = 0; i < CLOUD_SLICES; ++i)
 	{
-		float rise = mix(0.255, 0.16, u_clouds.y) * inversesqrt(ray.z * ray.z + 0.16);
-		vec2 top = cloudBody(p + ray.xy * rise, light) / 0.75;
-		crest = mix(base, top, 0.73);
+		float h = (float(i) + 0.25) / float(CLOUD_SLICES);
+		vec2 s = p + climb * h;
+		vec2 body = cloudBody(s, light);
+		vec2 lobe = cloudCell(cloudTurn(cloudTurn(s)), turned);
+		float excess = 0.75 * ((body.x + 0.125 * lobe.x + fine) / 0.96875) + 0.25 * detail - edge;
+		excess += curls * (0.45 + 0.8 * h);
+		float dense = smoothstep(0.0, soft, excess - CLOUD_RISE * h * h);
+		// How much cloud stands over this point on the way to the light, from
+		// the local slope. Filter it more than the outline: tiny ripples
+		// break up the edge but cast no bands across the whole cloud.
+		float towards = max(excess + 0.46 * (body.y + 0.052 * lobe.y), 0.0);
+		float above = max(sqrt(towards / CLOUD_RISE) - h, 0.0);
+		float through = exp(-1.9 * dense);
+		float part = left * (1.0 - through);
+		bright += part * exp(-2.1 * above);
+		high += part * h;
+		left *= through;
 	}
+	float hidden = 1.0 - left;
+	return vec3(hidden, vec2(bright, high) / max(hidden, 0.0001));
 }

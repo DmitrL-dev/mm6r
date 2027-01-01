@@ -4,7 +4,9 @@
 #include <glm/geometric.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <functional>
 #include <utility>
 #include <vector>
 
@@ -226,20 +228,37 @@ TEST_CASE("Ground cover: low turf fills a cell and distant clumps a block in the
             CHECK(h < tallest);
         }
     };
-    const auto turf = cover.turf(IVec2(-1));
-    check(turf, -512, 512, 12);
+    const auto turf = cover.turf(IVec2(-1)), lawn = cover.lawn(IVec2(-1));
     CHECK(turf.positions == cover.turf(IVec2(-1)).positions);
-    CHECK(turf.positions.size() <= 32 * 32 * 7);
-    CHECK(turf.indices.size() <= 32 * 32 * 9);
-    CHECK(std::ranges::all_of(turf.uvs, [](auto uv) { return uv.x >= .125f && uv.x <= .375f; }));
+    CHECK(lawn.positions == cover.lawn(IVec2(-1)).positions);
+    CHECK(turf.positions.size() <= 40 * 40 * 7);
+    CHECK(lawn.positions.size() <= 72 * 72 * 9);
+    CHECK(lawn.indices.size() > 3 * turf.indices.size());
     CHECK(cover.turf(IVec2(4, 4)).indices.empty());
+    CHECK(cover.lawn(IVec2(4, 4)).indices.empty());
+    for (const auto* ring : {&turf, &lawn}) {
+        check(*ring, -512, 512, 15);
+        CHECK(ring->positions.size() <= 65536); // drawn with 16 bit indices
+        CHECK(std::ranges::all_of(ring->uvs, [](auto uv) { return uv.x >= .125f && uv.x < .5f; }));
+        // The longest to stay come first. The last tenth of the way those
+        // few still stand alike in every quarter of the cell.
+        REQUIRE(ring->reach.size() == ring->positions.size());
+        CHECK(std::ranges::is_sorted(ring->reach, std::greater{}));
+        const float farthest = ring->reach.front();
+        CHECK(farthest == doctest::Approx(ring == &lawn ? 500 : 1000).epsilon(.01));
+        CHECK(ring->reach.back() > 100);
+        std::array<int, 4> quarters{};
+        for (std::size_t i = 0; i < ring->reach.size() && ring->reach[i] > .9f * farthest; ++i)
+            ++quarters[(ring->positions[i].x > -256 ? 1u : 0u) + (ring->positions[i].y > -256 ? 2u : 0u)];
+        CHECK(std::ranges::min(quarters) * 2 > std::ranges::max(quarters));
+    }
 
     // The two cells lie in neighbouring blocks. Neither takes the other's.
     const auto left = cover.distant(IVec2(-1)), right = cover.distant(IVec2(0, -1));
     check(left, -512, 512, 34);
     check(right, 0, 512, 34);
     CHECK(left.positions == cover.distant(IVec2(-1)).positions);
-    CHECK(left.positions.size() <= 8 * 8 * 9);
+    CHECK(left.positions.size() <= 10 * 10 * 9);
     CHECK(left.picture.width() == 64);
     // North-east corner of its block, then the north-west one.
     CHECK(std::ranges::all_of(left.uvs, [](auto uv) { return uv.x > 15 / 16.f && uv.x < 1; }));
@@ -250,6 +269,7 @@ TEST_CASE("Ground cover: low turf fills a cell and distant clumps a block in the
     GroundCover road;
     road.add(ground(), solid({130, 85, 54, 255}));
     CHECK(road.turf(IVec2(-1)).indices.empty());
+    CHECK(road.lawn(IVec2(-1)).indices.empty());
     CHECK(road.distant(IVec2(-1)).indices.empty());
 }
 

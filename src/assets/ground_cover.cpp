@@ -8,8 +8,10 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <numeric>
 #include <optional>
 #include <string_view>
+#include <utility>
 
 namespace mm6r::assets {
 namespace {
@@ -25,6 +27,18 @@ struct Scatter {
         return static_cast<float>(seed >> 8) / 16777216.0f;
     }
 };
+
+// The numbers up to `count` in a random order. However many are taken from its
+// head, they are spread over the whole.
+std::vector<u32> shuffled(u32 count, Scatter& random) {
+    std::vector<u32> order(count);
+    std::iota(order.begin(), order.end(), 0u);
+    for (u32 left = count; left > 1; --left) {
+        const auto pick = static_cast<u32>(random.next() * static_cast<float>(left));
+        std::swap(order[left - 1], order[std::min(pick, left - 1)]);
+    }
+    return order;
+}
 
 // Dark roots and sunlit tips, in two shades each of grass and stone.
 core::Image palette(Vec3 ground, Vec3 grass) {
@@ -398,8 +412,40 @@ float GroundCover::margin(IVec2 xy, std::size_t sample, float u, float v) const 
     return support < 4 ? 0.f : std::sqrt(distance);
 }
 
-ModelPart GroundCover::turf(IVec2 xy) const {
-    ModelPart out;
+// One ring of low blades. The sward thins out with the distance instead of
+// ending along a line: every root sinks at a distance of its own.
+struct GroundCover::Pasture {
+    u32 salt;
+    u32 rows;    // roots a side of a cell
+    u32 leaves;  // blades from one root
+    float dense; // up to this distance every root stands
+    Vec2 reach;  // and between these two the last of them go
+    Vec2 width;  // of a blade which goes first and of one which stays longest
+    Vec2 height; // of the lowest and the tallest
+};
+
+CoverPart GroundCover::turf(IVec2 xy) const {
+    return pasture(xy, {.salt = 0,
+                        .rows = 40,
+                        .leaves = 3,
+                        .dense = 440,
+                        .reach = {800, 1000},
+                        .width = {1.05f, 1.55f},
+                        .height = {6, 14}});
+}
+
+CoverPart GroundCover::lawn(IVec2 xy) const {
+    return pasture(xy, {.salt = 0x51ed270bu,
+                        .rows = 72,
+                        .leaves = 4,
+                        .dense = 150,
+                        .reach = {380, 500},
+                        .width = {.72f, 1.2f},
+                        .height = {5.5f, 13.5f}});
+}
+
+CoverPart GroundCover::pasture(IVec2 xy, const Pasture& kind) const {
+    CoverPart out;
     const auto found = m_cells.find({xy.x, xy.y});
     if (found == m_cells.end())
         return out;
@@ -408,12 +454,24 @@ ModelPart GroundCover::turf(IVec2 xy) const {
     const auto colour = sward(sample);
     if (!colour)
         return out;
-    Scatter random{static_cast<u32>(xy.x) * 0xc2b2ae35u ^ static_cast<u32>(xy.y) * 0x27d4eb2fu};
-    constexpr int kRows = 32;
-    for (int i = 0; i < kRows * kRows; ++i) {
-        const float u = (static_cast<float>(i % kRows) + .08f + .84f * random.next()) / kRows;
-        const float v = (static_cast<float>(i / kRows) + .08f + .84f * random.next()) / kRows;
-        const float turn = random.next(), vigour = random.next();
+    Scatter random{(static_cast<u32>(xy.x) * 0xc2b2ae35u ^ static_cast<u32>(xy.y) * 0x27d4eb2fu) + kind.salt};
+    const auto order = shuffled(kind.rows * kind.rows, random);
+    const auto count = order.size(), vertices = count * (1 + 2 * std::size_t{kind.leaves});
+    out.positions.reserve(vertices);
+    out.normals.reserve(vertices);
+    out.uvs.reserve(vertices);
+    out.reach.reserve(vertices);
+    out.indices.reserve(count * 3 * kind.leaves);
+    const auto rows = static_cast<float>(kind.rows), leaves = static_cast<float>(kind.leaves);
+    // The share of the roots that is left where the last of them start to go.
+    const float last = kind.dense / kind.reach.x;
+    for (std::size_t i = 0; i < count; ++i) {
+        const float rank = (static_cast<float>(i) + .5f) / static_cast<float>(count);
+        const float reach =
+            rank < last ? std::lerp(kind.reach.y, kind.reach.x, rank / last) : kind.dense / rank;
+        const float u = (static_cast<float>(order[i] % kind.rows) + .04f + .92f * random.next()) / rows;
+        const float v = (static_cast<float>(order[i] / kind.rows) + .04f + .92f * random.next()) / rows;
+        const float turn = random.next();
         const auto c = sample[static_cast<u32>(v * kSide) * kSide + static_cast<u32>(u * kSide)];
         const float share = green(c) ? margin(xy, tile.sample, u, v) : 0.f;
         const bool grows = share >= .10f;
@@ -422,36 +480,51 @@ ModelPart GroundCover::turf(IVec2 xy) const {
             return Vec3(root + delta,
                         elevation(tile.heights, u + delta.x / kSize, v - delta.y / kSize) + lift);
         };
-        // Three narrow leaves part from one buried point. Each is a single
-        // triangle, widest past its middle and bowed towards the tip.
+        const float vigour = vigourAt(root);
+        // Narrow leaves part from one buried point. Each is a single triangle,
+        // widest past its middle and bowed towards the tip. What is seen from
+        // afar is a little broader, or it would fall between the pixels.
         const auto foot = static_cast<u32>(out.positions.size());
         if (grows)
             shoot(out, at(Vec2(0), -1), Vec3(0, 0, 1), {.25f, .75f});
-        for (u32 j = 0; j < 3; ++j) {
+        for (u32 j = 0; j < kind.leaves; ++j) {
             // Keep the sequence the same over a clipped verge.
-            const float reach = random.next(), length = random.next(), tint = random.next();
+            const float bend = random.next(), length = random.next(), tint = random.next();
             if (!grows)
                 continue;
-            const float angle = 6.283185f * (turn + (static_cast<float>(j) + .6f * reach) / 3);
+            const float angle = 6.283185f * (turn + (static_cast<float>(j) + .7f * bend) / leaves);
             const Vec2 lean(std::cos(angle), std::sin(angle)), wide(-lean.y, lean.x);
             const float size = .35f + .65f * share;
-            const float height = (4.4f + 5.1f * length * (.45f + .55f * vigour)) * size;
-            const float bow = height * (.34f + .47f * reach);
-            const float blade = .125f + .25f * tint;
-            shoot(out, at(lean * (.40f * bow) + wide * ((.92f + .54f * length) * size), .60f * height),
-                  Vec3(wide * .31f - lean * .22f, 1), {blade, .62f});
-            shoot(out, at(lean * bow, height), Vec3(lean * .46f, 1), {blade, .475f});
+            const float height =
+                std::lerp(kind.height.x, kind.height.y, length * (.45f + .55f * vigour)) * size;
+            const float width =
+                std::lerp(kind.width.y, kind.width.x, std::sqrt(rank)) * (.78f + .44f * length) * size;
+            const float bow = height * (.20f + .50f * bend);
+            // A few blades have dried, more of them where the grass is poor.
+            const float blade = tint > .91f + .08f * vigour ? .49f : .125f + .25f * tint;
+            shoot(out, at(lean * (.36f * bow) + wide * width, .58f * height),
+                  Vec3(wide * .36f - lean * .22f, 1), {blade, .50f});
+            shoot(out, at(lean * bow, height), Vec3(lean * .50f, 1), {blade, .27f});
             out.indices.insert(out.indices.end(), {foot, foot + 1 + 2 * j, foot + 2 + 2 * j});
         }
+        out.reach.resize(out.positions.size(), reach);
     }
-    if (!out.indices.empty())
+    if (!out.indices.empty()) {
         out.picture = palette(Vec3(0), *colour);
+        // No stones stand in the grass. Their half holds the dry blades.
+        const auto straw = glm::min(.40f * *colour + Vec3(150, 120, 50), Vec3(255));
+        for (u32 row = 0; row < 2; ++row) {
+            const auto shade = straw * (row == 0 ? 1.f : .55f);
+            out.picture.at(2, row) = {static_cast<u8>(shade.r), static_cast<u8>(shade.g),
+                                      static_cast<u8>(shade.b), 255};
+        }
+    }
     return out;
 }
 
 ModelPart GroundCover::distant(IVec2 square) const {
     ModelPart out;
-    constexpr int kRows = 8;
+    constexpr int kRows = 10;
     constexpr int kCells = kBlock * kBlock;
     core::Image picture(4 * kCells, 2);
     for (int slot = 0; slot < kCells; ++slot) {

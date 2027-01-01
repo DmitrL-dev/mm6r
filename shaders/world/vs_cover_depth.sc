@@ -16,7 +16,8 @@ void main()
 	vec4 view;
 	if (u_uvOffset.w < -1.5)
 	{
-		view = mul(u_modelView, vec4(coverVertex(a_position, a_texcoord0, u_uvOffset, u_water), 1.0));
+		vec3 position = coverVertex(a_position, a_texcoord0, a_texcoord1, u_uvOffset, u_water);
+		view = mul(u_modelView, vec4(position, 1.0));
 	}
 	else
 	{

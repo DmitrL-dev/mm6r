@@ -70,8 +70,8 @@ void main()
 		vec2 acrossView = vec2(-ahead.y, ahead.x) * (far * pixel);
 		vec4 waves = seaWaves(hit, alongView, acrossView, vec2(1.0, 0.0), 0.0);
 		vec3 normal = wavesNormal(waves);
-		color = waterSurface(color, surface, (u_eye.xyz - surface) / max(far, 1.0), normal, haze,
-		                     vec4_splat(0.0));
+		color = waterSurface(color, surface, (u_eye.xyz - surface) / max(far, 1.0), normal, waves.z + waves.w,
+		                     haze, vec4_splat(0.0));
 		// The sun mirrored by its ripples, as far as the clouds let it through.
 		vec3 sun = normalize(u_sun.xyz);
 		vec2 under = hit + sun.xy * cloudRange(sun.z, 0.05, u_sun.w > 0.5);

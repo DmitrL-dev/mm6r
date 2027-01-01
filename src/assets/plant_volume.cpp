@@ -1,8 +1,10 @@
 #include "mm6r/assets/sprite_volume.h"
 
+#include <glm/common.hpp>
 #include <glm/geometric.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <utility>
@@ -395,25 +397,40 @@ struct PlantMesh {
         }
     }
 
+    // No plant of a bed repeats the next: their stems differ in number, lean
+    // and height, and the blossoms in size, from tight buds to wide open ones.
     void flowers(float w, float h) {
         const float size = std::min(w, h);
-        for (int i = 0; i < 15; ++i) {
-            const float dist = std::sqrt(static_cast<float>(i) / 15);
-            const auto side = radial(i * kSpiral);
-            const Vec3 root = side * w * 0.28f * dist;
-            const Vec3 centre = root + side * w * 0.11f * dist + kUp * h * (0.91f - 0.34f * dist * random());
+        const int stems = 10 + static_cast<int>(random() * 6.99f);
+        const auto slant = radial(random() * kTurn) * (w * 0.09f);
+        const float tuft = 0.25f + 0.08f * random();
+        for (int i = 0; i < stems; ++i) {
+            const float dist = std::sqrt(static_cast<float>(i) / static_cast<float>(stems));
+            const auto side = radial(i * kSpiral + 0.9f * random());
+            const Vec3 root = side * w * tuft * dist;
+            const float tall = 0.95f - 0.20f * dist - 0.36f * random();
+            const Vec3 centre = root + side * w * (0.16f * dist * random()) + slant * tall + kUp * h * tall;
             branch(root, centre, size * 0.011f, size * 0.007f, Leaf, 5);
-            for (int j = 0; j < 6; ++j) {
+            const int leaves = 5 + i % 3;
+            for (int j = 0; j < leaves; ++j) {
                 const Vec3 dir = radial(kSpiral * (i + j) + random());
-                blade(root + (centre - root) * (j * 0.072f),
-                      dir * w * 0.18f + kUp * h * (0.14f + 0.23f * random()), size * 0.045f, Leaf);
+                // One draw a line: the order within one call is the compiler's.
+                const float length = w * (0.13f + 0.08f * random());
+                const float rise = h * (0.10f + 0.25f * random());
+                const float width = size * (0.034f + 0.018f * random());
+                blade(root + (centre - root) * (j * 0.072f), dir * length + kUp * rise, width, Leaf);
             }
+            const float age = random();
+            const float open = glm::smoothstep(0.12f, 0.42f, age);
+            const float bloom = size * (0.70f + 0.42f * random()) * (0.62f + 0.38f * open);
             for (int j = 0; j < 9; ++j) {
                 const Vec3 dir = radial(i + j * kTurn / 9);
                 const float lift = 0.04f + 0.048f * random() - 0.07f * glm::dot(side, dir);
-                blade(centre, dir * size * 0.124f + kUp * size * lift, size * 0.044f, Petal);
+                blade(centre,
+                      dir * bloom * (0.045f + 0.088f * open) + kUp * bloom * (lift + 0.10f * (1 - open)),
+                      bloom * (0.030f + 0.016f * open), Petal);
             }
-            branch(centre, centre + kUp * size * 0.04f, size * 0.046f, size * 0.001f, Pollen);
+            branch(centre, centre + kUp * bloom * 0.04f, bloom * 0.046f, bloom * 0.001f, Pollen);
         }
     }
 };
@@ -472,7 +489,15 @@ ModelPart plantVolume(const core::Image& image, Plant kind, u32 variant, bool di
         plant.palette(leaves + Vec3(7, 12, 3), Vec3(0));
         plant.cactus(width, height);
     } else {
-        plant.palette({49, 111, 39}, bright ? blossom / static_cast<float>(bright) : Vec3(249, 210, 102));
+        // The painted colour, then a pale, a deep and a warmer strain of it.
+        constexpr std::array<Vec3, 4> kStrains{{
+            {1.00f, 1.00f, 1.00f},
+            {1.10f, 1.24f, 1.17f},
+            {0.89f, 0.71f, 0.93f},
+            {1.05f, 0.92f, 0.74f},
+        }};
+        const auto petals = bright ? blossom / static_cast<float>(bright) : Vec3(249, 210, 102);
+        plant.palette({49, 111, 39}, petals * kStrains[variant % kStrains.size()]);
         plant.flowers(width, height);
     }
     // Fit the painted height, including the tips. Put the lowest root on the ground.

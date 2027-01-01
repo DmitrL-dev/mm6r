@@ -218,6 +218,49 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
     };
     const rules::SkyRules skyRules{.latitude = 34, .sunrise = 5, .sunset = 21};
 
+    // What a view has cost, for the log. Triangles count every pass, the
+    // depth maps included. The card of a build machine may be a software
+    // one: compare its times with each other, not with a player's.
+    struct Cost {
+        u32 draws = 0, triangles = 0;
+        double milliseconds = 0;
+        i64 textures = 0, targets = 0;
+
+        // bgfx answers for the frame before the last, and the clock of the
+        // card comes later still. The frames after a view are empty, so the
+        // most that any of them reports belongs to the view.
+        void add(const bgfx::Stats& stats) {
+            draws = std::max(draws, stats.numDraw);
+            triangles = std::max(triangles, stats.numPrims[bgfx::Topology::TriList]);
+            textures = std::max<i64>(textures, stats.textureMemoryUsed);
+            targets = std::max<i64>(targets, stats.rtMemoryUsed);
+            const auto ticks = static_cast<double>(stats.gpuTimeEnd - stats.gpuTimeBegin);
+            const auto frequency = static_cast<double>(stats.gpuTimerFreq);
+            if (frequency > 0)
+                milliseconds = std::max(milliseconds, 1000 * ticks / frequency);
+        }
+    };
+    const auto reportCost = [](const std::string& name, const Cost& cost, const SpriteBillboards* actors) {
+        std::cout << "Cost " << name << " draws " << cost.draws << " triangles " << cost.triangles
+                  << " gpu ms " << cost.milliseconds << " texture bytes " << cost.textures
+                  << " render target bytes " << cost.targets << '\n';
+        if (!actors)
+            return;
+        std::size_t bytes = 0, drawn = 0;
+        for (const auto& ring : actors->cover()) {
+            if (ring.patches == 0)
+                continue;
+            std::cout << "  Cover " << ring.name << " patches " << ring.patches << " vertices "
+                      << ring.vertices << " triangles " << ring.triangles << " drawn " << ring.drawn
+                      << " bytes " << ring.bytes << '\n';
+            bytes += ring.bytes;
+            drawn += ring.drawn;
+        }
+        // The ceiling for a computer with 8 GB shared by everything.
+        CHECK(bytes < std::size_t{56} * 1024 * 1024);
+        CHECK(drawn < 400000);
+    };
+
     // Draw once per view. Advance empty frames while waiting for the
     // asynchronous readback, so neither the clock nor the camera can drift.
     const auto sample = [&](const std::string& name, const render::Camera& camera, float hour,
@@ -271,10 +314,14 @@ TEST_CASE("Visual scene: daylight, actors and sea without game files" *
         }
         Renderer::endFrame();
         auto image = Renderer::takeScene();
-        for (int i = 0; i < 12 && !image; ++i) {
+        Cost cost;
+        for (int i = 0; i < 12 && (!image || i < 4); ++i) {
             renderer.value()->clearFrame(0x000000ff);
-            image = Renderer::takeScene();
+            cost.add(*bgfx::getStats());
+            if (!image)
+                image = Renderer::takeScene();
         }
+        reportCost(name, cost, sprites.empty() ? nullptr : setting.actors);
         REQUIRE(image.has_value());
         REQUIRE(image->width() == 960);
         REQUIRE(image->height() == 540);

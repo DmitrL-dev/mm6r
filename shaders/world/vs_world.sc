@@ -25,7 +25,7 @@ void main()
 	// w = -2 and below: a ground patch in world coordinates.
 	if (u_uvOffset.w < -1.5)
 	{
-		position = coverVertex(position, a_texcoord0, u_uvOffset, u_water);
+		position = coverVertex(position, a_texcoord0, a_texcoord1, u_uvOffset, u_water);
 	}
 	vec4 view = mul(u_modelView, vec4(position, 1.0));
 	// w = -1.25: a tree or flowers, swaying about a root that stays put.
@@ -39,7 +39,7 @@ void main()
 	vec2 offset = u_uvOffset.w < -0.5 ? vec2_splat(0.0) : u_uvOffset.xy;
 	v_texcoord0 = a_texcoord0 + offset;
 	v_world = position;
-	v_shade = vec2(-view.z, a_texcoord1); // the view looks along -z
+	v_shade = vec2(-view.z, u_uvOffset.w < -1.5 ? 0.0 : a_texcoord1); // the view looks along -z
 	v_face = face;
 	// Local meshes use a rigid transform with uniform scale. Recover world
 	// coordinates from the view to avoid the full u_model array per draw.

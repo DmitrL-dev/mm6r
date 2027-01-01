@@ -30,7 +30,9 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -52,6 +54,33 @@ struct Vertex {
     float nx = 0.0f, ny = 0.0f, nz = 0.0f, sector = 0.0f;
     float uMin = 1.0f, vMin = 1.0f, uMax = 0.0f, vMax = 0.0f; // not kept to (WorldVertex)
 };
+
+// The ground cover keeps hundreds of thousands of vertices. They carry the same
+// attributes as Vertex in little more than half the space.
+struct CoverVertex {
+    float x, y, z;
+    std::array<i16, 2> uv;
+    std::array<u8, 4> reach; // in the first, of kCoverReach. Zero: the ring's own rule
+    std::array<i16, 4> normal;
+    std::array<u8, 4> range{255, 255, 0, 0}; // not kept to, as in Vertex
+};
+static_assert(sizeof(CoverVertex) == 32);
+constexpr float kCoverReach = 1024.0f; // coverVertex in foliage.sh
+
+// A number from 0 to 1 which belongs to one placement of a plant. Every
+// irrational step gives another series, with neighbours far apart in it.
+float own(std::size_t placement, double step) {
+    const double n = static_cast<double>(placement) * step;
+    return static_cast<float>(n - std::floor(n));
+}
+
+// Soil, age and season differ from plant to plant: a lighter or a darker
+// green, a warmer or a cooler one. It multiplies the lit colour.
+std::array<float, 4> seasoned(std::size_t placement) {
+    const float light = .89f + .22f * own(placement, .41421356);
+    const float warm = own(placement, .73205081) - .5f;
+    return {light * (1 + .16f * warm), light * (1 + .02f * warm), light * (1 - .20f * warm), 1.0f};
+}
 
 // Only the close-up of the person offering a choice needs a mutable mesh.
 // Keep the rest of the figure resident, including its original skin weights.
@@ -223,8 +252,8 @@ struct Volume {
         }
         // Enclose all five source views in one turn-invariant bound.
         // Leave room for reaching limbs, lifted wings and a falling body,
-        // and for a plant lying over in a storm.
-        radius = std::sqrt(farthest) * (rig ? 1.75f : sways() ? 1.3f : 1.0f);
+        // and for the tallest plant of its kind lying over in a storm.
+        radius = std::sqrt(farthest) * (rig ? 1.75f : sways() ? 1.6f : plant ? 1.2f : 1.0f);
         const auto count = mesh.positions.size();
         if (std::ranges::all_of(digits, [count](assets::FingerSpan s) {
                 return s.count && s.first < count && s.count <= count - s.first;
@@ -260,11 +289,23 @@ struct Volume {
     float reach(float scale, float size) const { return radius * (rig ? restScale : scale) * size; }
 
     void bind(Vec3 at, float yaw, float scale, std::size_t placement = 0) const {
+        Vec3 size(scale);
+        Vec2 lean(0);
         if (plant) {
+            // Trees share four crowns. Turn each, draw it out and incline it a
+            // little, and no two that stand together look alike. The foot stays
+            // in its place, and the depth maps take the same transform.
             yaw += 2.399963f * static_cast<float>(placement);
+            size *= Vec3(std::lerp(.90f, 1.11f, own(placement, .75487767)),
+                         std::lerp(.92f, 1.09f, own(placement, .81917251)),
+                         std::lerp(.86f, 1.15f, own(placement, .56984029)));
+            if (sways()) {
+                lean = .09f * (Vec2(own(placement, .67104361), own(placement, .54970048)) - .5f);
+            }
         }
-        const float c = std::cos(yaw) * scale, s = std::sin(yaw) * scale;
-        const glm::mat4 transform(Vec4(c, s, 0, 0), Vec4(-s, c, 0, 0), Vec4(0, 0, scale, 0), Vec4(at, 1));
+        const float c = std::cos(yaw), s = std::sin(yaw);
+        const glm::mat4 transform(Vec4(c * size.x, s * size.x, 0, 0), Vec4(-s * size.y, c * size.y, 0, 0),
+                                  Vec4(lean * size.z, size.z, 0), Vec4(at, 1));
         bgfx::setTransform(glm::value_ptr(transform));
         bgfx::setVertexBuffer(0, vertices);
         bgfx::setIndexBuffer(indices);
@@ -289,21 +330,80 @@ Veil veilOf(const Volume& model) {
 
 struct GroundPatch {
     Volume mesh;
+    Vec2 low{0}, high{0};
     Vec3 centre{0};
     float radius = 0;
+    u32 vertices = 0;
+    // How many indices hold every blade that still stands beyond each
+    // multiple of kStep. Those which stay the longest come first.
+    static constexpr u32 kSteps = 16;
+    static constexpr float kStep = kCoverReach / kSteps;
+    std::array<u32, kSteps> standing{};
 
-    void build(const assets::ModelPart& part, const bgfx::VertexLayout& layout) {
-        if (part.positions.empty())
+    void build(const assets::ModelPart& part, const bgfx::VertexLayout& layout,
+               std::span<const float> reach = {}) {
+        constexpr std::size_t kMost = 65536; // for 16 bit indices (test_ground_cover.cpp)
+        if (part.indices.empty() || part.positions.size() > kMost)
             return;
-        auto low = part.positions.front(), high = low;
-        for (const auto p : part.positions) {
-            low = glm::min(low, p);
-            high = glm::max(high, p);
+        mesh.texture = Texture(part.picture, Texture::Filter::Linear);
+        if (!mesh.texture.valid())
+            return;
+        vertices = static_cast<u32>(part.positions.size());
+        const auto* memory = bgfx::alloc(vertices * static_cast<u32>(sizeof(CoverVertex)));
+        auto* v = reinterpret_cast<CoverVertex*>(memory->data);
+        const auto whole = [](float x) {
+            return static_cast<i16>(std::lround(std::clamp(x, -1.f, 1.f) * 32767.f));
+        };
+        auto least = part.positions.front(), most = least;
+        for (std::size_t i = 0; i < part.positions.size(); ++i) {
+            const auto p = part.positions[i], n = part.normals[i];
+            const auto uv = part.uvs[i];
+            least = glm::min(least, p);
+            most = glm::max(most, p);
+            const float share = reach.empty() ? 0.f : std::clamp(reach[i] / kCoverReach, 0.f, 1.f);
+            v[i] = {.x = p.x,
+                    .y = p.y,
+                    .z = p.z,
+                    .uv = {whole(uv.x), whole(uv.y)},
+                    .reach = {static_cast<u8>(std::lround(share * 255.f)), 0, 0, 0},
+                    .normal = {whole(n.x), whole(n.y), whole(n.z), 0}};
         }
-        centre = (low + high) * 0.5f;
+        low = Vec2(least);
+        high = Vec2(most);
+        centre = (least + most) * 0.5f;
         // Include the bent tips and the fall at the edge of the patch.
-        radius = glm::length(high - centre) + 54;
-        mesh.upload(part, layout);
+        radius = glm::length(most - centre) + 54;
+
+        const auto count = static_cast<u32>(part.indices.size());
+        const auto* list = bgfx::alloc(count * static_cast<u32>(sizeof(u16)));
+        std::ranges::transform(part.indices, reinterpret_cast<u16*>(list->data),
+                               [](u32 index) { return static_cast<u16>(index); });
+        for (std::size_t i = 0; i < standing.size(); ++i) {
+            const float away = kStep * static_cast<float>(i);
+            const auto stands = [&](u32 index) { return reach.empty() || reach[index] > away; };
+            const auto sunk = std::ranges::partition_point(part.indices, stands);
+            standing[i] = static_cast<u32>(sunk - part.indices.begin());
+        }
+        mesh.bytes = vertices * sizeof(CoverVertex) + count * sizeof(u16) +
+                     part.picture.pixels().size() * sizeof(core::Rgba8);
+        mesh.vertices = bgfx::createVertexBuffer(memory, layout);
+        mesh.indices = bgfx::createIndexBuffer(list);
+    }
+    void build(const assets::CoverPart& part, const bgfx::VertexLayout& layout) {
+        build(part, layout, part.reach);
+    }
+
+    // The indices worth drawing for an eye over `at`.
+    u32 seenFrom(Vec2 at) const {
+        const float away = glm::length(glm::max(glm::max(low - at, at - high), Vec2(0)));
+        return standing[std::min(static_cast<std::size_t>(away / kStep), standing.size() - 1)];
+    }
+
+    void bind(u32 count) const {
+        const glm::mat4 world(1);
+        bgfx::setTransform(glm::value_ptr(world));
+        bgfx::setVertexBuffer(0, mesh.vertices);
+        bgfx::setIndexBuffer(mesh.indices, 0, count);
     }
 };
 
@@ -587,28 +687,32 @@ struct SpriteBillboards::State {
     std::optional<IVec2> groundAt;
     using Ring = std::map<std::pair<int, int>, GroundPatch>;
     Ring patches; // full tufts round the eye
-    Ring turf;    // low blades between them
+    Ring lawn;    // the close sward at its feet
+    Ring turf;    // low blades between the tufts
     Ring distant; // clumps beyond them, by blocks of cells
+    bgfx::VertexLayout coverLayout;
+    std::array<std::size_t, 4> coverDrawn{}; // triangles of each ring in the last view
     float aspect = 1;
     float focalLength = 1;
     std::unordered_map<std::size_t, float> restHeights;
 
-    // The rings of the Modern look. The shader fades both by distance, well
-    // inside the squares kept here, so a part may come a few frames late.
-    // Only where there is nothing yet are all of them built at once.
+    // The rings of the Modern look. The shader fades them by distance, inside
+    // the squares `around` the eye kept here, so a part may come a few frames
+    // late: `budget` of them a frame. Only where there is nothing yet are all
+    // of them built at once.
     template <typename Build>
-    void updateRing(Ring& ring, IVec2 centre, Build build) {
-        constexpr int kReach = 2;
+    void updateRing(Ring& ring, IVec2 centre, int around, int budget, Build build) {
         std::erase_if(ring, [&](const auto& item) {
-            return std::abs(item.first.first - centre.x) > kReach ||
-                   std::abs(item.first.second - centre.y) > kReach;
+            return std::abs(item.first.first - centre.x) > around ||
+                   std::abs(item.first.second - centre.y) > around;
         });
-        int budget = ring.empty() ? std::numeric_limits<int>::max() : 2;
-        for (int y = centre.y - kReach; y <= centre.y + kReach; ++y) {
-            for (int x = centre.x - kReach; x <= centre.x + kReach && budget > 0; ++x) {
+        if (ring.empty())
+            budget = std::numeric_limits<int>::max();
+        for (int y = centre.y - around; y <= centre.y + around; ++y) {
+            for (int x = centre.x - around; x <= centre.x + around && budget > 0; ++x) {
                 auto [it, added] = ring.try_emplace(std::pair{x, y});
                 if (added) {
-                    it->second.build(build(IVec2(x, y)), layout);
+                    it->second.build(build(IVec2(x, y)), coverLayout);
                     --budget;
                 }
             }
@@ -617,12 +721,15 @@ struct SpriteBillboards::State {
 
     void updateRings(bool modern) {
         if (!modern || !models3D || ground.empty()) {
+            lawn.clear();
             turf.clear();
             distant.clear();
             return;
         }
-        updateRing(turf, assets::GroundCover::cell(eye), [&](IVec2 at) { return ground.turf(at); });
-        updateRing(distant, assets::GroundCover::block(eye), [&](IVec2 at) { return ground.distant(at); });
+        const auto here = assets::GroundCover::cell(eye), block = assets::GroundCover::block(eye);
+        updateRing(lawn, here, 1, 1, [&](IVec2 at) { return ground.lawn(at); });
+        updateRing(turf, here, 2, 2, [&](IVec2 at) { return ground.turf(at); });
+        updateRing(distant, block, 2, 2, [&](IVec2 at) { return ground.distant(at); });
     }
 
     void updateGround(IVec2 cell) {
@@ -645,7 +752,7 @@ struct SpriteBillboards::State {
             for (int x = cell.x - kReach; x <= cell.x + kReach; ++x) {
                 auto [it, added] = patches.try_emplace(std::pair{x, y});
                 if (added)
-                    it->second.build(ground.patch({x, y}), layout);
+                    it->second.build(ground.patch({x, y}), coverLayout);
             }
         }
     }
@@ -878,6 +985,13 @@ core::Result<std::unique_ptr<SpriteBillboards>> SpriteBillboards::create(SpriteL
         .add(bgfx::Attrib::TexCoord2, 4, bgfx::AttribType::Float)
         .add(bgfx::Attrib::TexCoord3, 4, bgfx::AttribType::Float)
         .end();
+    state->coverLayout.begin()
+        .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Int16, true)
+        .add(bgfx::Attrib::TexCoord1, 4, bgfx::AttribType::Uint8, true)
+        .add(bgfx::Attrib::TexCoord2, 4, bgfx::AttribType::Int16, true)
+        .add(bgfx::Attrib::TexCoord3, 4, bgfx::AttribType::Uint8, true)
+        .end();
     return std::unique_ptr<SpriteBillboards>(new SpriteBillboards(std::move(state)));
 }
 
@@ -1004,10 +1118,11 @@ void SpriteBillboards::draw(const Camera& camera, std::span<const assets::Sprite
 
     constexpr u64 kState = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z |
                            BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_MSAA;
-    const auto submitMesh = [&](const Volume& model, std::array<float, 4> params, u64 state) {
+    const auto submitMesh = [&](const Volume& model, std::array<float, 4> params, u64 state,
+                                std::array<float, 4> tone = kWhite) {
         bgfx::setTexture(0, m_state->sampler, bgfx::TextureHandle{model.texture.handle()});
         m_state->modelLighting.set(lighting);
-        bgfx::setUniform(m_state->color, kWhite.data());
+        bgfx::setUniform(m_state->color, tone.data());
         bgfx::setUniform(m_state->uvOffset, params.data());
         bgfx::setState(state);
         render::submit(reflection ? kReflectionView : kWorldView,
@@ -1015,6 +1130,7 @@ void SpriteBillboards::draw(const Camera& camera, std::span<const assets::Sprite
     };
     const Frustum viewVolume(camera, m_state->aspect);
     const auto drawRing = [&](const State::Ring& ring, float kind, float reach) {
+        std::size_t indices = 0;
         for (const auto& [cell, ground] : ring) {
             if (!ground.mesh.valid())
                 continue;
@@ -1022,18 +1138,23 @@ void SpriteBillboards::draw(const Camera& camera, std::span<const assets::Sprite
             // Outside the shader's last visible ring, even on a turn.
             if (glm::length(Vec2(ground.centre - m_state->eye)) > reach + radius)
                 continue;
-            if (!viewVolume.intersects(ground.centre, radius))
+            const auto count = ground.seenFrom(Vec2(m_state->eye));
+            if (count == 0 || !viewVolume.intersects(ground.centre, radius))
                 continue;
-            ground.mesh.bind(Vec3(0), 0, 1);
+            ground.bind(count);
             submitMesh(ground.mesh, {m_state->eye.x, m_state->eye.y, 0, kind}, kState);
+            indices += count;
         }
+        return indices / 3;
     };
-    // The distances at which coverDrop has sunk each ring (wind.sh).
-    drawRing(m_state->patches, -2.0f, 1490.0f);
+    // The distances at which coverDrop has sunk each ring (wind.sh), and the
+    // longest reach of the roots of the sward (ground_cover.cpp).
+    const auto tufts = drawRing(m_state->patches, -2.0f, 1490.0f);
     if (!reflection) {
         m_state->updateRings(lighting.modern);
-        drawRing(m_state->turf, -2.25f, 930.0f);
-        drawRing(m_state->distant, -2.5f, 3900.0f);
+        m_state->coverDrawn = {tufts, drawRing(m_state->lawn, -2.25f, 500.0f),
+                               drawRing(m_state->turf, -2.25f, 1000.0f),
+                               drawRing(m_state->distant, -2.5f, 3900.0f)};
     }
     struct Transparent {
         float depth;
@@ -1104,7 +1225,8 @@ void SpriteBillboards::draw(const Camera& camera, std::span<const assets::Sprite
                                   sprite.monster == m_state->focus.monster;
                 const bool bends = lighting.modern && model->sways();
                 const float kind = model->rig || model->streams ? -0.75f : bends ? -1.25f : -1.0f;
-                submitMesh(*model, {sprite.darkness, sector, host ? -1.0f : 0.0f, kind}, kState);
+                submitMesh(*model, {sprite.darkness, sector, host ? -1.0f : 0.0f, kind}, kState,
+                           model->plant ? seasoned(sprite.decoration) : kWhite);
                 if (model->streams) {
                     // Use the existing animated water program on the arcs
                     // only. The sculpture alone goes into the depth maps.
@@ -1315,7 +1437,7 @@ void SpriteBillboards::drawShadows(const ShadowMap& shadows,
                 glm::length(Vec2(ground.centre - m_state->eye)) > kTufts + ground.radius ||
                 !cascades.front().intersects(ground.centre, ground.radius))
                 continue;
-            ground.mesh.bind(Vec3(0), 0, 1);
+            ground.bind(ground.standing.front());
             shadows.submitCover(0, ground.mesh.texture.handle(), place(-2.0f), air);
         }
     }
@@ -1476,6 +1598,22 @@ std::size_t SpriteBillboards::drawnActors() const {
 
 std::size_t SpriteBillboards::drawnVolumes() const {
     return m_state->drawnVolumes;
+}
+
+std::array<SpriteBillboards::CoverRing, 4> SpriteBillboards::cover() const {
+    const auto sum = [&](std::string_view name, const State::Ring& ring, std::size_t drawn) {
+        CoverRing total{.name = name, .drawn = drawn};
+        for (const auto& [cell, ground] : ring) {
+            total.patches += ground.mesh.valid() ? 1 : 0;
+            total.vertices += ground.vertices;
+            total.triangles += ground.standing.front() / 3;
+            total.bytes += ground.mesh.bytes;
+        }
+        return total;
+    };
+    const auto& drawn = m_state->coverDrawn;
+    return {sum("tufts", m_state->patches, drawn[0]), sum("lawn", m_state->lawn, drawn[1]),
+            sum("turf", m_state->turf, drawn[2]), sum("distant", m_state->distant, drawn[3])};
 }
 
 void SpriteBillboards::preload(std::span<const assets::SpritePlacement> sprites,

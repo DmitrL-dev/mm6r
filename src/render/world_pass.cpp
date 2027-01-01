@@ -173,7 +173,7 @@ void WorldPass::light(const IndoorLighting& lighting) {
     // Low sun lies along the morning and evening damp. Rain leaves more.
     const float low = 1.0f - glm::smoothstep(0.10f, 0.50f, sun.direction.z);
     const float mist = std::clamp(lighting.mist.a, 0.0f, 1.0f);
-    const float density = 0.00010f * (1.0f + 0.65f * low + 1.4f * mist + 0.6f * lighting.clouds.z);
+    const float density = 0.00016f * (1.0f + 0.80f * low + 1.4f * mist + 0.6f * lighting.clouds.z);
     const bool clouded = lighting.cloudPlane.x > 0.0f;
 
     Air air;

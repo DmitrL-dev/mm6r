@@ -8,16 +8,21 @@
 
 // A vertex of a ground patch, in world coordinates. `place` is u_uvOffset
 // (xy the eye, w the ring) and `air` is u_water (y seconds, zw the wind).
+// `reach` is a_texcoord1, a share of 1024 units (CoverVertex).
 // Stones lie in the right half of the palette, except in the distant ring,
 // whose palette holds the grass of several cells side by side.
-vec3 coverVertex(vec3 position, vec2 uv, vec4 place, vec4 air)
+vec3 coverVertex(vec3 position, vec2 uv, float reach, vec4 place, vec4 air)
 {
 	bool stone = uv.x >= 0.5 && place.w > -2.4;
 	// Fade by the root's place, not the bent tip's.
-	float drop = coverDrop(place.w, position.xy, length(position.xy - place.xy), stone);
+	float away = length(position.xy - place.xy);
+	float drop = coverDrop(place.w, position.xy, away, 1024.0 * reach, stone);
 	if (!stone)
 	{
-		position += grassWind(position.xy, clamp(1.5 - 2.0 * uv.y, 0.0, 1.0), air.zw, air.y);
+		// The low sward has less to bend, and stands in the lee of the tufts.
+		float height = clamp(1.5 - 2.0 * uv.y, 0.0, 1.0);
+		height *= place.w < -2.1 && place.w > -2.4 ? 0.64 : 1.0;
+		position += grassWind(position.xy, height, air.zw, air.y);
 	}
 	position.z -= drop;
 	return position;

@@ -171,6 +171,28 @@ TEST_CASE("Facade: gravel keeps the road exit on only the painted side of a junc
     CHECK(onPath.g > onVerge.g + 35);
 }
 
+TEST_CASE("Facade: gravel takes the tone of its tile without ruling the street along the joints") {
+    ArchitectureArt art;
+    art.quarry = core::Image(64, 64);
+    std::ranges::fill(art.quarry.pixels(), core::Rgba8{135, 120, 98, 255});
+    // A tile a little lighter to the east, with a dark joint along two sides.
+    core::Image base(64, 64);
+    for (u32 y = 0; y < 64; ++y)
+        for (u32 x = 0; x < 64; ++x)
+            base.at(x, y) = x == 0 || y == 0 ? core::Rgba8{40, 30, 22, 255}
+                                             : core::Rgba8{static_cast<u8>(104 + x / 8), 74, 56, 255};
+    const auto tile = streetMap(StreetFinish::Gravel, base, art);
+    REQUIRE(tile.width() == 256);
+    const int middle = tile.at(128, 128).r;
+    for (u32 i = 0; i < 256; i += 5) {
+        // The two sides which meet in the street are of one tone.
+        CHECK(std::abs(tile.at(0, i).r - tile.at(255, i).r) <= 3);
+        CHECK(std::abs(tile.at(i, 0).g - tile.at(i, 255).g) <= 3);
+        // Of a joint 64 levels deep no dark line is left.
+        CHECK(tile.at(2, i).r > middle - 26);
+    }
+}
+
 TEST_CASE("Facade: lime follows the depth and spacing of the timber around each panel") {
     ArchitectureArt art;
     art.street = core::Image(128, 128);

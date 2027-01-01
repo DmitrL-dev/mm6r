@@ -59,10 +59,14 @@ float throughClouds(vec3 world)
 	return 1.0 - 0.92 * cloudDensity(world.xy + towards.xy * cloudRange(towards.z, 0.05, true));
 }
 
-// Haze settles. Keep its full depth at the eye and below, on a hill too.
-float airAt(float rise)
+// How much the haze `s` along the ray and `rise` above the eye gives. It
+// settles: most of it lies no higher than the crowns, a thin rest above them.
+// Keep its full depth at the eye and below, on a hill too. The farther glow
+// is left to the air of the world (fs_world.sc), or it would bleach the land.
+float airAt(float s, float rise)
 {
-	return exp(-max(rise, 0.0) / 900.0);
+	float up = max(rise, 0.0);
+	return exp(-s / 3600.0) * (0.72 * exp(-up / 380.0) + 0.28 * exp(-up / 1500.0));
 }
 
 void main()
@@ -89,6 +93,7 @@ void main()
 	float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
 	float reach = min(range, NEAR_REACH);
 	float light = 0.0;
+	float open = 0.0; // the same air with nothing standing in the light
 	for (int j = 0; j < 3; ++j)
 	{
 		float mid = (float(j) + 0.5) / 3.0;
@@ -100,7 +105,9 @@ void main()
 			float s = t * t * reach;
 			vec3 at = eye + ray * s;
 			float seen = mix(seenByLight(at), 1.0, max(u_shaftLight.w, smoothstep(3800.0, NEAR_REACH, s)));
-			light += seen * through * airAt(at.z - eye.z) * exp(-s / 9000.0) * (t * reach / 9.0);
+			float part = airAt(s, at.z - eye.z) * (t * reach / 9.0);
+			light += seen * through * part;
+			open += part;
 		}
 	}
 	if (range > NEAR_REACH)
@@ -110,8 +117,15 @@ void main()
 		{
 			float s = NEAR_REACH + (float(i) + jitter) * span;
 			vec3 at = eye + ray * s;
-			light += throughClouds(at) * airAt(at.z - eye.z) * exp(-s / 9000.0) * span;
+			float part = airAt(s, at.z - eye.z) * span;
+			light += throughClouds(at) * part;
+			open += part;
 		}
 	}
+	// Light scattered more than once fills the rays between the shafts as
+	// well, and the eye sees them against each other. Deepen the gaps, and
+	// leave air with nothing in its light as it is.
+	float share = clamp(light / max(open, 0.001), 0.0, 1.0);
+	light *= mix(share, 1.0, 0.15);
 	gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0 - exp(-light * u_shaftView[0].w * phase));
 }

@@ -38,10 +38,11 @@ vec3 grassWind(vec2 at, float height, vec2 wind, float seconds)
 }
 
 // The ring of the ground cover a patch belongs to, from u_uvOffset.w:
-// -2 full tufts, -2.25 the low turf between them, -2.5 distant clumps.
+// -2 full tufts, -2.25 the sward between them, -2.5 distant clumps.
 // Each leaves by sinking out of sight before its patches are dropped
 // (SpriteBillboards), and the distant clumps rise while the tufts sink.
-float coverDrop(float ring, vec2 at, float away, bool stone)
+// In the sward every root has a distance of its own, `reach`.
+float coverDrop(float ring, vec2 at, float away, float reach, bool stone)
 {
 	float clump = sin(at.x * 0.013) * sin(at.y * 0.023);
 	if (ring < -2.4)
@@ -51,7 +52,7 @@ float coverDrop(float ring, vec2 at, float away, bool stone)
 	}
 	if (ring < -2.1)
 	{
-		return 16.0 * smoothstep(560.0 + clump * 110.0, 930.0, away);
+		return 18.0 * smoothstep(0.78 * reach, reach, away);
 	}
 	// Delay short grass without steepening the fastest descent or shifting stones.
 	float start = stone ? 630.0 + clump * 320.0 : 850.0 + clump * 100.0;

@@ -2,6 +2,7 @@
 
 #include "mm6r/assets/made_images.h"
 #include "mm6r/assets/surface.h"
+#include "mm6r/core/image.h"
 #include "mm6r/data/odm.h"
 #include "mm6r/render/indoor_scene.h"
 
@@ -13,6 +14,19 @@
 #include <vector>
 
 namespace mm6r::test {
+
+// Trodden earth of our own. It stands for the ground tile whose tone the
+// gravel round the setts takes up.
+inline core::Image earthTile() {
+    core::Image tile(128, 128);
+    u32 seed = 11;
+    for (auto& pixel : tile.pixels()) {
+        seed = seed * 1664525u + 1013904223u;
+        const int shade = static_cast<int>(seed >> 28) - 8;
+        pixel = {static_cast<u8>(112 + shade), static_cast<u8>(77 + shade), static_cast<u8>(58 + shade), 255};
+    }
+    return tile;
+}
 
 // A detached row of bays and flat outdoor cells. Leave the +Y end open
 // to the sky. The camera looks along -X past the actor at the origin.
@@ -89,9 +103,9 @@ inline core::Result<std::unique_ptr<render::IndoorScene>> visualStreet() {
             key = "#room-door";
         else if (name == "oak")
             key = "#room-wall";
-        auto base = assets::roomTexture(key, art);
         std::vector<core::Image> levels;
-        levels.push_back(name == "square" ? std::move(base) : core::shrunk(base, 128, 256));
+        levels.push_back(name == "square" ? earthTile()
+                                          : core::shrunk(assets::roomTexture(key, art), 128, 256));
         while (levels.back().width() > 1 || levels.back().height() > 1)
             levels.push_back(core::downsample(levels.back()));
         return levels;

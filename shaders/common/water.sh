@@ -104,9 +104,11 @@ vec4 seaWaves(vec2 at, vec2 dx, vec2 dy, vec2 down, float river)
 	vec2 drift = vec2(u_water.y * 0.02, u_water.y * -0.013);
 	if (modern)
 	{
-		// Resolve short ripples through their slope variance. The gusts
-		// traverse one noise period during the same hour as the waves.
-		size = max(3.0, max(size * 1.15, 0.46 * longer));
+		// Resolve short ripples through their slope variance. Across the
+		// view a pixel is narrow, yet along it many crests share one: take
+		// them together, or they break into speckles. The gusts traverse
+		// one noise period during the same hour as the waves.
+		size = max(3.0, max(size * 1.15, 0.82 * longer));
 		drift = vec2(1.0, -1.0) * (u_water.y * (289.0 / 3600.0));
 	}
 	float gust = 0.55 + 0.9 * (0.65 * noise(at / 2600.0 + drift) + 0.35 * noise(at / 900.0 - drift * (modern ? 1.0 : 1.7)));
@@ -208,10 +210,23 @@ vec3 waterSky(vec3 ray, vec2 origin)
 // by them, the more the lower the eye looks across it (Fresnel). In a map's
 // fog the sky is its colour (`haze` rgb), as much as it is thick (w, 0..1):
 // the water mirrors the fog, not the sky behind it. Where the mirrored
-// world shows (`near` rgb, as much as w), it, not the sky.
-vec3 waterSurface(vec3 base, vec3 at, vec3 towardsEye, vec3 normal, vec4 haze, vec4 near)
+// world shows (`near` rgb, as much as w), it, not the sky. `rough` is how much
+// the slopes vary within the pixel, both ways together (seaWaves z + w).
+vec3 waterSurface(vec3 base, vec3 at, vec3 towardsEye, vec3 normal, float rough, vec4 haze, vec4 near)
 {
 	bool modern = u_sun.w > 0.5;
+	if (modern)
+	{
+		// Looking low over the water the eye meets the near flanks of the
+		// ripples, and their far ones hide behind the crests. On the mean
+		// the surface it sees leans its way: the more, the rougher the water
+		// and the lower the eye. Such a sea mirrors the blue above, not the
+		// white rim of the sky.
+		float flatness = max(length(towardsEye.xy), 0.001);
+		float climb = max(towardsEye.z, 0.0) / flatness;
+		float lean = 0.75 * rough / max(climb, 0.8 * sqrt(rough) + 0.001);
+		normal = normalize(normal + vec3(towardsEye.xy * (lean / flatness), 0.0));
+	}
 	vec3 mirrored = reflect(-towardsEye, normal);
 	// A downward ray meets another wave. Use the horizon there rather
 	// than folding a second image of bright clouds over the crest.

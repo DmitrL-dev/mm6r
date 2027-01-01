@@ -172,6 +172,18 @@ public:
     [[nodiscard]] std::size_t drawnVolumes() const;
     [[nodiscard]] std::size_t drawnActors() const;
 
+    // What the ground cover costs, ring by ring: what is kept on the graphics
+    // card, and how many of the triangles the last draw submitted.
+    struct CoverRing {
+        std::string_view name;
+        std::size_t patches = 0;
+        std::size_t vertices = 0;
+        std::size_t triangles = 0;
+        std::size_t drawn = 0;
+        std::size_t bytes = 0;
+    };
+    [[nodiscard]] std::array<CoverRing, 4> cover() const;
+
     // The sprite of the last draw a ray from `eye` along `direction` meets
     // first on a pixel that is not transparent: its index in the sprites
     // drawn and its distance; nullopt if none.

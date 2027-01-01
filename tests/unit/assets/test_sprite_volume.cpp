@@ -154,6 +154,16 @@ TEST_CASE("Volume: plant geometry is repeatable and occupies all three axes") {
             CHECK(std::ranges::none_of(mesh.uvs, [](Vec2 uv) { return uv.x >= 0.6f; }));
         }
         CHECK(mesh.positions == assets::plantVolume(image, kind).positions);
+        if (kind == assets::Plant::Flowers) {
+            // The four plants of a kind differ in their stems and strain.
+            for (u32 variant = 1; variant < 4; ++variant) {
+                const auto other = assets::plantVolume(image, kind, variant);
+                CHECK(other.positions != mesh.positions);
+                CHECK(other.picture.pixels() != mesh.picture.pixels());
+                CHECK(extent(other).z == doctest::Approx(120).epsilon(0.10));
+                CHECK(other.indices.size() < 30000);
+            }
+        }
         if (kind == assets::Plant::Tree) {
             const auto second = assets::plantVolume(image, kind, 1);
             CHECK(mesh.positions != second.positions);

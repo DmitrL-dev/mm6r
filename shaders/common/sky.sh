@@ -224,17 +224,18 @@ vec3 cirrus(vec3 colour, vec3 ray, vec2 origin, vec3 sun)
 		float phase = u_clouds.w * 0.002;
 		float curl = fbm(p - vec2(0.0, phase), 2);
 		vec2 streak = vec2(p.x + p.y + phase, 5.0 * p.y - 3.0 * p.x + 1.55 * curl);
-		float fibres = fbm(streak, 3);
+		float fibres = fbm(streak, 4);
 		float veil = smoothstep(0.32, 0.71, curl) * smoothstep(0.27, 0.75, fibres);
 		float facing = 0.5 + 0.5 * dot(ray.xy, sun.xy);
 		vec3 blush = mix(vec3(0.682, 0.455, 0.528), vec3(1.08, 0.598, 0.32), facing);
 		vec3 tint = mix(blush, vec3(0.925, 0.931, 0.948), smoothstep(0.01, 0.32, sun.z));
-		colour = mix(colour, tint, veil * visible * 0.44);
+		colour = mix(colour, tint, veil * visible * 0.35);
 	}
 	return colour;
 }
 
-// Composite the shaded underside in front of the higher sunlit lobes.
+// Grey bases, bright flanks and crests, and the light coming through where
+// the bank is thin (cloudBank in clouds.sh).
 vec3 weatherClouds(vec3 colour, vec3 ray, vec2 at, vec3 sun, vec3 moon, float moonlight)
 {
 	float cover = u_clouds.x;
@@ -244,30 +245,20 @@ vec3 weatherClouds(vec3 colour, vec3 ray, vec2 at, vec3 sun, vec3 moon, float mo
 		return colour;
 	}
 	visibility *= 0.57 + 0.43 * smoothstep(0.09, 0.35, ray.z);
-	vec2 base, crest;
 	vec2 light = mix(moon.xy, sun.xy, smoothstep(-0.11, 0.02, sun.z));
-	cloudSections(at, ray, light, base, crest);
-	float edge = cloudThreshold();
-	float low = smoothstep(edge - 0.049, edge + mix(0.064, 0.19, u_clouds.y), base.x);
-	float high = smoothstep(edge - 0.014, edge + mix(0.119, 0.20, u_clouds.y), crest.x);
-	high *= (1.0 - low) * smoothstep(0.105, 0.19, cover);
-	float density = low + high;
+	vec3 bank = cloudBank(at, ray, light);
+	float density = bank.x;
 	if (density > 0.001)
 	{
-		// Estimate the density a short way towards the light from the
-		// local slope. A falling density opens the flank to direct light.
-		// In overcast skies keep some relief inside the unbroken layer.
-		float middle = max(edge, 0.36);
-		float under = 1.0 - smoothstep(middle - 0.105, middle + 0.225, base.x + 0.46 * base.y);
-		float above = 1.0 - smoothstep(middle - 0.065, middle + 0.29, crest.x + 0.34 * crest.y);
-		float depth = smoothstep(0.27, 0.8, base.x);
-		under = 0.10 + 0.70 * under + 0.16 * (1.0 - depth) + 0.10 * (1.0 - low);
-		above = 0.46 + 0.54 * above;
-		float topShare = high / density;
-		float lit = mix(under, above, topShare);
+		// The open sky lights the crests from all around.
+		float topShare = bank.z;
+		float lit = clamp(0.06 + 0.94 * bank.y + 0.16 * topShare, 0.0, 1.0);
 		float rain = smoothstep(0.57, 1.0, cover);
 		float warm = smoothstep(-0.02, 0.31, sun.z);
-		vec3 shade = mix(vec3(0.275, 0.197, 0.317), vec3(0.35, 0.448, 0.588), warm);
+		// By day the land and the haze below light the base of a fair cloud,
+		// so it is a pale grey. A closed sky lets little down to either.
+		vec3 base = mix(vec3(0.605, 0.655, 0.725), vec3(0.43, 0.485, 0.565), smoothstep(0.30, 0.85, cover));
+		vec3 shade = mix(vec3(0.315, 0.232, 0.342), base, warm);
 		vec3 white = mix(vec3(1.06, 0.517, 0.251), vec3(1.04, 1.016, 0.973), warm);
 		// Forward scattering peaks on thin edges facing the sun. Rain
 		// diffuses the narrow lobe before it reaches the viewer.

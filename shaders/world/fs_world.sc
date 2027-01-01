@@ -182,6 +182,7 @@ struct Brdf
 	vec3 f0;
 	float noV;
 	float alpha2; // squared GGX slope parameter, zero for the original lighting
+	float f90;    // the reflectance at a grazing angle: 1 but where the surface is broken up
 };
 
 float schlickWeight(float cosine)
@@ -220,7 +221,7 @@ vec3 directResponse(Brdf m, vec3 n, vec3 lightDir, float noL, vec3 strand)
 	float v = noL * sqrt(view2);
 	float l = m.noV * sqrt(light2);
 	float visibility = 0.5 / max(v + l, 1e-5);
-	vec3 fresnel = m.f0 + (1.0 - m.f0) * schlickWeight(dot(m.viewDir, h));
+	vec3 fresnel = m.f0 + (vec3_splat(m.f90) - m.f0) * schlickWeight(dot(m.viewDir, h));
 	return ((1.0 - fresnel) * m.diffuse + fresnel * (distribution * visibility)) * noL;
 }
 
@@ -228,7 +229,7 @@ vec3 directResponse(Brdf m, vec3 n, vec3 lightDir, float noL, vec3 strand)
 // surfaces see the brighter upper hemisphere along their reflection ray.
 vec3 indirectResponse(Brdf m, vec3 n, float roughness, bool cornea)
 {
-	vec3 edge = max(vec3_splat(1.0 - roughness), m.f0);
+	vec3 edge = max(vec3_splat(min(1.0 - roughness, m.f90)), m.f0);
 	vec3 fresnel = m.f0 + (edge - m.f0) * schlickWeight(m.noV);
 	vec3 ray = reflect(-m.viewDir, n);
 	if (cornea && u_daylight.w > 0.5)
@@ -316,7 +317,7 @@ float airExtinction(vec3 direction, float range)
 	day *= mix(0.65, 1.0, smoothstep(0.02, 0.32, u_sun.z));
 	float particles = max(max(u_atmosphere.x, u_atmosphere.y), max(u_atmosphere.z, u_atmosphere.w));
 	float clear = day * (1.0 - 0.48 * u_clouds.x) * (1.0 - smoothstep(0.03, 0.65, max(particles, u_mist.w)));
-	float density = mix(0.000039, 0.000081, smoothstep(2600.0, 20500.0, range));
+	float density = mix(0.000044, 0.000092, smoothstep(2200.0, 17000.0, range));
 	density *= 1.0 - 0.42 * smoothstep(0.04, 0.48, direction.z);
 	return mix(0.000092, density, clear);
 }
@@ -898,7 +899,7 @@ void main()
 			vec3 earth = mix(color.rgb, value * vec3(1.13, 1.015, 0.88), 0.59 * path);
 			vec3 meadow = mix(color.rgb, value * vec3(0.79, 1.11, 0.48), 0.52);
 			meadow *= mix(vec3(0.68, 0.84, 0.81), vec3(1.19, 1.11, 0.88), smoothstep(-0.64, 0.57, coarse.a + fine.a * 0.42));
-			color.rgb = mix(earth, meadow, green);
+			color.rgb = mix(earth, meadow, grass);
 			// The material map already contains the albedo's relief.
 			height = mapped ? 0.0 : value * 2.4;
 			if (path * closeUp > 0.001)
@@ -918,6 +919,20 @@ void main()
 			if (grass > 0.001)
 			{
 				color.rgb *= 1.0 + grass * 0.17 * (windGust(v_world.xy, u_water.y) - 0.5) * min(length(u_water.zw), 1.0);
+				// Between the stems about the eye lie last year's stalks in
+				// the shade of the sward. It thins out with the distance
+				// (ground_cover.cpp) until only its tips are seen.
+				float under = grass * (1.0 - smoothstep(240.0, 980.0, distance(v_world, u_eye.xyz)));
+				if (under > 0.001)
+				{
+					vec2 comb = vec2(0.0156, 0.0053);
+					vec2 stalk = vec2(pos.x + 0.41 * pos.y, pos.y - 0.41 * pos.x) * comb;
+					vec2 stalkX = vec2(du.x + 0.41 * du.y, du.y - 0.41 * du.x) * comb;
+					vec2 stalkY = vec2(dv.x + 0.41 * dv.y, dv.y - 0.41 * dv.x) * comb;
+					vec4 litter = gradLookup(s_detail, stalk, stalkX, stalkY) * 2.0 - 1.0;
+					vec3 thatch = vec3(0.80, 0.74, 0.64) * (1.0 + 0.46 * litter.b + 0.16 * litter.a);
+					color.rgb *= mix(vec3_splat(1.0), thatch, under);
+				}
 			}
 			grainSlope *= 1.0 - 0.42 * polish;
 			roughness = (mapped ? roughness : 0.88) - 0.16 * path - 0.29 * wet;
@@ -1078,6 +1093,7 @@ void main()
 	material.f0 = vec3_splat(0.0);
 	material.noV = 1.0;
 	material.alpha2 = 0.0;
+	material.f90 = 1.0;
 	vec3 strand = vec3_splat(0.0);
 	if (physical)
 	{
@@ -1090,6 +1106,12 @@ void main()
 		vec3 albedo = linearLight(clamp(color.rgb, vec3_splat(0.0), vec3_splat(1.0)));
 		material.diffuse = albedo * (1.0 - metalness);
 		float reflectance = cornea ? 0.021 : (complexion ? 0.028 : 0.04);
+		// Looking along a meadow the eye meets upright blades, never one
+		// smooth sheet. Under a low sun such a sheet would shine like wet
+		// sand. Rain on the blades brings back a part of it.
+		float sward = blades ? 1.0 : grass;
+		reflectance = mix(reflectance, 0.022, sward);
+		material.f90 = mix(1.0, 0.07 + 0.22 * u_clouds.z, sward);
 		material.f0 = mix(vec3_splat(reflectance), albedo, metalness);
 		// Broaden highlights when the normals vary within a pixel. Compute
 		// the derivatives before the alpha test or reflection clip.
@@ -1308,7 +1330,15 @@ void main()
 					// shines through it: the meadow lights up towards the sun.
 					float through = max(dot(-material.viewDir, u_daylight.xyz), 0.0);
 					through *= through;
-					outdoor += material.diffuse * vec3(1.0, 0.93, 0.46) * sunlight * (openness * (0.12 + 0.74 * through));
+					outdoor += material.diffuse * vec3(0.90, 1.0, 0.40) * sunlight * (openness * (0.12 + 0.74 * through));
+				}
+				else if (grass > 0.001)
+				{
+					// The same light still fills the sward where its blades
+					// are too small to draw. Its foot keeps some in the dark.
+					float through = max(dot(-material.viewDir, u_daylight.xyz), 0.0);
+					through *= through;
+					outdoor += material.diffuse * vec3(0.90, 1.0, 0.40) * sunlight * (grass * (0.05 + 0.46 * through));
 				}
 				radiance = max(radiance, outdoor);
 			}
@@ -1426,7 +1456,7 @@ void main()
 					near = texture2DLod(s_reflection, vec2(uv.x, 1.0 - uv.y), 0.0);
 				}
 				color.rgb = mix(color.rgb, color.rgb * 1.4 + vec3(0.03, 0.08, 0.07) * lit, shallow * 0.55);
-				color.rgb = waterSurface(color.rgb, v_world, towardsEye / max(far, 1.0), normal, haze, near);
+				color.rgb = waterSurface(color.rgb, v_world, towardsEye / max(far, 1.0), normal, waves.z + waves.w, haze, near);
 				float sunOn = sunlit(v_world, v_face.xyz) * cloudLight(v_world) * (1.0 - 0.7 * clamp(u_mist.w, 0.0, 1.0));
 				if (u_sun.w > 0.5)
 				{

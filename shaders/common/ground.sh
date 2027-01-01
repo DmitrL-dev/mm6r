@@ -49,7 +49,9 @@ float pavingWear(float darkness, vec2 uv, float coarse, float fine, float value)
 	float radius = sqrt(min(min(nearest.x, nearest.y), min(nearest.z, nearest.w)));
 	// Ground detail is continuous in map space. Let grit reach another
 	// two courses down recessed joints before it covers the stone faces.
-	float shoulder = clamp(0.14 + coarse * 0.105 + fine * 0.085, 0.075, 0.27);
-	float joint = 1.0 - smoothstep(0.22, 0.46, value);
-	return 1.0 - smoothstep(0.008, shoulder + 0.135 * joint, radius);
+	// Its rim wanders by half a cell and lies thick, or the square would
+	// end in a soft band along the sides of its cells.
+	float reach = clamp(0.15 + coarse * 0.16 + fine * 0.13, 0.05, 0.30);
+	reach += 0.17 * (1.0 - smoothstep(0.22, 0.46, value));
+	return 1.0 - smoothstep(0.30 * reach, reach, radius);
 }
